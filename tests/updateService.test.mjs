@@ -2,6 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import { ciVersion } from "../scripts/set-ci-version.mjs";
+import { execFileSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  rmdirSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 const { UpdateService } = createRequire(import.meta.url)(
   "../desktop/update-service.cjs",
 );
@@ -77,5 +88,40 @@ describe("desktop update lifecycle", () => {
     expect(ciVersion("0.1.1", "25")).toBe("0.1.26");
     expect(() => ciVersion("wrong", "1")).toThrow();
     expect(() => ciVersion("0.1.1", "0")).toThrow();
+  });
+  it("does not assign a release version when imported by tests under GitHub Actions", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "studio-version-test-"));
+    const packageFile = path.join(root, "package.json");
+    const script = new URL("../scripts/set-ci-version.mjs", import.meta.url);
+    const env = {
+      ...process.env,
+      GITHUB_ACTIONS: "true",
+      GITHUB_RUN_NUMBER: "2",
+    };
+    try {
+      writeFileSync(packageFile, JSON.stringify({ version: "0.1.1" }));
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `await import(${JSON.stringify(script.href)})`,
+        ],
+        { cwd: root, env },
+      );
+      expect(JSON.parse(readFileSync(packageFile, "utf8")).version).toBe(
+        "0.1.1",
+      );
+      execFileSync(process.execPath, [fileURLToPath(script)], {
+        cwd: root,
+        env,
+      });
+      expect(JSON.parse(readFileSync(packageFile, "utf8")).version).toBe(
+        "0.1.3",
+      );
+    } finally {
+      unlinkSync(packageFile);
+      rmdirSync(root);
+    }
   });
 });
