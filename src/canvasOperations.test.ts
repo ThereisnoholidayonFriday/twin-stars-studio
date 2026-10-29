@@ -1,0 +1,213 @@
+import { describe, expect, it } from "vitest";
+import {
+  OPERATIONS,
+  createDemoOperationResult,
+  createOperationParams,
+  getOperation,
+  inferOperation,
+  normalizeOperationParams,
+  operationNeedsModel,
+  resolveOperationSize,
+  supportsOperationModel,
+} from "./canvasOperations";
+
+describe("canvas operation identity and capability routing", () => {
+  it("preserves a new operation identity after the user renames a node", () => {
+    expect(inferOperation({ operation: "repair", label: "一键复刻" })).toBe(
+      "repair",
+    );
+    expect(inferOperation({ label: "产品迁移 · 沙发", kind: "generate" })).toBe(
+      "migrate",
+    );
+    expect(inferOperation({ kind: "detail", label: "夏日活动" })).toBe(
+      "detail",
+    );
+    expect(getOperation(undefined).id).toBe("generate");
+    expect(getOperation("__proto__").id).toBe("generate");
+  });
+  it("does not offer text-only models for image reverse prompting or generation", () => {
+    expect(supportsOperationModel("prompt-reverse", ["text"])).toBe(false);
+    expect(supportsOperationModel("prompt-reverse", ["vision", "text"])).toBe(
+      true,
+    );
+    expect(supportsOperationModel("repair", ["image"])).toBe(false);
+    expect(supportsOperationModel("repair", ["edit"])).toBe(true);
+    expect(supportsOperationModel("generate", ["text"])).toBe(false);
+    expect(operationNeedsModel("upscale")).toBe(false);
+    expect(operationNeedsModel("upscale", { method: "ai" })).toBe(true);
+  });
+  it("keeps source and text actions free of irrelevant output size controls", () => {
+    for (const id of [
+      "prompt-reverse",
+      "prompt-edit",
+      "repair",
+      "retouch",
+      "crop",
+      "rotate",
+      "split",
+      "cutout",
+      "layer-separate",
+    ]) {
+      expect(getOperation(id).showSize, id).toBe(false);
+      expect(getOperation(id).showResolution, id).toBe(false);
+    }
+    expect(new Set(OPERATIONS.map((operation) => operation.id)).size).toBe(
+      OPERATIONS.length,
+    );
+    for (const operation of OPERATIONS) {
+      expect(
+        new Set(operation.params.map((parameter) => parameter.key)).size,
+        operation.id,
+      ).toBe(operation.params.length);
+      expect(
+        normalizeOperationParams(
+          operation.id,
+          createOperationParams(operation.id),
+        ),
+      ).toEqual(createOperationParams(operation.id));
+    }
+  });
+  it("validates operation parameters while preserving explicit input roles", () => {
+    expect(
+      normalizeOperationParams("compose", {
+        productAssetId: "product-1",
+        backgroundAssetId: "scene-2",
+        positionX: 500,
+        positionY: NaN,
+        protectProduct: "false",
+        injected: true,
+      }),
+    ).toMatchObject({
+      productAssetId: "product-1",
+      backgroundAssetId: "scene-2",
+      positionX: 100,
+      positionY: 50,
+      protectProduct: true,
+    });
+    expect(
+      normalizeOperationParams("compose", { injected: true }),
+    ).not.toHaveProperty("injected");
+    expect(normalizeOperationParams("rotate", { degrees: "45" }).degrees).toBe(
+      "90",
+    );
+  });
+  it("AI demonstrations return only honest metadata without invented image or text results", () => {
+    const result = createDemoOperationResult("cutout");
+    expect(result).toMatchObject({
+      modelCalled: false,
+      status: "awaiting-provider",
+      kind: "demo",
+      operation: "cutout",
+    });
+    expect(result).not.toHaveProperty("url");
+    expect(result.message).toContain("尚未调用模型");
+  });
+});
+
+describe("explicit pixel, Auto and resolution sizing", () => {
+  it("combines a square ratio with each supported long-edge tier", () => {
+    expect(
+      resolveOperationSize({
+        sizeMode: "ratio",
+        ratio: "1:1",
+        resolution: "2K",
+      }),
+    ).toMatchObject({ width: 2048, height: 2048, conflict: false });
+    expect(
+      resolveOperationSize({
+        sizeMode: "ratio",
+        ratio: "1:1",
+        resolution: "4K",
+      }),
+    ).toMatchObject({ width: 4096, height: 4096 });
+    expect(
+      resolveOperationSize({
+        sizeMode: "ratio",
+        ratio: "16:9",
+        resolution: "1K",
+      }),
+    ).toMatchObject({ width: 1024, height: 576 });
+  });
+  it("keeps custom and prompt pixel dimensions even when a resolution tier is selected", () => {
+    expect(
+      resolveOperationSize({
+        sizeMode: "custom",
+        width: 1500,
+        height: 1100,
+        resolution: "4K",
+      }),
+    ).toMatchObject({
+      width: 1500,
+      height: 1100,
+      source: "custom",
+      conflict: false,
+    });
+    expect(
+      resolveOperationSize({
+        sizeMode: "auto",
+        prompt: "海报输出 1200 × 1600 px，保留产品",
+        resolution: "2K",
+        reference: { width: 3000, height: 2000 },
+      }),
+    ).toMatchObject({ width: 1200, height: 1600, source: "prompt-pixels" });
+  });
+  it("uses actual source dimensions for original and Auto without a requested resolution tier", () => {
+    expect(
+      resolveOperationSize({
+        sizeMode: "original",
+        reference: { width: 3001, height: 1999 },
+        resolution: "2K",
+      }),
+    ).toMatchObject({
+      width: 3001,
+      height: 1999,
+      source: "original",
+      conflict: false,
+    });
+    expect(
+      resolveOperationSize({
+        sizeMode: "auto",
+        reference: { width: 801, height: 1200 },
+      }),
+    ).toMatchObject({ width: 801, height: 1200, source: "reference" });
+    expect(resolveOperationSize({ sizeMode: "original" }).conflict).toBe(true);
+  });
+  it("understands prompt ratios and blocks ambiguous or invalid output sizes", () => {
+    expect(
+      resolveOperationSize({
+        sizeMode: "auto",
+        prompt: "画幅 4:5",
+        resolution: "2K",
+      }),
+    ).toMatchObject({
+      width: 1638,
+      height: 2048,
+      source: "prompt-ratio",
+      conflict: false,
+    });
+    expect(
+      resolveOperationSize({
+        sizeMode: "auto",
+        prompt: "1:1 方图",
+        resolution: "2K",
+      }),
+    ).toMatchObject({ width: 2048, height: 2048 });
+    expect(
+      resolveOperationSize({
+        sizeMode: "auto",
+        prompt: "输出1200x800，也可以2400x1600",
+      }).conflict,
+    ).toBe(true);
+    expect(
+      resolveOperationSize({ sizeMode: "ratio", ratio: "1:0" }).conflict,
+    ).toBe(true);
+    expect(
+      resolveOperationSize({ sizeMode: "auto", prompt: "画幅1:1，比例4:5" })
+        .conflict,
+    ).toBe(true);
+    expect(
+      resolveOperationSize({ sizeMode: "custom", width: 0, height: 100 })
+        .conflict,
+    ).toBe(true);
+  });
+});

@@ -1,0 +1,48 @@
+export type UpdateStatus =
+  | "idle"
+  | "checking"
+  | "available"
+  | "downloading"
+  | "downloaded"
+  | "up-to-date"
+  | "error"
+  | "unsupported";
+export type DesktopUpdateState = {
+  status: UpdateStatus;
+  version: string;
+  autoCheck: boolean;
+  progress: number;
+  availableVersion: string;
+  releaseNotes: string;
+  lastChecked: string;
+  error: string;
+};
+export type DesktopBridge = {
+  updates: {
+    getState(): Promise<DesktopUpdateState>;
+    check(): Promise<DesktopUpdateState>;
+    download(): Promise<DesktopUpdateState>;
+    install(): Promise<boolean>;
+    preferences(values: { autoCheck: boolean }): Promise<DesktopUpdateState>;
+    onState(listener: (state: DesktopUpdateState) => void): () => void;
+  };
+};
+declare global {
+  interface Window {
+    studioDesktop?: DesktopBridge;
+  }
+}
+export function updateMessage(state: DesktopUpdateState) {
+  return {
+    idle: "可检查最新版本",
+    checking: "正在检查更新…",
+    available: `发现新版本 ${state.availableVersion}`,
+    downloading: `正在下载 ${state.progress}%`,
+    downloaded: "更新已下载，等待重启安装",
+    "up-to-date": "当前已是最新版本",
+    error: state.error,
+    unsupported: "请在桌面安装版中检查更新",
+  }[state.status];
+}
+export const RELEASES_URL =
+  "https://github.com/ThereisnoholidayonFriday/twin-stars-studio-releases/releases";

@@ -1,0 +1,203 @@
+import type { Project, StudioState } from "./types";
+import { now, uid } from "./utils";
+
+export type ProjectMode = "workbench" | "canvas";
+
+export const projectModeNames: Record<ProjectMode, string> = {
+  workbench: "设计工作台",
+  canvas: "无限画布",
+};
+
+/** Legacy projects receive a deterministic mode; a view never changes ownership. */
+export function resolveProjectMode(
+  project: Pick<Project, "mode" | "category">,
+): ProjectMode {
+  return project.mode === "canvas" || project.mode === "workbench"
+    ? project.mode
+    : project.category === "quick"
+      ? "canvas"
+      : "workbench";
+}
+
+export function currentProjectMode(state: StudioState): ProjectMode {
+  if (state.activeMode === "canvas" || state.activeMode === "workbench")
+    return state.activeMode;
+  const active = state.projects.find((p) => p.id === state.activeProjectId);
+  return active
+    ? resolveProjectMode(active)
+    : state.view === "canvas"
+      ? "canvas"
+      : "workbench";
+}
+
+export function activeModeProject(state: StudioState): Project | undefined {
+  const mode = currentProjectMode(state);
+  return state.projects.find(
+    (p) => p.id === state.activeProjectId && resolveProjectMode(p) === mode,
+  );
+}
+
+export function activateProjectMode(
+  state: StudioState,
+  mode: ProjectMode,
+): StudioState {
+  const current = activeModeProject(state);
+  const remembered = { ...state.lastProjectByMode };
+  if (current) remembered[resolveProjectMode(current)] = current.id;
+  const project =
+    state.projects.find(
+      (p) => p.id === remembered[mode] && resolveProjectMode(p) === mode,
+    ) ?? state.projects.find((p) => resolveProjectMode(p) === mode);
+  if (project) remembered[mode] = project.id;
+  else delete remembered[mode];
+  return {
+    ...state,
+    activeMode: mode,
+    activeProjectId: project?.id ?? "",
+    view: mode,
+    lastProjectByMode: remembered,
+  };
+}
+
+export function openModeProject(
+  state: StudioState,
+  projectId: string,
+): StudioState {
+  const project = state.projects.find((p) => p.id === projectId);
+  if (!project) return state;
+  const mode = resolveProjectMode(project);
+  const current = activeModeProject(state);
+  return {
+    ...state,
+    activeMode: mode,
+    activeProjectId: project.id,
+    view: mode,
+    lastProjectByMode: {
+      ...state.lastProjectByMode,
+      ...(current ? { [resolveProjectMode(current)]: current.id } : {}),
+      [mode]: project.id,
+    },
+  };
+}
+
+export function normalizeProjectModes(state: StudioState): StudioState {
+  const normalized = {
+    ...state,
+    projects: state.projects.map((p) => ({
+      ...p,
+      mode: resolveProjectMode(p),
+    })),
+  };
+  const mode = currentProjectMode(normalized);
+  const active = activeModeProject(normalized);
+  const remembered = {
+    ...normalized.lastProjectByMode,
+    ...(active ? { [mode]: active.id } : {}),
+  };
+  const next = activateProjectMode(
+    { ...normalized, lastProjectByMode: remembered },
+    mode,
+  );
+  return {
+    ...next,
+    view:
+      state.view === "canvas" || state.view === "workbench" ? mode : state.view,
+  };
+}
+
+/** A conversion starts a new project. Execution and approval state is never inherited. */
+export function createProjectCopy(
+  source: Project,
+  mode: ProjectMode,
+  options: { idFactory?: (prefix: string) => string; timestamp?: string } = {},
+): Project {
+  const id = options.idFactory ?? uid;
+  const timestamp = options.timestamp ?? now();
+  const copy = structuredClone(source);
+  const assetIds = new Map(copy.assets.map((a) => [a.id, id("asset")]));
+  copy.assets = copy.assets.map((asset) => ({
+    ...asset,
+    id: assetIds.get(asset.id)!,
+    parentId: asset.parentId ? assetIds.get(asset.parentId) : undefined,
+    status: asset.status === "source" ? "source" : "pending",
+  }));
+  const setIds = new Map(
+    (copy.designSets ?? []).map((set) => [set.id, id("set")]),
+  );
+  copy.designSets = copy.designSets?.map((set) => ({
+    ...set,
+    id: setIds.get(set.id)!,
+    assetIds: set.assetIds
+      .map((a) => assetIds.get(a))
+      .filter((a): a is string => !!a),
+    sampleAssetId: set.sampleAssetId
+      ? assetIds.get(set.sampleAssetId)
+      : undefined,
+    styleConfirmed: false,
+  }));
+  copy.researchAssetIds = copy.researchAssetIds
+    ?.map((a) => assetIds.get(a))
+    .filter((a): a is string => !!a);
+  copy.researchDocuments = copy.researchDocuments?.map((doc) => ({
+    ...doc,
+    id: id("document"),
+  }));
+  copy.linkedWorkbenchId =
+    resolveProjectMode(source) === "workbench"
+      ? source.id
+      : source.linkedWorkbenchId;
+  copy.documents = copy.documents.map((doc) => ({
+    ...doc,
+    id: id("document"),
+  }));
+  copy.brandDocuments = copy.brandDocuments?.map((doc) => ({
+    ...doc,
+    id: id("brand-document"),
+  }));
+  copy.requirements = copy.requirements.map((requirement) => ({
+    ...requirement,
+    id: id("requirement"),
+    confirmed: false,
+  }));
+  copy.id = id("project");
+  copy.mode = mode;
+  copy.sourceProjectId = source.id;
+  copy.name = `${source.name} · ${mode === "canvas" ? "画布" : "工作台"}副本`;
+  copy.subtitle = `从${projectModeNames[resolveProjectMode(source)]}复制 · 独立项目`;
+  copy.category =
+    mode === "canvas" ? "quick" : source.category === "fine" ? "fine" : "set";
+  copy.updatedAt = timestamp;
+  copy.stage =
+    mode === "workbench" && source.linkedWorkbenchId ? "samples" : "intake";
+  copy.messages = [];
+  copy.tasks = [];
+  copy.optionsConfirmed = false;
+  copy.outlineConfirmed = false;
+  copy.selectedDirection = null;
+  copy.selectedDirections =
+    source.selectedDirections ??
+    (source.selectedDirection ? [source.selectedDirection] : []);
+  copy.edges = [];
+  copy.nodes =
+    mode === "canvas"
+      ? copy.assets.map((asset, index) => ({
+          id: id("node"),
+          type: "studio",
+          position: {
+            x: 120 + (index % 4) * 340,
+            y: 100 + Math.floor(index / 4) * 360,
+          },
+          data: {
+            kind: "image",
+            label: asset.name,
+            assetId: asset.id,
+            url: asset.url,
+            width: asset.width,
+            height: asset.height,
+            locked: true,
+          },
+        }))
+      : [];
+  delete copy.viewport;
+  return copy;
+}

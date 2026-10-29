@@ -1,0 +1,44 @@
+{
+  "name": "twin-stars-studio",
+  "private": true,
+  "version": "0.1.1",
+  "type": "module",
+  "description": "Twin Stars Studio local design workspace and infinite canvas",
+  "author": "Twin Stars Studio",
+  "license": "UNLICENSED",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "vitest run",
+    "desktop:dev": "pnpm build && electron .",
+    "desktop:pack": "node node_modules/electron/install.js && pnpm build && electron-builder --win --x64 --dir --publish never",
+    "desktop:dist": "node node_modules/electron/install.js && pnpm build && electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "@xyflow/react": "^12.10.0",
+    "electron-updater": "6.8.11",
+    "konva": "^10.0.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-konva": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "45.1.0",
+    "electron-builder": "26.18.0",
+    "prettier": "^3.9.10",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0",
+    "vitest": "^3.2.0"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "repository": {
+    "url": "https://github.com/ThereisnoholidayonFriday/twin-stars-studio.git",
+    "type": "git"
+  }
+}

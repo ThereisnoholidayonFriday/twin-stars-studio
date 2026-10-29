@@ -1,0 +1,284 @@
+.lf-library {
+  background: #fff;
+  border: 1px solid #e1e1e1;
+  border-radius: 10px;
+  padding: 20px;
+  color: #353535;
+  margin-bottom: 24px;
+}
+.lf-heading {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  margin-bottom: 18px;
+}
+.lf-heading-icon {
+  width: 35px;
+  height: 35px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #f1f1f1;
+  color: #666;
+  flex-shrink: 0;
+}
+.lf-heading h3 {
+  font-size: 14px;
+  font-weight: 550;
+  margin: 0 0 5px;
+}
+.lf-heading p {
+  font-size: 11px;
+  color: #6d6d6d;
+  margin: 0;
+  line-height: 1.7;
+}
+.lf-heading > span:last-child {
+  margin-left: auto;
+  font-size: 10px;
+  color: #777;
+  white-space: nowrap;
+}
+.lf-path {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11px;
+  margin-bottom: 16px;
+}
+.lf-path > span {
+  color: #4e4e4e;
+  font-weight: 500;
+}
+.lf-path small {
+  color: #747474;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.7;
+}
+.lf-path > span small {
+  margin-left: 8px;
+  border: 1px solid #e1e1e1;
+  border-radius: 3px;
+  padding: 1px 4px;
+}
+.lf-library .lf-path input {
+  background: #fbfbfb;
+  border-color: #dedede;
+  color: #444;
+  font-size: 12px;
+  padding: 10px 11px;
+}
+.lf-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lf-actions button,
+.lf-preview footer button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  background: #fff;
+  padding: 8px 10px;
+  font-size: 11px;
+  color: #505050;
+}
+.lf-actions button:first-child {
+  background: #303030;
+  color: #fff;
+  border-color: #303030;
+}
+.lf-actions button:hover:not(:disabled) {
+  border-color: #999;
+}
+.lf-actions > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: #777;
+}
+.lf-directory {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  color: #626262;
+  margin: 12px 0;
+}
+.lf-directory > span {
+  color: #7a7a7a;
+}
+.lf-feedback {
+  font-size: 11px;
+  line-height: 1.8;
+  padding: 10px 12px;
+  border: 1px solid #dedede;
+  background: #f7f7f7;
+  border-radius: 6px;
+  margin: 13px 0;
+  max-height: 120px;
+  overflow: auto;
+}
+.lf-files {
+  margin-top: 16px;
+  max-height: 290px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #ccc transparent;
+}
+.lf-file {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 0;
+  border-top: 1px solid #ededed;
+}
+.lf-file > svg {
+  color: #828282;
+  flex-shrink: 0;
+}
+.lf-file-name {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+}
+.lf-file-name strong {
+  display: block;
+  color: #474747;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 4px;
+}
+.lf-file-name span {
+  display: block;
+  color: #777;
+  font-size: 10px;
+  line-height: 1.6;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.lf-file > button:not(.lf-file-name) {
+  color: #777;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  flex-shrink: 0;
+}
+.lf-file > button:not(.lf-file-name):hover:not(:disabled) {
+  background: #eee;
+  color: #333;
+}
+.lf-storage-note {
+  font-size: 10px;
+  line-height: 1.8;
+  color: #777;
+  margin: 14px 0 0;
+}
+.lf-library.is-compact {
+  padding: 16px;
+}
+.lf-preview-backdrop {
+  position: fixed;
+  inset: 0;
+  background: #0005;
+  backdrop-filter: blur(3px);
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.lf-preview {
+  width: 650px;
+  max-width: 100%;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid #dedede;
+  box-shadow: 0 20px 80px #0003;
+  overflow: hidden;
+  color: #333;
+}
+.lf-preview header {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 20px 24px;
+  border-bottom: 1px solid #e5e5e5;
+}
+.lf-preview h3 {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  margin: 0 0 5px;
+}
+.lf-preview header p {
+  font-size: 11px;
+  color: #777;
+  margin: 0;
+}
+.lf-preview header button {
+  margin-left: auto;
+  color: #777;
+  padding: 5px;
+}
+.lf-preview pre {
+  padding: 20px 24px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    12px/1.9 "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  min-height: 150px;
+}
+.lf-preview-empty {
+  padding: 42px 20px;
+  text-align: center;
+  color: #888;
+}
+.lf-preview-empty p {
+  font-size: 13px;
+  color: #555;
+  margin: 15px 0 8px;
+}
+.lf-preview-empty span {
+  font-size: 11px;
+}
+.lf-preview footer {
+  display: flex;
+  gap: 8px;
+  padding: 15px 24px;
+  border-top: 1px solid #e5e5e5;
+  justify-content: flex-end;
+}
+.lf-spin {
+  animation: lf-spin 1s linear infinite;
+}
+@keyframes lf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 1100px) {
+  .lf-library {
+    padding: 15px;
+  }
+}

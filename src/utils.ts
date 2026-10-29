@@ -1,0 +1,589 @@
+import type { Asset, DocumentAsset, Project, StudioState } from "./types";
+export const uid = (prefix = "id") => `${prefix}-${crypto.randomUUID()}`;
+export const now = () => new Date().toISOString();
+export const timeLabel = () =>
+  new Date().toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+export const attemptLimit = (grade: Project["grade"]) =>
+  ({ S: 4, A: 3, B: 2, C: 2 })[grade];
+export function resolveSize(
+  prompt: string,
+  mode: "auto" | "manual",
+  width: number,
+  height: number,
+  reference?: { width: number; height: number },
+  defaults?: { width: number; height: number },
+) {
+  const valid = (n: number) => Number.isFinite(n) && n >= 64 && n <= 16384;
+  if (mode === "manual")
+    return {
+      width,
+      height,
+      source: "手动设置",
+      conflict: !valid(width) || !valid(height),
+    };
+  const matches = [
+    ...prompt.matchAll(/(\d{2,5})\s*(?:px)?\s*[xX×*＊]\s*(\d{2,5})\s*(?:px)?/g),
+  ].map((m) => ({ width: +m[1], height: +m[2] }));
+  const unique = [
+    ...new Map(matches.map((m) => [`${m.width}x${m.height}`, m])).values(),
+  ];
+  if (unique.length)
+    return {
+      ...unique[0],
+      source: "提示词尺寸",
+      conflict:
+        unique.length > 1 ||
+        !valid(unique[0].width) ||
+        !valid(unique[0].height),
+      candidates: unique,
+    };
+  const ratios = [
+    ...prompt.matchAll(
+      /(?:比例|画幅|aspect\s*ratio)\s*[:：]?\s*(\d{1,2})\s*[:：]\s*(\d{1,2})/gi,
+    ),
+  ];
+  const ratio = ratios[0];
+  if (ratio) {
+    const edge = defaults?.width ?? 1024;
+    const resultHeight = Math.round((edge * +ratio[2]) / +ratio[1]);
+    return {
+      width: edge,
+      height: resultHeight,
+      source: "提示词比例",
+      conflict:
+        ratios.some((r) => +r[1] / +r[2] !== +ratio[1] / +ratio[2]) ||
+        !valid(edge) ||
+        !valid(resultHeight),
+    };
+  }
+  if (reference && valid(reference.width) && valid(reference.height))
+    return { ...reference, source: "主参考图", conflict: false };
+  const fallback = {
+    width: defaults?.width ?? 1024,
+    height: defaults?.height ?? 1024,
+  };
+  return {
+    ...fallback,
+    source: defaults ? "项目默认" : "默认尺寸",
+    conflict: !valid(fallback.width) || !valid(fallback.height),
+  };
+}
+export function readFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("文件读取失败"));
+    reader.readAsDataURL(file);
+  });
+}
+export async function importImage(file: File): Promise<Asset> {
+  if (!file.type.startsWith("image/")) throw new Error("请选择图片文件");
+  if (file.size > 25 * 1024 * 1024) throw new Error("单张图片请小于 25 MB");
+  const url = await readFile(file);
+  const dimensions = await new Promise<{ width: number; height: number }>(
+    (resolve, reject) => {
+      const image = new Image();
+      image.onload = () =>
+        resolve({ width: image.naturalWidth, height: image.naturalHeight });
+      image.onerror = () => reject(new Error("无法读取这张图片"));
+      image.src = url;
+    },
+  );
+  return {
+    id: uid("asset"),
+    name: file.name,
+    url,
+    ...dimensions,
+    version: 1,
+    status: "source",
+    origin: "import",
+    createdAt: now(),
+  };
+}
+export function downloadFile(
+  name: string,
+  content: string | Blob,
+  type = "application/json",
+) {
+  const blob =
+    content instanceof Blob ? content : new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+/** Browser IndexedDB keys cannot grant access to attachments after project transfer. */
+function portableDocument(document: DocumentAsset): DocumentAsset {
+  const result: DocumentAsset = {
+    id: document.id,
+    name: document.name,
+    type: document.type,
+    size: document.size,
+    status: document.status,
+  };
+  if (document.content !== undefined) result.content = document.content;
+  if (document.relativePath !== undefined)
+    result.relativePath = document.relativePath;
+  if (document.status !== "demo" && document.content === undefined)
+    result.status = "attached";
+  return result;
+}
+
+/** Export a portable record; source paths are provenance labels, never permission to read files. */
+export function createProjectExport(project: Project) {
+  const documents = (project.documents ?? []).map(portableDocument);
+  const brandDocuments = project.brandDocuments?.map(portableDocument);
+  const researchDocuments = project.researchDocuments?.map(portableDocument);
+  const unavailableAttachments = [
+    ...documents,
+    ...(brandDocuments ?? []),
+    ...(researchDocuments ?? []),
+  ].filter(
+    (document) => document.status !== "demo" && document.content === undefined,
+  );
+  return {
+    format: "twin-stars-project",
+    version: 1,
+    project: {
+      ...project,
+      documents,
+      ...(brandDocuments ? { brandDocuments } : {}),
+      ...(researchDocuments ? { researchDocuments } : {}),
+    },
+    ...(unavailableAttachments.length
+      ? {
+          attachmentNotice: `包含 ${unavailableAttachments.length} 份仅保留资料信息的附件；原始文件未嵌入，请在导入后重新添加。`,
+        }
+      : {}),
+  };
+}
+
+export function exportProject(project: Project) {
+  downloadFile(
+    `${project.name}.twinstars.json`,
+    JSON.stringify(createProjectExport(project), null, 2),
+  );
+}
+export function validateImportedProject(data: unknown): Project {
+  const doc = data as { format?: string; version?: number; project?: Project };
+  const p = doc?.project;
+  if (
+    doc?.format !== "twin-stars-project" ||
+    doc.version !== 1 ||
+    !p ||
+    typeof p.name !== "string" ||
+    !Array.isArray(p.assets) ||
+    !Array.isArray(p.nodes) ||
+    !Array.isArray(p.edges) ||
+    !Array.isArray(p.tasks) ||
+    !Array.isArray(p.messages) ||
+    !Array.isArray(p.requirements)
+  )
+    throw new Error("不是有效的 Twin Stars v1 项目文件");
+  const fail = (): never => {
+    throw new Error("项目字段不完整或格式不受支持，请使用本软件导出的项目文件");
+  };
+  const record = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+  const str = (value: unknown, max = 100000) =>
+    typeof value === "string" && value.length <= max;
+  const finite = (value: unknown, min = -1000000, max = 1000000) =>
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= min &&
+    value <= max;
+  const oneOf = (value: unknown, values: string[]) =>
+    typeof value === "string" && values.includes(value);
+  const relativePath = (value: unknown) =>
+    str(value, 4096) &&
+    !/[\u0000-\u001f]/.test(value as string) &&
+    !/^(?:[A-Za-z]:|[/\\])/.test(value as string) &&
+    !(value as string).split(/[/\\]/).includes("..");
+  const resource = (value: unknown) => {
+    if (
+      typeof value !== "string" ||
+      !/^(data:image\/(png|jpeg|webp|gif|bmp);base64,[A-Za-z0-9+/=\s]+$|\/images\/(chair|interior)\.jpg$)/i.test(
+        value,
+      )
+    )
+      throw new Error("项目中包含不支持的图片地址");
+  };
+  const uniqueIds = (items: unknown[]) => {
+    const ids = new Set<string>();
+    for (const item of items) {
+      if (!record(item) || !str(item.id, 200) || ids.has(item.id as string))
+        fail();
+      ids.add((item as Record<string, unknown>).id as string);
+    }
+  };
+  if (
+    !oneOf(p.category, ["quick", "set", "fine"]) ||
+    !oneOf(p.stage, [
+      "intake",
+      "research",
+      "directions",
+      "samples",
+      "production",
+      "review",
+      "complete",
+    ]) ||
+    !oneOf(p.grade, ["S", "A", "B", "C"]) ||
+    !oneOf(p.sampleMode, ["single", "integrated"]) ||
+    !finite(p.defaultWidth, 64, 16384) ||
+    !finite(p.defaultHeight, 64, 16384)
+  )
+    fail();
+  for (const key of [
+    "subtitle",
+    "platform",
+    "brand",
+    "language",
+    "brandRules",
+  ] as const)
+    if (!str(p[key])) fail();
+  if (p.mode !== undefined && !oneOf(p.mode, ["workbench", "canvas"])) fail();
+  if (p.sourceProjectId !== undefined && !str(p.sourceProjectId, 200)) fail();
+  if (
+    p.localSourcePath !== undefined &&
+    (!str(p.localSourcePath, 4096) || /[\u0000-\u001f]/.test(p.localSourcePath))
+  )
+    fail();
+  if (p.generationModelId !== undefined && !str(p.generationModelId, 200))
+    fail();
+  if (p.brandGuidance !== undefined) {
+    if (!record(p.brandGuidance)) fail();
+    for (const key of ["fonts", "layout", "icons", "colors"] as const)
+      if (!str(p.brandGuidance[key])) fail();
+  }
+  for (const key of [
+    "mobile",
+    "sourceExport",
+    "optionsConfirmed",
+    "outlineConfirmed",
+  ] as const)
+    if (typeof p[key] !== "boolean") fail();
+  if (p.selectedDirection !== null && !str(p.selectedDirection, 100)) fail();
+  for (const key of ["activeChatModelId", "linkedWorkbenchId"] as const)
+    if (p[key] !== undefined && !str(p[key], 200)) fail();
+  for (const key of [
+    "participantModelIds",
+    "selectedDirections",
+    "researchAssetIds",
+  ] as const)
+    if (
+      p[key] !== undefined &&
+      (!Array.isArray(p[key]) ||
+        p[key]!.length > 10000 ||
+        p[key]!.some((id) => !str(id, 200)))
+    )
+      fail();
+  if (p.selectedDirections?.some((id) => !oneOf(id, ["D1", "D2", "D3"])))
+    fail();
+  if (
+    p.researchPath !== undefined &&
+    (!str(p.researchPath, 4096) || /[\u0000-\u001f]/.test(p.researchPath))
+  )
+    fail();
+  for (const key of ["competitorLinks", "referenceLinks"] as const)
+    if (
+      p[key] !== undefined &&
+      (!Array.isArray(p[key]) ||
+        p[key]!.length > 1000 ||
+        p[key]!.some((link) => !str(link, 4096)))
+    )
+      fail();
+  if (p.designSets !== undefined) {
+    if (!Array.isArray(p.designSets) || p.designSets.length > 10000) fail();
+    uniqueIds(p.designSets);
+    const assets = new Set(p.assets.map((asset) => asset.id));
+    for (const set of p.designSets)
+      if (
+        !str(set.name, 200) ||
+        !oneOf(set.directionId, ["D1", "D2", "D3"]) ||
+        typeof set.styleConfirmed !== "boolean" ||
+        !Array.isArray(set.assetIds) ||
+        set.assetIds.length > 10000 ||
+        set.assetIds.some((id) => !str(id, 200) || !assets.has(id)) ||
+        (set.sampleAssetId !== undefined &&
+          (!str(set.sampleAssetId, 200) || !assets.has(set.sampleAssetId)))
+      )
+        fail();
+  }
+  for (const task of p.tasks) {
+    for (const key of ["directionId", "designSetId", "inputAssetId"] as const)
+      if (task[key] !== undefined && !str(task[key], 200)) fail();
+    if (
+      task.designSetId !== undefined &&
+      !p.designSets?.some((set) => set.id === task.designSetId)
+    )
+      fail();
+    if (
+      task.inputAssetId !== undefined &&
+      !p.assets.some((asset) => asset.id === task.inputAssetId)
+    )
+      fail();
+  }
+  resource(p.cover);
+  for (const list of [
+    p.assets,
+    p.nodes,
+    p.edges,
+    p.tasks,
+    p.messages,
+    p.requirements,
+    p.documents === undefined ? [] : p.documents,
+    p.brandDocuments === undefined ? [] : p.brandDocuments,
+    p.researchDocuments === undefined ? [] : p.researchDocuments,
+  ]) {
+    if (!Array.isArray(list) || list.length > 10000) fail();
+    uniqueIds(list);
+  }
+  for (const asset of p.assets) {
+    if (
+      !str(asset.name) ||
+      !finite(asset.width, 1, 16384) ||
+      !finite(asset.height, 1, 16384) ||
+      !finite(asset.version, 1, 100000) ||
+      !oneOf(asset.status, [
+        "source",
+        "draft",
+        "pending",
+        "approved",
+        "failed",
+      ]) ||
+      !oneOf(asset.origin, ["demo", "import", "canvas", "workbench"])
+    )
+      fail();
+    resource(asset.url);
+    if (asset.layers !== undefined) {
+      if (!Array.isArray(asset.layers)) fail();
+      uniqueIds(asset.layers);
+      for (const layer of asset.layers) {
+        if (
+          !oneOf(layer.type, ["image", "text", "mask"]) ||
+          !str(layer.name) ||
+          !finite(layer.x) ||
+          !finite(layer.y) ||
+          typeof layer.visible !== "boolean"
+        )
+          fail();
+        if (layer.type === "image") resource(layer.src);
+        if (layer.text !== undefined && !str(layer.text)) fail();
+        for (const key of [
+          "width",
+          "height",
+          "fontSize",
+          "rotation",
+          "strokeWidth",
+        ] as const)
+          if (layer[key] !== undefined && !finite(layer[key])) fail();
+        if (
+          layer.points !== undefined &&
+          (!Array.isArray(layer.points) ||
+            layer.points.some((point) => !finite(point)))
+        )
+          fail();
+      }
+    }
+  }
+  const nodeIds = new Set(p.nodes.map((n) => n.id));
+  for (const node of p.nodes) {
+    if (
+      !record(node.data) ||
+      !record(node.position) ||
+      !finite(node.position.x) ||
+      !finite(node.position.y) ||
+      !str(node.data.label) ||
+      !oneOf(node.type, [
+        "studio",
+        "image",
+        "prompt",
+        "generate",
+        "result",
+        "detail",
+        "group",
+      ]) ||
+      !oneOf(node.data.kind, [
+        "image",
+        "prompt",
+        "generate",
+        "result",
+        "detail",
+        "group",
+      ])
+    )
+      fail();
+    if (node.data.url !== undefined) resource(node.data.url);
+    if (node.data.prompt !== undefined && !str(node.data.prompt)) fail();
+    if (node.data.operation !== undefined && !str(node.data.operation, 100))
+      fail();
+    if (
+      node.data.params !== undefined &&
+      (!record(node.data.params) ||
+        Object.keys(node.data.params).length > 100 ||
+        Object.entries(node.data.params).some(
+          ([key, value]) =>
+            !str(key, 200) ||
+            (typeof value === "string"
+              ? !str(value)
+              : typeof value !== "boolean" &&
+                (typeof value !== "number" || !Number.isFinite(value))),
+        ))
+    )
+      fail();
+    if (
+      node.data.outputSizeMode !== undefined &&
+      !oneOf(node.data.outputSizeMode, ["auto", "original", "ratio", "custom"])
+    )
+      fail();
+    if (node.data.ratio !== undefined && !str(node.data.ratio, 30)) fail();
+    if (
+      node.data.count !== undefined &&
+      (!finite(node.data.count, 1, 16) || !Number.isInteger(node.data.count))
+    )
+      fail();
+    if (
+      node.data.attachmentIds !== undefined &&
+      (!Array.isArray(node.data.attachmentIds) ||
+        node.data.attachmentIds.some((id) => !str(id, 200)))
+    )
+      fail();
+    if (node.data.angle !== undefined) {
+      const angle = node.data.angle;
+      if (
+        !record(angle) ||
+        !oneOf(angle.mode, ["subject", "camera"]) ||
+        !finite(angle.rotation, -180, 180) ||
+        !finite(angle.tilt, -60, 60) ||
+        !finite(angle.zoom, 50, 200)
+      )
+        fail();
+    }
+    if (
+      node.style &&
+      Object.values(node.style).some(
+        (v) => typeof v === "string" && /url\s*\(|expression|@import/i.test(v),
+      )
+    )
+      fail();
+    if (node.parentId) {
+      let parentId: string | undefined = node.parentId;
+      const visited = new Set([node.id]);
+      while (parentId) {
+        if (!nodeIds.has(parentId) || visited.has(parentId)) fail();
+        visited.add(parentId);
+        parentId = p.nodes.find((n) => n.id === parentId)?.parentId;
+      }
+    }
+  }
+  for (const edge of p.edges)
+    if (
+      !str(edge.source, 200) ||
+      !str(edge.target, 200) ||
+      !nodeIds.has(edge.source) ||
+      !nodeIds.has(edge.target)
+    )
+      fail();
+  for (const task of p.tasks)
+    if (
+      !str(task.name) ||
+      !oneOf(task.status, [
+        "queued",
+        "running",
+        "paused",
+        "completed",
+        "failed",
+        "cancelled",
+      ]) ||
+      !finite(task.progress, 0, 100) ||
+      !finite(task.attempts, 0, 100000)
+    )
+      fail();
+  for (const msg of p.messages)
+    if (
+      !str(msg.role, 200) ||
+      !str(msg.text) ||
+      !str(msg.time, 200) ||
+      (msg.modelId !== undefined && !str(msg.modelId, 200))
+    )
+      fail();
+  for (const req of p.requirements)
+    if (
+      !str(req.title) ||
+      !str(req.copy) ||
+      !str(req.description) ||
+      !str(req.size, 100) ||
+      (req.resolution !== undefined && !str(req.resolution, 100)) ||
+      (req.language !== undefined && !str(req.language, 100)) ||
+      (req.purpose !== undefined && !str(req.purpose)) ||
+      typeof req.confirmed !== "boolean"
+    )
+      fail();
+  for (const doc of [
+    ...(p.documents || []),
+    ...(p.brandDocuments || []),
+    ...(p.researchDocuments || []),
+  ])
+    if (
+      !str(doc.name) ||
+      !str(doc.type) ||
+      !finite(doc.size, 0, 100000000) ||
+      !oneOf(doc.status, ["attached", "parsed", "demo"]) ||
+      (doc.content !== undefined && !str(doc.content, 10000000)) ||
+      (doc.storageKey !== undefined && !str(doc.storageKey, 1000)) ||
+      (doc.relativePath !== undefined && !relativePath(doc.relativePath))
+    )
+      fail();
+  const documents = (p.documents || []).map(portableDocument);
+  const brandDocuments = p.brandDocuments?.map(portableDocument);
+  const researchDocuments = p.researchDocuments?.map(portableDocument);
+  const unavailableAttachments = [
+    ...documents,
+    ...(brandDocuments ?? []),
+    ...(researchDocuments ?? []),
+  ].filter(
+    (document) => document.status !== "demo" && document.content === undefined,
+  );
+  const detachedKeys = [
+    ...(p.documents || []),
+    ...(p.brandDocuments || []),
+    ...(p.researchDocuments || []),
+  ].some((document) => document.storageKey !== undefined);
+  const messages = [...p.messages];
+  if (unavailableAttachments.length || detachedKeys)
+    messages.push({
+      id: uid("msg"),
+      role: "system",
+      time: now(),
+      text: unavailableAttachments.length
+        ? `导入提示：${unavailableAttachments.length} 份附件仅保留名称、路径说明与资料记录，原始文件未随项目迁移。请重新上传所需附件；本地存储绑定已清除，不会读取其他项目文件。`
+        : "导入提示：附件的本地存储绑定已清除，可用文本已保留；如需打开原始文件，请重新上传。",
+    });
+  return {
+    ...p,
+    id: uid("project"),
+    documents,
+    ...(brandDocuments ? { brandDocuments } : {}),
+    ...(researchDocuments ? { researchDocuments } : {}),
+    messages,
+    updatedAt: now(),
+  };
+}
+export function recoverState(state: StudioState): StudioState {
+  return {
+    ...state,
+    projects: state.projects.map((p) => ({
+      ...p,
+      tasks: p.tasks.map((t) =>
+        t.status === "running" || t.status === "queued"
+          ? { ...t, status: "paused", error: "演示已暂停，可继续运行" }
+          : t,
+      ),
+    })),
+  };
+}

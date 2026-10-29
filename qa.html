@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="UTF-8" />
+  <title>Twin Stars · 布局验收</title>
+  <style>
+    body {
+      margin: 0;
+      background: #dde1e8;
+      font:
+        13px "Segoe UI",
+        "Microsoft YaHei",
+        sans-serif;
+      color: #43516b;
+    }
+    header {
+      height: 48px;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    button {
+      border: 1px solid #bec8d7;
+      background: #fff;
+      padding: 7px 14px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    iframe {
+      display: block;
+      border: 0;
+      background: white;
+      box-shadow: 0 0 20px #33446620;
+      transform-origin: top left;
+    }
+  </style>
+  <header>
+    独立测试工作区 <button onclick="size(1366, 768)">1366 × 768</button
+    ><button onclick="size(1920, 1080)">1920 × 1080</button
+    ><span id="label">1366 × 768</span>
+  </header>
+  <iframe
+    title="Twin Stars 测试原型"
+    src="/?qa=1"
+    width="1366"
+    height="768"
+  ></iframe>
+  <script>
+    function size(w, h) {
+      const frame = document.querySelector("iframe");
+      frame.width = w;
+      frame.height = h;
+      document.querySelector("#label").textContent = w + " × " + h;
+      frame.style.transform = `scale(${Math.min((innerWidth - 8) / w, (innerHeight - 52) / h, 1)})`;
+    }
+    size(1366, 768);
+    addEventListener("resize", () => {
+      const frame = document.querySelector("iframe");
+      size(Number(frame.width), Number(frame.height));
+    });
+  </script>
+</html>
