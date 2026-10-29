@@ -66,6 +66,8 @@ import {
 } from "lucide-react";
 import { requestCanvasModel, selectCanvasModel } from "../canvasModel";
 import { formatLatency, modelIsImage } from "../modelApi";
+import { saveOriginalImage } from "../imageDownloads";
+import { isLegacyCanvasPreview } from "../canvasLegacy";
 import type { Asset, CanvasNodeData, CanvasProps } from "../types";
 import { exportProject, resolveSize } from "../utils";
 import "@xyflow/react/dist/style.css";
@@ -414,6 +416,7 @@ function CanvasWorkspace({
     Math.round((project.viewport?.zoom || 1) * 100),
   );
   const [runBusy, setRunBusy] = useState(false);
+  const [savingImages, setSavingImages] = useState<string[]>([]);
   const activeRun = useRef<CanvasRun | null>(null);
   const [runStates, setRunStates] = useState<
     Record<string, "running" | "success" | "error" | "stopped">
@@ -1246,6 +1249,17 @@ function CanvasWorkspace({
       throw new Error("连接的图片组还没有图片，请先添加图片。");
     if (imageOutput && actualSize.conflict)
       throw new Error("输出尺寸冲突或无效，请保留一个明确尺寸后运行。");
+    if (
+      imageNodes.some((source) =>
+        isLegacyCanvasPreview(
+          source.data,
+          p.assets.find((a) => a.id === source.data.assetId),
+        ),
+      )
+    )
+      throw new Error(
+        "连接的图片含旧版演示预览（带白边和演示文字）。请连接原图，或在旧结果下点击“从原图重新生成”。",
+      );
     const reply = await requestCanvasModel(
       {
         operation: operationId,
@@ -1522,6 +1536,49 @@ function CanvasWorkspace({
         setRunBusy(false);
       }
     }
+  };
+  const saveNodeImage = async (id: string) => {
+    const p = projectRef.current;
+    const node = p.nodes.find((n) => n.id === id);
+    if (!node?.data.url || savingImages.includes(id)) return;
+    setSavingImages((ids) => [...ids, id]);
+    try {
+      const legacy = isLegacyCanvasPreview(
+        node.data,
+        p.assets.find((a) => a.id === node.data.assetId),
+      );
+      const result = await saveOriginalImage(
+        node.data.url,
+        `${legacy ? "旧版演示预览-" : ""}${node.data.label}`,
+      );
+      if (result.status === "saved")
+        onNotify(`图片已保存到：${result.filePath}`);
+      else if (result.status === "downloaded")
+        onNotify("已发起原图下载，请查看浏览器下载记录。");
+    } catch (error) {
+      onNotify(
+        error instanceof Error ? error.message : "保存图片失败，请重试。",
+      );
+    } finally {
+      setSavingImages((ids) => ids.filter((value) => value !== id));
+    }
+  };
+  const regenerateResult = (id: string) => {
+    const p = projectRef.current;
+    const producers = p.edges
+      .filter((e) => e.target === id)
+      .map((e) => p.nodes.find((n) => n.id === e.source))
+      .filter(
+        (n): n is StudioNode =>
+          !!n &&
+          n.data.kind === "generate" &&
+          inferOperation(n.data) === "generate",
+      );
+    if (producers.length !== 1) {
+      onNotify("未找到唯一的原生成节点，请把原图连接到图片生成节点后运行。");
+      return;
+    }
+    void runNode(producers[0].id);
   };
   const removeSelected = useCallback(() => {
     const p = projectRef.current;
@@ -2487,6 +2544,10 @@ function CanvasWorkspace({
         `${n.className || ""}${connectionTargetId === n.id ? " canvas-connection-target" : ""}`.trim(),
       data: {
         ...n.data,
+        legacyPreview: isLegacyCanvasPreview(
+          n.data,
+          project.assets.find((a) => a.id === n.data.assetId),
+        ),
         showActions: selectionCount <= 1,
         waitingForInput: getInputs(n).pendingSources.length > 0,
         inputPreviews: getInputs(n).imageNodes.map((ref) => ({
@@ -2836,6 +2897,9 @@ function CanvasWorkspace({
               toggleGroup,
               angle: angleNode,
               branch: branchNode,
+              saveImage: (id) => void saveNodeImage(id),
+              regenerate: regenerateResult,
+              savingImages,
               configure: (id) => {
                 const p = projectRef.current;
                 const nodes = p.nodes.map((n) => ({
@@ -3309,6 +3373,15 @@ function CanvasWorkspace({
                           alt={selectedData.label}
                         />
                         <div className="canvas-inline-actions">
+                          <button
+                            onClick={() => void saveNodeImage(selected.id)}
+                            disabled={savingImages.includes(selected.id)}
+                          >
+                            <ArrowDownToLine size={13} />
+                            {savingImages.includes(selected.id)
+                              ? "保存中…"
+                              : "保存原图"}
+                          </button>
                           <button
                             onClick={() =>
                               selectedData.operation === "angle"

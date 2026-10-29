@@ -134,7 +134,7 @@ else {
                   title: "Twin Stars Studio",
                   message: `Twin Stars Studio ${app.getVersion()} · 安装测试版`,
                   detail:
-                    "项目和素材保存在本机。当前 AI 生图仍为演示；Hermes 服务需另行部署。\n迁移网页项目：先在网页导出备份，再在桌面版工作空间导入。",
+                    "项目和素材保存在本机。已接入的 AI 功能使用你配置的模型服务；未接入项在界面中注明。\n迁移网页项目：先在网页导出备份，再在桌面版工作空间导入。",
                 }),
             },
           ],
@@ -167,6 +167,32 @@ else {
         return { action: "deny" };
       });
       const { autoUpdater } = require("electron-updater");
+      const { saveImageFile } = require("./image-files.cjs");
+      let savingImage = false;
+      ipcMain.handle("studio:images:save", async (event, value) => {
+        if (
+          event.sender !== mainWindow.webContents ||
+          event.senderFrame !== mainWindow.webContents.mainFrame ||
+          !isAppUrl(event.senderFrame.url)
+        )
+          throw new Error("不允许的图片保存请求");
+        if (savingImage)
+          return { status: "error", error: "请先完成当前图片的保存。" };
+        savingImage = true;
+        try {
+          return await saveImageFile(value, {
+            downloadsPath: app.getPath("downloads"),
+            choosePath: (options) => dialog.showSaveDialog(mainWindow, options),
+          });
+        } catch (error) {
+          return {
+            status: "error",
+            error: error instanceof Error ? error.message : "图片保存失败。",
+          };
+        } finally {
+          savingImage = false;
+        }
+      });
       const { UpdateService } = require("./update-service.cjs");
       const preferencesPath = path.join(profilePath, "update-preferences.json");
       let updatePreferences = { autoCheck: true };
@@ -265,6 +291,7 @@ else {
             !!report.indexedDBAvailable &&
             !!report.hermesBridgeAvailable &&
             !!report.modelBridgeAvailable &&
+            !!report.imageSaveBridgeAvailable &&
             report.buttons > 10;
           await finishSmoke(
             {
@@ -276,6 +303,7 @@ else {
               indexedDBAvailable: !!report.indexedDBAvailable,
               hermesBridgeAvailable: !!report.hermesBridgeAvailable,
               modelBridgeAvailable: !!report.modelBridgeAvailable,
+              imageSaveBridgeAvailable: !!report.imageSaveBridgeAvailable,
               url: mainWindow.webContents.getURL(),
             },
             ok ? 0 : 1,

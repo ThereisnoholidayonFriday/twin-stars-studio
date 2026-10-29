@@ -2,6 +2,8 @@ import { useContext, useRef, useState } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import {
   ArrowUp,
+  Download,
+  RefreshCw,
   ChevronDown,
   ChevronRight,
   Group,
@@ -150,6 +152,55 @@ export default function CanvasNodeCard({
             <ImagePlus size={32} />
             <span>上传图片</span>
           </button>
+        )}
+        {data.url && (
+          <div
+            className="studio-picture-footer nodrag nopan"
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            {!!data.legacyPreview && (
+              <p className="studio-picture-legacy" role="status">
+                旧版演示预览 · 非模型生成
+                <br />
+                白边和演示文字已写入旧图片
+              </p>
+            )}
+            <div className="studio-picture-save-row">
+              <span>
+                {data.width && data.height
+                  ? `${data.width} × ${data.height} px`
+                  : "原始图片"}
+              </span>
+              <button
+                type="button"
+                aria-label={`保存原图：${data.label}`}
+                title="保存原始图片文件，不截取画布、不缩放或压缩"
+                disabled={actions.savingImages?.includes(id)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  actions.saveImage?.(id);
+                }}
+              >
+                <Download size={13} />
+                {actions.savingImages?.includes(id) ? "保存中…" : "保存原图"}
+              </button>
+            </div>
+            {!!data.legacyPreview && (
+              <button
+                type="button"
+                className="studio-picture-regenerate"
+                disabled={actions.busy}
+                title="使用原生成节点和原始参考图调用模型，费用以服务商计费为准"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  actions.regenerate?.(id);
+                }}
+              >
+                <RefreshCw size={13} />
+                从原图重新生成
+              </button>
+            )}
+          </div>
         )}
         {data.url && selected && data.showActions !== false && (
           <div

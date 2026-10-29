@@ -18,6 +18,16 @@ export type DesktopUpdateState = {
   error: string;
 };
 export type DesktopBridge = {
+  images?: {
+    save(input: {
+      source: string;
+      name: string;
+    }): Promise<{
+      status: "saved" | "cancelled" | "error";
+      filePath?: string;
+      error?: string;
+    }>;
+  };
   updates: {
     getState(): Promise<DesktopUpdateState>;
     check(): Promise<DesktopUpdateState>;

@@ -1,0 +1,32 @@
+import { downloadFile, readFile } from "./utils";
+
+export async function saveOriginalImage(url: string, name: string) {
+  let source = url;
+  if (window.studioDesktop?.images) {
+    // Relative package assets and renderer Blob URLs must be read in their owning renderer.
+    if (!/^(data:|https?:)/.test(source)) {
+      const response = await fetch(source);
+      if (!response.ok) throw new Error("无法读取原图。");
+      const blob = await response.blob();
+      if (blob.size > 25 * 1024 * 1024) throw new Error("图片超过 25 MB。");
+      source = await readFile(new File([blob], name, { type: blob.type }));
+    }
+    const result = await window.studioDesktop.images.save({ source, name });
+    if (result.status === "error")
+      throw new Error(result.error || "保存失败。");
+    return result;
+  }
+  // Browser fallback downloads original bytes; no canvas, resizing, framing or re-encoding.
+  const response = await fetch(source, {
+    credentials: "omit",
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!response.ok) throw new Error("无法下载原图，链接可能已过期。");
+  const blob = await response.blob();
+  if (!blob.type.startsWith("image/")) throw new Error("地址未返回图片。");
+  if (blob.size > 25 * 1024 * 1024) throw new Error("图片超过 25 MB。");
+  const ext = blob.type.split("/")[1].replace("jpeg", "jpg");
+  const filename = `${name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\.(png|jpe?g|webp|gif|bmp|avif)$/i, "") || "图片"}.${ext}`;
+  downloadFile(filename, blob);
+  return { status: "downloaded" as const };
+}

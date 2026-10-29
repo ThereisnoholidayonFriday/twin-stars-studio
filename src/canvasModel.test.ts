@@ -74,6 +74,17 @@ it("sends the real attached image and selected model through the vision wire for
   });
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+it("generates from an original reference without requiring extra prompt text", async () => {
+  const fetcher = mock({ ok: true, images: [png], elapsedMs: 20 });
+  const result = await requestCanvasModel(
+    { ...imageInput, prompt: "", count: 1 },
+    signal(),
+  );
+  expect(result.ok).toBe(true);
+  expect(body(fetcher).images).toEqual([png]);
+  expect(body(fetcher).prompt).toContain("白边");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
 it("carries analysis controls, requested language and user requirements into the request", () => {
   expect(canvasModelPrompt(input)).toContain("分析重点：光影与材质");
   expect(canvasModelPrompt(input)).toContain("描述深度：详细");

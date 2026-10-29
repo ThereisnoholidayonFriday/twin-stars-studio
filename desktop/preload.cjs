@@ -2,6 +2,13 @@ const { ipcRenderer, contextBridge } = require("electron");
 contextBridge.exposeInMainWorld(
   "studioDesktop",
   Object.freeze({
+    images: Object.freeze({
+      save: (value) =>
+        ipcRenderer.invoke("studio:images:save", {
+          source: value?.source,
+          name: value?.name,
+        }),
+    }),
     updates: Object.freeze({
       getState: () => ipcRenderer.invoke("studio:updates:state"),
       check: () => ipcRenderer.invoke("studio:updates:check"),
@@ -32,6 +39,7 @@ if (process.argv.includes("--studio-smoke")) {
       observer.disconnect();
       let hermesBridgeAvailable = false;
       let modelBridgeAvailable = false;
+      let imageSaveBridgeAvailable = false;
       try {
         const result = await fetch("/api/studio/hermes", {
           method: "POST",
@@ -60,6 +68,12 @@ if (process.argv.includes("--studio-smoke")) {
           payload.data?.ok === false &&
           payload.data?.httpStatus === 400;
       } catch {}
+      try {
+        const result = await ipcRenderer.invoke("studio:images:save", {
+          source: "",
+        });
+        imageSaveBridgeAvailable = result?.status === "error";
+      } catch {}
       ipcRenderer.send("studio:smoke-ready", {
         title: document.title,
         buttons: root.querySelectorAll("button").length,
@@ -68,6 +82,7 @@ if (process.argv.includes("--studio-smoke")) {
         indexedDBAvailable: typeof indexedDB !== "undefined",
         hermesBridgeAvailable,
         modelBridgeAvailable,
+        imageSaveBridgeAvailable,
       });
     }
     observer.observe(document.documentElement, {

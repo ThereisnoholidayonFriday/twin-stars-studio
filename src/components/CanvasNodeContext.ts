@@ -6,6 +6,9 @@ export const NodeContext = createContext<{
   toggleGroup: (id: string) => void;
   angle: (id: string) => void;
   branch: (id: string) => void;
+  saveImage?: (id: string) => void;
+  regenerate?: (id: string) => void;
+  savingImages?: string[];
   configure?: (id: string) => void;
   patch?: (id: string, data: Partial<CanvasNodeData>) => void;
   importForNode?: (id: string, files: File[]) => void;
