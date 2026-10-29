@@ -1,0 +1,16 @@
+node_modules/
+.pnpm-store/
+dist/
+*.tsbuildinfo
+.vite/
+test-results/
+release/
+build-cache/
+*.log
+docs/screenshots/
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx

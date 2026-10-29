@@ -1,0 +1,47 @@
+appId: com.twinstars.studio
+productName: Twin Stars Studio
+copyright: Copyright © 2026 Twin Stars Studio
+asar: true
+compression: maximum
+electronDist: node_modules/electron/dist
+directories:
+  output: release
+files:
+  - dist/**/*
+  - desktop/**/*
+  - server/hermesBridge.mjs
+  - package.json
+extraMetadata:
+  main: desktop/main.cjs
+publish:
+  provider: github
+  owner: ThereisnoholidayonFriday
+  repo: twin-stars-studio-releases
+  releaseType: release
+  private: false
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: public/twin-stars.ico
+  executableName: Twin Stars Studio
+  artifactName: Twin-Stars-Studio-${version}-test-${arch}-Setup.${ext}
+  requestedExecutionLevel: asInvoker
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Twin Stars Studio
+  uninstallDisplayName: Twin Stars Studio
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  installerIcon: public/twin-stars.ico
+  uninstallerIcon: public/twin-stars.ico
+  installerLanguages:
+    - zh_CN
+    - en_US
+  language: "2052"

@@ -1,0 +1,300 @@
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  dialog,
+  ipcMain,
+  protocol,
+  session,
+  shell,
+} = require("electron");
+const path = require("node:path");
+const fs = require("node:fs/promises");
+const { pathToFileURL } = require("node:url");
+
+const smoke = process.argv.includes("--smoke-test");
+if (smoke) app.disableHardwareAcceleration();
+const smokeArg = process.argv.find((value) =>
+  value.startsWith("--smoke-output="),
+);
+const smokeRoot = smokeArg
+  ? path.resolve(smokeArg.slice("--smoke-output=".length))
+  : path.join(app.getPath("temp"), "twin-stars-smoke");
+app.setName("Twin Stars Studio");
+const profilePath = smoke
+  ? path.join(smokeRoot, "profile")
+  : path.join(app.getPath("appData"), "Twin Stars Studio");
+require("node:fs").mkdirSync(profilePath, { recursive: true });
+app.setPath("userData", profilePath);
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "twin-stars",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
+]);
+
+let mainWindow;
+const errors = [];
+let smokeTimer;
+let smokeImage;
+let smokeFinishing = false;
+async function finishSmoke(report, code) {
+  if (smokeFinishing) return;
+  smokeFinishing = true;
+  clearTimeout(smokeTimer);
+  await fs.mkdir(smokeRoot, { recursive: true });
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    try {
+      const screenshot =
+        smokeImage ||
+        (await Promise.race([
+          mainWindow.webContents.capturePage(),
+          new Promise((_resolve, reject) =>
+            setTimeout(() => reject(new Error("screenshot timeout")), 3000),
+          ),
+        ]));
+      await fs.writeFile(
+        path.join(smokeRoot, "desktop-smoke.png"),
+        screenshot.toPNG(),
+      );
+    } catch {
+      errors.push("screenshot unavailable");
+    }
+  }
+  await fs.writeFile(
+    path.join(smokeRoot, "report.json"),
+    JSON.stringify(
+      {
+        ...report,
+        appVersion: app.getVersion(),
+        electron: process.versions.electron,
+        chromium: process.versions.chrome,
+        packaged: app.isPackaged,
+        errors,
+      },
+      null,
+      2,
+    ),
+  );
+  app.exit(code);
+}
+
+if (!smoke && !app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+  app
+    .whenReady()
+    .then(async () => {
+      const { APP_URL, desktopHandler, isAppUrl, canOpenExternal } =
+        await import(pathToFileURL(path.join(__dirname, "protocol.mjs")).href);
+      protocol.handle(
+        "twin-stars",
+        desktopHandler(path.join(app.getAppPath(), "dist")),
+      );
+      session.defaultSession.setPermissionRequestHandler(
+        (_webContents, _permission, callback) => callback(false),
+      );
+      session.defaultSession.setPermissionCheckHandler(() => false);
+      const openExternal = (url) => {
+        if (canOpenExternal(url)) void shell.openExternal(url);
+      };
+      const menu = Menu.buildFromTemplate([
+        { label: "文件", submenu: [{ role: "quit", label: "退出" }] },
+        {
+          label: "视图",
+          submenu: [
+            { role: "reload", label: "重新载入" },
+            { role: "resetZoom", label: "实际大小" },
+            { role: "zoomIn", label: "放大界面" },
+            { role: "zoomOut", label: "缩小界面" },
+            { role: "togglefullscreen", label: "全屏" },
+          ],
+        },
+        {
+          label: "帮助",
+          submenu: [
+            {
+              label: "关于 Twin Stars Studio",
+              click: () =>
+                dialog.showMessageBox(mainWindow, {
+                  type: "info",
+                  title: "Twin Stars Studio",
+                  message: `Twin Stars Studio ${app.getVersion()} · 安装测试版`,
+                  detail:
+                    "项目和素材保存在本机。当前 AI 生图仍为演示；Hermes 服务需另行部署。\n迁移网页项目：先在网页导出备份，再在桌面版工作空间导入。",
+                }),
+            },
+          ],
+        },
+      ]);
+      Menu.setApplicationMenu(menu);
+      mainWindow = new BrowserWindow({
+        width: 1440,
+        height: 960,
+        minWidth: 1024,
+        minHeight: 700,
+        show: false,
+        backgroundColor: "#f9f9f9",
+        title: "Twin Stars Studio",
+        icon: path.join(app.getAppPath(), "dist", "twin-stars.ico"),
+        autoHideMenuBar: true,
+        webPreferences: {
+          preload: path.join(__dirname, "preload.cjs"),
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          webSecurity: true,
+          spellcheck: false,
+          offscreen: smoke,
+          additionalArguments: smoke ? ["--studio-smoke"] : [],
+        },
+      });
+      mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+        openExternal(url);
+        return { action: "deny" };
+      });
+      const { autoUpdater } = require("electron-updater");
+      const { UpdateService } = require("./update-service.cjs");
+      const preferencesPath = path.join(profilePath, "update-preferences.json");
+      let updatePreferences = { autoCheck: true };
+      try {
+        const value = JSON.parse(await fs.readFile(preferencesPath, "utf8"));
+        if (typeof value.autoCheck === "boolean")
+          updatePreferences = { autoCheck: value.autoCheck };
+      } catch {}
+      const updates = new UpdateService(autoUpdater, {
+        version: app.getVersion(),
+        enabled: app.isPackaged && !smoke,
+        autoCheck: updatePreferences.autoCheck,
+        savePreferences: (value) =>
+          fs.writeFile(preferencesPath, JSON.stringify(value)),
+      });
+      updates.on("state", (value) => {
+        if (!mainWindow.isDestroyed())
+          mainWindow.webContents.send("studio:updates:changed", value);
+      });
+      const updateIpc = (name, callback) =>
+        ipcMain.handle(`studio:updates:${name}`, (event, value) => {
+          if (
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            !isAppUrl(event.senderFrame.url)
+          )
+            throw new Error("不允许的更新请求");
+          return callback(value);
+        });
+      updateIpc("state", () => updates.snapshot());
+      updateIpc("check", () => updates.check());
+      updateIpc("download", () => updates.download());
+      updateIpc("preferences", (value) => updates.preferences(value));
+      updateIpc("install", () => updates.install());
+      if (!smoke && app.isPackaged) {
+        const firstCheck = setTimeout(() => {
+          if (updates.state.autoCheck) void updates.check();
+        }, 6000);
+        const checks = setInterval(
+          () => {
+            if (updates.state.autoCheck) void updates.check();
+          },
+          4 * 60 * 60 * 1000,
+        );
+        app.on("before-quit", () => {
+          clearTimeout(firstCheck);
+          clearInterval(checks);
+        });
+      }
+      mainWindow.webContents.on("will-navigate", (event, url) => {
+        if (!isAppUrl(url)) {
+          event.preventDefault();
+          openExternal(url);
+        }
+      });
+      mainWindow.webContents.on("will-attach-webview", (event) =>
+        event.preventDefault(),
+      );
+      mainWindow.webContents.on("render-process-gone", (_event, details) => {
+        errors.push(`renderer:${details.reason}`);
+        if (smoke) void finishSmoke({ ok: false }, 1);
+      });
+      mainWindow.webContents.on(
+        "did-fail-load",
+        (_event, code, description, _url, isMainFrame) => {
+          if (isMainFrame && code !== -3)
+            errors.push(`load:${code}:${description}`);
+        },
+      );
+      mainWindow.webContents.on("console-message", (details) => {
+        if (details.level === "error")
+          errors.push(String(details.message).slice(0, 300));
+      });
+      if (smoke) {
+        mainWindow.webContents.on("paint", (_event, _dirty, image) => {
+          smokeImage = image;
+        });
+        smokeTimer = setTimeout(
+          () =>
+            void finishSmoke(
+              { ok: false, error: "renderer readiness timeout" },
+              1,
+            ),
+          30000,
+        );
+        ipcMain.once("studio:smoke-ready", async (event, report) => {
+          if (
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            !isAppUrl(event.senderFrame.url)
+          )
+            return;
+          const ok =
+            !!report.hasWorkspace &&
+            !!report.hasCanvas &&
+            !!report.indexedDBAvailable &&
+            !!report.hermesBridgeAvailable &&
+            report.buttons > 10;
+          await finishSmoke(
+            {
+              ok,
+              title: String(report.title),
+              buttons: Number(report.buttons),
+              hasWorkspace: !!report.hasWorkspace,
+              hasCanvas: !!report.hasCanvas,
+              indexedDBAvailable: !!report.indexedDBAvailable,
+              hermesBridgeAvailable: !!report.hermesBridgeAvailable,
+              url: mainWindow.webContents.getURL(),
+            },
+            ok ? 0 : 1,
+          );
+        });
+      }
+      mainWindow.once("ready-to-show", () => {
+        if (!smoke) mainWindow.show();
+      });
+      await mainWindow.loadURL(smoke ? `${APP_URL}?qa=desktop-smoke` : APP_URL);
+    })
+    .catch(async () => {
+      if (smoke)
+        await finishSmoke({ ok: false, error: "desktop startup failed" }, 1);
+      else {
+        dialog.showErrorBox(
+          "Twin Stars Studio 启动失败",
+          "请重新安装测试版。如果问题仍然存在，请保留本地项目数据并联系开发者。",
+        );
+        app.quit();
+      }
+    });
+  app.on("window-all-closed", () => app.quit());
+}
