@@ -68,6 +68,82 @@
   border: 0;
   padding: 7px;
 }
+.canvas-header .canvas-execution-controls {
+  margin-left: auto;
+  gap: 7px;
+}
+.canvas-header .canvas-run-workflow {
+  background: #dedede;
+  border-color: #dedede;
+  color: #252525;
+  font-weight: 500;
+}
+.canvas-run-progress {
+  color: #aaa;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.canvas-run-log {
+  position: absolute;
+  top: 60px;
+  right: 14px;
+  width: 300px;
+  max-height: 400px;
+  overflow-y: auto;
+  z-index: 50;
+  background: #292929;
+  border: 1px solid #454545;
+  border-radius: 12px;
+  box-shadow: 0 14px 50px #0005;
+  padding: 12px;
+}
+.canvas-run-log header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+}
+.canvas-run-log strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+.canvas-run-log header button {
+  color: #aaa;
+  background: transparent;
+  padding: 4px;
+  border: 0;
+}
+.canvas-run-log > button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: transparent;
+  color: #ccc;
+  border: 0;
+  border-top: 1px solid #383838;
+  padding: 11px 0;
+  font-size: 11px;
+  text-align: left;
+}
+.canvas-run-log > button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.canvas-run-log small {
+  color: #b1c3b6;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.canvas-run-log small.is-error {
+  color: #e4b78f;
+}
+.canvas-run-log p {
+  color: #888;
+  padding: 15px 0;
+}
 .canvas-save-status {
   color: #a6a6a6;
   font-size: 11px;

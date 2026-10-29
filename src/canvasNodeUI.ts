@@ -35,7 +35,9 @@ export function nodeControls(
   return {
     local,
     model: !local,
-    prompt: !local && !["cutout", "layer-separate"].includes(operation),
+    prompt:
+      operation === "text-join" ||
+      (!local && !["cutout", "layer-separate"].includes(operation)),
     references: definition.inputs.some((input) => input.kind === "image"),
     mask: definition.inputs.some((input) => input.kind === "mask"),
     angle: operation === "angle",

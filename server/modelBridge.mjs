@@ -1,0 +1,469 @@
+const protocols = new Set(["openai", "responses", "anthropic", "gemini"]);
+const fail = (message, status = 400) => {
+  throw Object.assign(new Error(message), { status });
+};
+export function modelBaseUrl(value, protocol = "openai") {
+  let url;
+  try {
+    url = new URL(String(value).trim());
+  } catch {
+    fail("请填写完整的模型接口地址");
+  }
+  if (
+    !["https:", "http:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    fail("接口地址需为 HTTP(S)，不能包含账号、密钥或查询参数");
+  if (
+    url.protocol === "http:" &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  )
+    fail("远程接口请使用 HTTPS；本机服务可使用 HTTP");
+  let base = url.href
+    .replace(/\/+$/, "")
+    .replace(
+      /\/(chat\/completions|responses|messages|images\/generations|models)$/,
+      "",
+    );
+  if (new URL(base).pathname === "/")
+    base += protocol === "gemini" ? "/v1beta" : "/v1";
+  return base;
+}
+function route(base, value, fallback) {
+  const path = value?.trim() || fallback;
+  if (
+    typeof path !== "string" ||
+    !/^\/[a-zA-Z0-9_./{}:-]+$/.test(path) ||
+    path.startsWith("//") ||
+    path.includes("..")
+  )
+    fail("接口路径必须是以 / 开头的相对路径，不能包含域名、查询参数或 ..");
+  // Paths are relative to the API base (including its version prefix).
+  return base + path;
+}
+const integer = (value, fallback, min, max) => {
+  if (value === undefined) return fallback;
+  if (!Number.isInteger(value) || value < min || value > max)
+    fail(`参数必须为 ${min}–${max} 的整数`);
+  return value;
+};
+export function buildModelRequest(input) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    !["models", "test", "chat", "image"].includes(input.action)
+  )
+    fail("不支持的模型操作");
+  const config = input.config || {},
+    protocol = config.protocol || "openai";
+  if (!protocols.has(protocol)) fail("不支持的接口协议");
+  const base = modelBaseUrl(config.baseUrl, protocol);
+  const token = input.token ?? "";
+  if (
+    typeof token !== "string" ||
+    token.length > 8192 ||
+    /[\r\n\0]/.test(token)
+  )
+    fail("API Key 格式不正确");
+  if (
+    !token.trim() &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(new URL(base).hostname)
+  )
+    fail("请先填写 API Key");
+  const timeout = integer(config.timeoutSeconds, 60, 3, 300);
+  const maxTokens = integer(config.maxOutputTokens, 2048, 16, 32768);
+  const headers = {
+    Accept: "application/json",
+    "Content-Type": "application/json",
+  };
+  if (protocol === "anthropic") {
+    headers["x-api-key"] = token.trim();
+    headers["anthropic-version"] = "2023-06-01";
+  } else if (protocol === "gemini") headers["x-goog-api-key"] = token.trim();
+  else if (token.trim()) headers.Authorization = `Bearer ${token.trim()}`;
+  let url, body;
+  if (input.action === "models") {
+    url = route(base, config.modelsPath, "/models");
+  } else {
+    const model = config.modelId?.trim();
+    if (!model || model.length > 250 || /[\r\n\0]/.test(model))
+      fail("请填写有效的模型 ID");
+    const image = input.action === "image";
+    if (image && !["openai", "gemini"].includes(protocol))
+      fail("此协议未接入图片生成，请选择 OpenAI 兼容或 Gemini 原生接口");
+    const messages =
+      input.action === "test"
+        ? [{ role: "user", content: "Reply with OK only." }]
+        : input.messages;
+    if (
+      !image &&
+      (!Array.isArray(messages) ||
+        !messages.length ||
+        messages.length > 100 ||
+        messages.some(
+          (m) =>
+            !m ||
+            !["system", "user", "assistant"].includes(m.role) ||
+            typeof m.content !== "string" ||
+            !m.content.trim() ||
+            m.content.length > 60000,
+        ))
+    )
+      fail("消息格式不正确或内容过长");
+    if (
+      image &&
+      (typeof input.prompt !== "string" ||
+        !input.prompt.trim() ||
+        input.prompt.length > 10000)
+    )
+      fail("请填写图片提示词（最多 10000 字符）");
+    const limit = maxTokens;
+    if (protocol === "gemini") {
+      if (!/^[a-zA-Z0-9._-]+$/.test(model.replace(/^models\//, "")))
+        fail("Gemini 模型 ID 格式不正确");
+      url = route(
+        base,
+        image ? config.imagePath : config.chatPath,
+        "/models/{model}:generateContent",
+      ).replace("{model}", model.replace(/^models\//, ""));
+      const system = image
+        ? ""
+        : messages
+            .filter((m) => m.role === "system")
+            .map((m) => m.content)
+            .join("\n");
+      body = {
+        contents: image
+          ? [{ role: "user", parts: [{ text: input.prompt }] }]
+          : messages
+              .filter((m) => m.role !== "system")
+              .map((m) => ({
+                role: m.role === "assistant" ? "model" : "user",
+                parts: [{ text: m.content }],
+              })),
+        generationConfig: image
+          ? { responseModalities: ["TEXT", "IMAGE"] }
+          : { maxOutputTokens: limit },
+        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      };
+    } else if (image) {
+      url = route(base, config.imagePath, "/images/generations");
+      body = { model, prompt: input.prompt, n: 1, size: "1024x1024" };
+    } else if (protocol === "anthropic") {
+      url = route(base, config.chatPath, "/messages");
+      body = {
+        model,
+        max_tokens: limit,
+        system: messages
+          .filter((m) => m.role === "system")
+          .map((m) => m.content)
+          .join("\n"),
+        messages: messages.filter((m) => m.role !== "system"),
+      };
+    } else if (protocol === "responses") {
+      url = route(base, config.chatPath, "/responses");
+      body = { model, input: messages, max_output_tokens: limit, store: false };
+    } else {
+      url = route(base, config.chatPath, "/chat/completions");
+      body = { model, messages, stream: false };
+      body[
+        /^(gpt-[5-9]|o[1-9])/.test(model)
+          ? "max_completion_tokens"
+          : "max_tokens"
+      ] = limit;
+    }
+  }
+  return {
+    url,
+    options: {
+      method: body ? "POST" : "GET",
+      headers,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      redirect: "error",
+    },
+    timeout,
+  };
+}
+async function readJson(response) {
+  const reader = response.body?.getReader();
+  if (!reader) fail("模型服务返回空响应", 502);
+  const chunks = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 24 * 1024 * 1024) {
+        await reader.cancel();
+        fail("模型响应超过 24 MB 限制", 502);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    fail("接口返回非 JSON，请检查地址是否指向网页或登录页", 502);
+  }
+}
+const textParts = (value) =>
+  typeof value === "string"
+    ? value
+    : Array.isArray(value)
+      ? value
+          .filter((p) => !p.thought)
+          .map((p) => p.text || "")
+          .join("")
+      : "";
+export function normalizeModelResult(data, action, protocol) {
+  if (!data || typeof data !== "object" || data.error)
+    fail("服务返回错误或无效响应，请检查模型权限、参数与额度", 502);
+  if (action === "models") {
+    const items = Array.isArray(data) ? data : (data.data ?? data.models);
+    if (!Array.isArray(items))
+      fail("接口未返回模型列表；可手动填写模型 ID", 502);
+    const models = [
+      ...new Map(
+        items
+          .map((item) => {
+            const id =
+              typeof item === "string" ? item : (item?.id ?? item?.name);
+            return typeof id === "string" && id.trim()
+              ? [
+                  id.replace(/^models\//, ""),
+                  {
+                    id: id.replace(/^models\//, ""),
+                    name: item.displayName || item.display_name || id,
+                  },
+                ]
+              : null;
+          })
+          .filter(Boolean),
+      ).values(),
+    ].sort((a, b) => a.id.localeCompare(b.id));
+    return { models };
+  }
+  const parts = data.candidates?.[0]?.content?.parts;
+  if (action === "image") {
+    const images = (
+      protocol === "gemini"
+        ? (parts || [])
+            .map((p) => p.inlineData || p.inline_data)
+            .filter(Boolean)
+            .map((p) => ({ b64_json: p.data, mime: p.mimeType || p.mime_type }))
+        : data.data || []
+    )
+      .map((item) => {
+        if (item.b64_json && /^[A-Za-z0-9+/\r\n]+={0,2}$/.test(item.b64_json)) {
+          const mime = item.mime || "image/png";
+          if (!["image/png", "image/jpeg", "image/webp"].includes(mime))
+            return null;
+          const bytes = Buffer.from(item.b64_json, "base64");
+          if (!(
+            bytes
+              .subarray(0, 8)
+              .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+            (bytes[0] === 255 && bytes[1] === 216) ||
+            (bytes.toString("ascii", 0, 4) === "RIFF" &&
+              bytes.toString("ascii", 8, 12) === "WEBP")
+          ))
+            return null;
+          return `data:${mime};base64,${item.b64_json}`;
+        }
+        try {
+          const u = new URL(item.url);
+          if (
+            ["https:", "http:"].includes(u.protocol) &&
+            !u.username &&
+            !u.password
+          )
+            return u.href;
+        } catch {}
+        return null;
+      })
+      .filter(Boolean);
+    if (!images.length)
+      fail(
+        "请求已返回，但没有有效图片。若服务为异步生图接口，请核对任务记录；不要重复提交",
+        502,
+      );
+    return { images };
+  }
+  const text =
+    protocol === "anthropic"
+      ? textParts(data.content)
+      : protocol === "gemini"
+        ? textParts(parts)
+        : protocol === "responses"
+          ? data.output_text ||
+            (data.output || [])
+              .filter((o) => o.type === "message")
+              .map((o) => textParts(o.content))
+              .join("\n")
+          : textParts(data.choices?.[0]?.message?.content);
+  if (!text?.trim())
+    fail("请求已返回，但模型正文为空；请检查输出额度、内容拦截或接口协议", 502);
+  const tokens =
+    data.usage?.completion_tokens ??
+    data.usage?.output_tokens ??
+    data.usageMetadata?.candidatesTokenCount;
+  return {
+    text,
+    ...(Number.isFinite(tokens) && tokens >= 0 ? { outputTokens: tokens } : {}),
+  };
+}
+export async function forwardModel(input, fetcher = fetch, externalSignal) {
+  const start = performance.now();
+  let timer;
+  try {
+    const { url, options, timeout } = buildModelRequest(input);
+    const controller = new AbortController();
+    timer = setTimeout(() => controller.abort(), timeout * 1000);
+    const signal = externalSignal
+      ? AbortSignal.any([externalSignal, controller.signal])
+      : controller.signal;
+    const fetchJson = async (target) => {
+      const upstream = await fetcher(target, { ...options, signal });
+      if (!upstream.ok) {
+        await upstream.body?.cancel();
+        const hints = {
+          401: "认证失败，请检查 API Key",
+          403: "无访问权限，请检查模型权限或地区限制",
+          404: "接口或模型不存在，请检查协议、路径与模型 ID",
+          429: "请求限流或额度不足，请稍后再试",
+        };
+        fail(
+          `HTTP ${upstream.status} · ${hints[upstream.status] || "模型服务请求失败，请检查参数或服务状态"}`,
+          upstream.status,
+        );
+      }
+      return { data: await readJson(upstream), status: upstream.status };
+    };
+    let { data, status } = await fetchJson(url);
+    let result = normalizeModelResult(
+      data,
+      input.action,
+      input.config.protocol || "openai",
+    );
+    if (input.action === "models") {
+      const seen = new Set();
+      let pages = 1;
+      while (data.nextPageToken || data.has_more) {
+        const cursor = data.nextPageToken || data.last_id;
+        if (!cursor || seen.has(cursor) || pages >= 20)
+          fail("模型列表分页未完成，请缩小服务端列表或手动填写模型 ID", 502);
+        seen.add(cursor);
+        pages++;
+        const next = new URL(url);
+        next.searchParams.set(
+          data.nextPageToken ? "pageToken" : "after_id",
+          cursor,
+        );
+        ({ data } = await fetchJson(next.href));
+        result.models.push(
+          ...normalizeModelResult(data, "models", input.config.protocol).models,
+        );
+      }
+      result.models = [
+        ...new Map(result.models.map((m) => [m.id, m])).values(),
+      ].sort((a, b) => a.id.localeCompare(b.id));
+    }
+    return {
+      ...result,
+      ok: true,
+      httpStatus: status,
+      elapsedMs: Math.round(performance.now() - start),
+      checkedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    const aborted =
+      error.name === "AbortError" || error.name === "TimeoutError";
+    return {
+      ok: false,
+      httpStatus: error.status,
+      elapsedMs: Math.round(performance.now() - start),
+      checkedAt: new Date().toISOString(),
+      error: error.status
+        ? error.message
+        : aborted
+          ? "请求超时或已取消；服务端可能仍在处理，请核对后再重试"
+          : "无法连接模型服务，请检查地址、网络与证书",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export function modelMiddleware(fetcher = fetch) {
+  return async (req, res, next) => {
+    if (req.url?.split("?")[0] !== "/api/studio/model") return next();
+    let status = 200,
+      payload;
+    const controller = new AbortController();
+    res.on("close", () => {
+      if (!res.writableEnded) controller.abort();
+    });
+    try {
+      if (
+        req.method !== "POST" ||
+        req.headers["x-studio-request"] !== "model" ||
+        !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+          req.socket.remoteAddress,
+        )
+      )
+        fail("仅允许软件内的模型请求", 403);
+      if (req.headers.origin) {
+        let origin;
+        try {
+          origin = new URL(req.headers.origin);
+        } catch {
+          fail("来源无效", 403);
+        }
+        if (
+          origin.host !== req.headers.host ||
+          !["http:", "https:"].includes(origin.protocol)
+        )
+          fail("来源不匹配", 403);
+      }
+      if (!String(req.headers["content-type"]).startsWith("application/json"))
+        fail("请使用 JSON 请求");
+      const chunks = [];
+      let size = 0;
+      for await (const part of req) {
+        size += part.length;
+        if (size > 1024 * 1024) fail("请求内容过大", 413);
+        chunks.push(part);
+      }
+      let input;
+      try {
+        input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        fail("请求格式不正确");
+      }
+      payload = { data: await forwardModel(input, fetcher, controller.signal) };
+    } catch (error) {
+      status = error.status || 502;
+      payload = { error: error.status ? error.message : "模型接口处理失败" };
+    }
+    res.writeHead(status, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify(payload));
+  };
+}
+export default function modelBridge() {
+  const install = (server) => {
+    server.middlewares.use(modelMiddleware());
+  };
+  return {
+    name: "studio-model-bridge",
+    configureServer: install,
+    configurePreviewServer: install,
+  };
+}

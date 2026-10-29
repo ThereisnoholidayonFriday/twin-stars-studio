@@ -1,6 +1,7 @@
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { forwardHermes } from "../server/hermesBridge.mjs";
+import { forwardModel } from "../server/modelBridge.mjs";
 
 export const APP_URL = "twin-stars://studio/";
 export const APP_ORIGIN = "twin-stars://studio";
@@ -87,19 +88,25 @@ const json = (payload, status = 200) =>
 
 export function desktopHandler(
   root,
-  { loadAsset = readFile, callHermes = forwardHermes } = {},
+  {
+    loadAsset = readFile,
+    callHermes = forwardHermes,
+    callModel = forwardModel,
+  } = {},
 ) {
   return async (request) => {
     if (!isAppUrl(request.url)) return json({ error: "来源无效" }, 403);
     const url = new URL(request.url);
-    if (url.pathname === "/api/studio/hermes") {
+    if (["/api/studio/hermes", "/api/studio/model"].includes(url.pathname)) {
+      const isModel = url.pathname === "/api/studio/model";
       const origin = request.headers.get("origin");
       if (
         request.method !== "POST" ||
-        request.headers.get("x-studio-request") !== "hermes" ||
+        request.headers.get("x-studio-request") !==
+          (isModel ? "model" : "hermes") ||
         (origin && origin !== APP_ORIGIN)
       )
-        return json({ error: "仅允许软件内的 Hermes 请求" }, 403);
+        return json({ error: "仅允许软件内的接口请求" }, 403);
       if (!request.headers.get("content-type")?.startsWith("application/json"))
         return json({ error: "请使用 JSON 请求" }, 400);
       try {
@@ -112,7 +119,7 @@ export function desktopHandler(
             const { done, value } = await reader.read();
             if (done) break;
             bytes += value.byteLength;
-            if (bytes > 32768) {
+            if (bytes > (isModel ? 1024 * 1024 : 32768)) {
               await reader.cancel();
               return json({ error: "请求内容过大" }, 413);
             }
@@ -127,10 +134,16 @@ export function desktopHandler(
         } catch {
           return json({ error: "请求格式不正确" }, 400);
         }
-        return json({ data: await callHermes(input) });
+        return json({
+          data: isModel
+            ? await callModel(input, undefined, request.signal)
+            : await callHermes(input),
+        });
       } catch (error) {
         return json(
-          { error: error.status ? error.message : "Hermes 接口处理失败" },
+          {
+            error: error.status ? error.message : "模型或 Hermes 接口处理失败",
+          },
           error.status || 502,
         );
       }

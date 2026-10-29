@@ -35,6 +35,17 @@ import type { Connector, ModelConfig, Persona, SettingsProps } from "../types";
 import "./Settings.css";
 import WeChatSettings from "./WeChatSettings";
 import UpdateSettings from "./UpdateSettings";
+import ModelConnection, {
+  ModelProtocolFields,
+  ModelTestResult,
+} from "./ModelConnection";
+import {
+  clearModelKey,
+  getModelKey,
+  setModelKey,
+  getModelTest,
+  rememberModelTest,
+} from "../modelApi";
 
 type Section =
   "models" | "personas" | "connectors" | "remote" | "team" | "updates";
@@ -257,6 +268,18 @@ export default function Settings({
   const [connectorDraft, setConnectorDraft] = useState<Connector | null>(null);
   const [transport, setTransport] = useState<"http" | "stdio">("http");
   const [sessionKeys, setSessionKeys] = useState<Record<string, string>>({});
+  const [, refreshModelTests] = useState(0);
+  const draftToken = modelDraft
+    ? (sessionKeys[modelDraft.id] ?? getModelKey(modelDraft))
+    : "";
+  const testFor = getModelTest;
+  function editModel(model: ModelConfig) {
+    setSessionKeys((previous) => ({
+      ...previous,
+      [model.id]: getModelKey(model),
+    }));
+    setModelDraft({ ...model, capabilities: [...model.capabilities] });
+  }
   const [teamName, setTeamName] = useState(state.teamName);
   const [inviteName, setInviteName] = useState("");
   const [members, setMembers] = useState([
@@ -314,6 +337,39 @@ export default function Settings({
       tell("请填写显示名称、接口地址和模型 ID。");
       return;
     }
+    try {
+      const url = new URL(draft.baseUrl);
+      if (
+        !["https:", "http:"].includes(url.protocol) ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash
+      )
+        throw Error();
+      if (
+        url.protocol === "http:" &&
+        !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+      )
+        throw Error();
+    } catch {
+      tell(
+        "请输入有效的 HTTPS 接口地址，本机接口可使用 HTTP；密钥请填入专用输入框。",
+      );
+      return;
+    }
+    for (const path of [draft.modelsPath, draft.chatPath, draft.imagePath]) {
+      if (
+        path?.trim() &&
+        (!/^\/[a-zA-Z0-9_./{}:-]+$/.test(path.trim()) ||
+          path.startsWith("//") ||
+          path.includes(".."))
+      ) {
+        tell("接口路径必须为 / 开头的相对路径，不能包含域名或 ..");
+        return;
+      }
+    }
+    setModelKey(draft, draftToken);
     onChange({
       models: state.models.some((item) => item.id === draft.id)
         ? state.models.map((item) => (item.id === draft.id ? draft : item))
@@ -321,7 +377,7 @@ export default function Settings({
     });
     setModelDraft(null);
     tell(
-      "模型配置已保存到本地；连接仍未验证。API 密钥仅保留在当前设置会话中。",
+      "模型配置已保存；API 密钥在本次软件会话中可用于工作台，重启或刷新后需重新填写。",
     );
   }
   function removeModel(model: ModelConfig) {
@@ -330,6 +386,7 @@ export default function Settings({
       return;
     }
     const models = state.models.filter((item) => item.id !== model.id);
+    clearModelKey(model.id);
     const affected = state.personas.filter(
       (persona) => persona.modelId === model.id,
     ).length;
@@ -519,9 +576,13 @@ export default function Settings({
                               <h3>
                                 {model.name}
                                 <span className="settings-state-badge">
-                                  {model.status === "demo"
-                                    ? "演示配置"
-                                    : "未验证"}
+                                  {testFor(model)
+                                    ? testFor(model)!.ok
+                                      ? "测试成功"
+                                      : "测试失败"
+                                    : model.status === "demo"
+                                      ? "演示配置"
+                                      : "未验证"}
                                 </span>
                               </h3>
                               <p>
@@ -533,12 +594,7 @@ export default function Settings({
                               <button
                                 className="icon-button"
                                 aria-label={`编辑 ${model.name}`}
-                                onClick={() =>
-                                  setModelDraft({
-                                    ...model,
-                                    capabilities: [...model.capabilities],
-                                  })
-                                }
+                                onClick={() => editModel(model)}
                               >
                                 <Pencil size={16} />
                               </button>
@@ -579,16 +635,15 @@ export default function Settings({
                             </div>
                             <button
                               className="settings-text-button"
-                              onClick={() =>
-                                tell(
-                                  `“${model.name}”连接测试演示：已展示本地配置，不发送 API 请求，无法判断密钥、模型或连接是否可用。`,
-                                )
-                              }
+                              onClick={() => editModel(model)}
                             >
                               <FlaskConical size={14} />
-                              连接测试 · 演示
+                              连接测试 / 获取模型
                             </button>
                           </div>
+                          {testFor(model) && (
+                            <ModelTestResult result={testFor(model)!} />
+                          )}
                         </article>
                       ))}
                     </div>
@@ -604,7 +659,7 @@ export default function Settings({
                 <LockKeyhole size={15} />
                 <p>
                   配置保存在本机；API Key
-                  仅在当前设置会话暂存。连接测试为演示，不会发送请求。
+                  仅在本次软件会话的内存中暂存，刷新或退出后清除。测试会发送真实请求；测试结果仅代表当前配置与当前时刻。
                 </p>
               </div>
             </>
@@ -1011,10 +1066,11 @@ export default function Settings({
                 ? "添加推理模型"
                 : "添加图像模型"
           }
-          subtitle="接入配置与真实调用分开；本原型不会验证或发送请求。"
+          subtitle="配置接口、获取模型并验证实际调用。保存后可在工作台使用文本模型。"
           onClose={() => setModelDraft(null)}
         >
           <form className="settings-form" onSubmit={saveModel}>
+            <ModelProtocolFields model={modelDraft} onChange={setModelDraft} />
             <label>
               模型板块
               <select
@@ -1088,16 +1144,25 @@ export default function Settings({
               <input
                 type="password"
                 autoComplete="off"
-                value={sessionKeys[modelDraft.id] ?? ""}
+                value={draftToken}
                 onChange={(event) =>
                   setSessionKeys({
                     ...sessionKeys,
                     [modelDraft.id]: event.target.value,
                   })
                 }
-                placeholder="可留空体验配置流程"
+                placeholder="服务商 API Key；本机免认证接口可留空"
               />
             </label>
+            <ModelConnection
+              model={modelDraft}
+              token={draftToken}
+              onChange={setModelDraft}
+              onResult={(model, token, result) => {
+                rememberModelTest(model, token, result);
+                refreshModelTests((value) => value + 1);
+              }}
+            />
             <fieldset className="settings-capabilities">
               <legend>
                 模型能力 <span>按实际接口选择</span>
@@ -1146,21 +1211,23 @@ export default function Settings({
             <div className="settings-form-note">
               <LockKeyhole size={15} />
               <p>
-                模型配置存于本机；密钥在离开设置页面后清除。连接测试只展示演示反馈。
+                模型配置存于本机；密钥仅保留到本次软件会话结束，不进入项目备份。能力标签不会自动启用尚未接入的画布操作。
               </p>
             </div>
             <div className="settings-modal-footer">
               <button
                 type="button"
                 className="settings-text-button"
-                onClick={() =>
-                  tell(
-                    "连接测试演示：未发送请求，接口、凭据和模型可用性仍未验证。",
-                  )
-                }
+                onClick={() => {
+                  setSessionKeys((previous) => ({
+                    ...previous,
+                    [modelDraft.id]: "",
+                  }));
+                  clearModelKey(modelDraft.id);
+                }}
               >
                 <FlaskConical size={15} />
-                测试 · 演示
+                清除密钥
               </button>
               <div>
                 <button

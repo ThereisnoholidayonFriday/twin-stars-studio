@@ -1,7 +1,8 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import hermesBridge from "./server/hermesBridge.mjs";
+import modelBridge from "./server/modelBridge.mjs";
 export default defineConfig({
-  plugins: [react(), hermesBridge()],
+  plugins: [react(), hermesBridge(), modelBridge()],
   server: { port: 5173, strictPort: true },
 });

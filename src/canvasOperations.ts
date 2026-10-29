@@ -18,6 +18,9 @@ export type OperationId =
   | "crop"
   | "rotate"
   | "color-adjust"
+  | "image-collect"
+  | "image-select"
+  | "text-join"
   | "relight"
   | "split"
   | "grid"
@@ -174,6 +177,55 @@ const backgroundOptions: [string, string][] = [
 const define = (definition: OperationDefinition) => definition;
 
 export const OPERATIONS: OperationDefinition[] = [
+  define({
+    id: "image-collect",
+    label: "图片收集",
+    description: "汇总多个上游的最新图片，统一输出。",
+    category: "workflow",
+    inputs: [input("images", "输入图片", "image", true, true)],
+    output: "images",
+    params: [],
+    buttonLabel: "收集图片",
+    capabilities: [],
+    execution: "local",
+    showSize: false,
+    showResolution: false,
+  }),
+  define({
+    id: "image-select",
+    label: "图片筛选",
+    description: "从一批图片中选择一张传递给下游。",
+    category: "workflow",
+    inputs: [input("images", "候选图片", "image", true, true)],
+    output: "image",
+    params: [],
+    buttonLabel: "输出所选图片",
+    capabilities: [],
+    execution: "local",
+    showSize: false,
+    showResolution: false,
+  }),
+  define({
+    id: "text-join",
+    label: "文本拼接",
+    description: "按连接顺序合并文本，可追加自己的内容。",
+    category: "prompt",
+    inputs: [input("texts", "输入文本", "text", false, true)],
+    output: "text",
+    params: [
+      select("separator", "分隔方式", [
+        ["line", "换行"],
+        ["paragraph", "空行"],
+        ["comma", "逗号"],
+      ]),
+      toggle("deduplicate", "移除重复段落", true),
+    ],
+    buttonLabel: "拼接文本",
+    capabilities: [],
+    execution: "local",
+    showSize: false,
+    showResolution: false,
+  }),
   define({
     id: "generate",
     label: "图片生成",

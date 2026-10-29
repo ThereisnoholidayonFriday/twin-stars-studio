@@ -61,6 +61,8 @@ export type Task = {
   error?: string;
 };
 export type Message = {
+  delivery?: "pending" | "complete" | "failed";
+  latencyMs?: number;
   modelId?: string;
   id: string;
   role: string;
@@ -173,6 +175,12 @@ export type DesignSet = {
   styleConfirmed: boolean;
 };
 export type ModelConfig = {
+  protocol?: "openai" | "responses" | "anthropic" | "gemini";
+  timeoutSeconds?: number;
+  maxOutputTokens?: number;
+  chatPath?: string;
+  modelsPath?: string;
+  imagePath?: string;
   category?: "reasoning" | "image";
   id: string;
   name: string;

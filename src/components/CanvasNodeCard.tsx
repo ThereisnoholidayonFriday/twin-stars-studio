@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import {
   ArrowUp,
@@ -16,14 +16,22 @@ import {
   ScanLine,
   FileText,
   Plus,
+  Images,
+  ListFilter,
+  Combine,
+  Check,
+  LoaderCircle,
+  CircleAlert,
+  SlidersHorizontal,
 } from "lucide-react";
-import type { CanvasNodeData, ModelConfig } from "../types";
+import type { CanvasNodeData } from "../types";
 import {
   getOperation,
   inferOperation,
   createOperationParams,
 } from "../canvasOperations";
 import { nodeControls } from "../canvasNodeUI";
+import { isLocalImageOperation } from "../localImageOperations";
 import {
   CanvasOutputSettings,
   CanvasTextTools,
@@ -32,27 +40,7 @@ import {
   type OutputValue,
 } from "./CanvasFields";
 import "./CanvasNodeCard.css";
-export const NodeContext = createContext<{
-  edit: (id: string) => void;
-  run: (id: string) => void;
-  toggleGroup: (id: string) => void;
-  angle: (id: string) => void;
-  branch: (id: string) => void;
-  configure?: (id: string) => void;
-  patch?: (id: string, data: Partial<CanvasNodeData>) => void;
-  importForNode?: (id: string, files: File[]) => void;
-  chooseReferences?: (id: string) => void;
-  translate?: (id: string, language: string) => void;
-  detail?: () => void;
-  models?: ModelConfig[];
-  busy?: boolean;
-}>({
-  edit: () => {},
-  run: () => {},
-  toggleGroup: () => {},
-  angle: () => {},
-  branch: () => {},
-});
+import { NodeContext } from "./CanvasNodeContext";
 export default function CanvasNodeCard({
   id,
   data,
@@ -64,6 +52,19 @@ export default function CanvasNodeCard({
   const operation = getOperation(inferOperation(data)),
     params = { ...createOperationParams(operation.id), ...data.params },
     ui = nodeControls(operation.id, params);
+  const RunIcon =
+    actions.runStates?.[id] === "running" ? LoaderCircle : ArrowUp;
+  const OperationIcon =
+    operation.id === "image-collect"
+      ? Images
+      : operation.id === "image-select"
+        ? ListFilter
+        : operation.id === "text-join"
+          ? Combine
+          : ui.local
+            ? SlidersHorizontal
+            : Sparkles;
+  const runState = actions.runStates?.[id];
   const refs = (data.inputPreviews || []) as {
     id: string;
     url: string;
@@ -212,23 +213,44 @@ export default function CanvasNodeCard({
       />
       <header className="sn-heading">
         <span>
-          {prompt ? <TextCursorInput size={14} /> : <Sparkles size={14} />}
+          {prompt ? <TextCursorInput size={14} /> : <OperationIcon size={14} />}
           <strong>{data.label}</strong>
         </span>
-        {!prompt && (
-          <button
-            className={`nodrag sn-icon ${expanded ? "active" : ""}`}
-            aria-label={`${data.label}参数`}
-            title="节点参数"
-            aria-expanded={expanded}
-            onClick={() => {
-              setExpanded(!expanded);
-              actions.configure?.(id);
-            }}
-          >
-            <Settings2 size={14} />
-          </button>
+        {!prompt && runState && (
+          <span className={`sn-run-state is-${runState}`} role="status">
+            {runState === "running" ? (
+              <LoaderCircle size={11} />
+            ) : runState === "success" ? (
+              <Check size={11} />
+            ) : (
+              <CircleAlert size={11} />
+            )}
+            {runState === "running"
+              ? "运行中"
+              : runState === "success"
+                ? "已完成"
+                : runState === "stopped"
+                  ? "已停止"
+                  : "待处理"}
+          </span>
         )}
+        {!prompt &&
+          (operation.params.length > 0 ||
+            operation.inputs.filter((input) => input.kind === "image").length >
+              1) && (
+            <button
+              className={`nodrag sn-icon ${expanded ? "active" : ""}`}
+              aria-label={`${data.label}参数`}
+              title="节点参数"
+              aria-expanded={expanded}
+              onClick={() => {
+                setExpanded(!expanded);
+                actions.configure?.(id);
+              }}
+            >
+              <Settings2 size={14} />
+            </button>
+          )}
       </header>
       {prompt ? (
         <textarea
@@ -243,26 +265,50 @@ export default function CanvasNodeCard({
           {ui.references && (
             <div className="sn-reference-area">
               {refs.length ? (
-                <div className="sn-reference-strip">
-                  {refs.slice(0, 4).map((ref, index) => (
-                    <button
-                      key={ref.id}
-                      className="nodrag"
-                      aria-label={`编辑参考图片 ${index + 1}`}
-                      onClick={() => actions.edit(ref.id)}
-                    >
-                      <img src={ref.url} alt={ref.label} />
-                      {["compose", "migrate", "replicate"].includes(
-                        operation.id,
-                      ) && (
-                        <small>
-                          {operation.inputs.filter(
-                            (role) => role.kind === "image",
-                          )[index]?.label || "参考"}
-                        </small>
-                      )}
-                    </button>
-                  ))}
+                <div
+                  className={`sn-reference-strip ${operation.id === "image-select" || operation.id === "image-collect" ? "sn-image-list" : ""}`}
+                >
+                  {refs
+                    .slice(
+                      0,
+                      operation.id === "image-select" ||
+                        operation.id === "image-collect"
+                        ? refs.length
+                        : 4,
+                    )
+                    .map((ref, index) => (
+                      <button
+                        key={ref.id}
+                        className="nodrag"
+                        aria-label={
+                          operation.id === "image-select"
+                            ? `选择第 ${index + 1} 张图片`
+                            : `编辑参考图片 ${index + 1}`
+                        }
+                        aria-pressed={
+                          operation.id === "image-select"
+                            ? (data.primaryReferenceId || refs[0]?.id) ===
+                              ref.id
+                            : undefined
+                        }
+                        onClick={() =>
+                          operation.id === "image-select"
+                            ? patch({ primaryReferenceId: ref.id })
+                            : actions.edit(ref.id)
+                        }
+                      >
+                        <img src={ref.url} alt={ref.label} />
+                        {["compose", "migrate", "replicate"].includes(
+                          operation.id,
+                        ) && (
+                          <small>
+                            {operation.inputs.filter(
+                              (role) => role.kind === "image",
+                            )[index]?.label || "参考"}
+                          </small>
+                        )}
+                      </button>
+                    ))}
                   <button
                     className="sn-add-ref nodrag"
                     aria-label="添加参考图片"
@@ -321,11 +367,13 @@ export default function CanvasNodeCard({
               className="sn-prompt nodrag nowheel"
               aria-label={`${data.label}提示词`}
               placeholder={
-                operation.id === "prompt-reverse"
-                  ? "输入分析重点（可选）…"
-                  : operation.id === "prompt-edit"
-                    ? "输入需要改写的提示词…"
-                    : "描述想要的画面…"
+                operation.id === "text-join"
+                  ? "追加文本（可选）…"
+                  : operation.id === "prompt-reverse"
+                    ? "输入分析重点（可选）…"
+                    : operation.id === "prompt-edit"
+                      ? "输入需要改写的提示词…"
+                      : "描述想要的画面…"
               }
               value={data.prompt || ""}
               onChange={(event) => patch({ prompt: event.target.value })}
@@ -378,6 +426,25 @@ export default function CanvasNodeCard({
         className="sn-toolbar nodrag nopan"
         onDoubleClick={(event) => event.stopPropagation()}
       >
+        {!prompt && isLocalImageOperation(operation.id, params) && (
+          <label className="sn-batch-mode" title="输入图片处理范围">
+            <Images size={12} />
+            <select
+              aria-label="处理图片范围"
+              value={data.batchMode === "first" ? "first" : "all"}
+              onChange={(event) => patch({ batchMode: event.target.value })}
+            >
+              <option value="all">
+                全部图片{refs.length ? ` · ${refs.length}` : ""}
+              </option>
+              <option value="first">主参考图</option>
+            </select>
+          </label>
+        )}
+        {!prompt &&
+          ["image-collect", "image-select"].includes(operation.id) && (
+            <span className="sn-input-count">{refs.length} 张输入</span>
+          )}
         {!prompt && ui.model && (
           <CanvasModelPicker
             operation={operation.id}
@@ -414,7 +481,10 @@ export default function CanvasNodeCard({
             aria-label={operation.buttonLabel}
             onClick={() => actions.run(id)}
           >
-            <ArrowUp size={16} />
+            <RunIcon
+              size={16}
+              className={runState === "running" ? "sn-spinning" : undefined}
+            />
           </button>
         )}
       </footer>

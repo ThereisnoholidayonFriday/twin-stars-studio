@@ -31,6 +31,7 @@ if (process.argv.includes("--studio-smoke")) {
       if (!root?.querySelector("button")) return;
       observer.disconnect();
       let hermesBridgeAvailable = false;
+      let modelBridgeAvailable = false;
       try {
         const result = await fetch("/api/studio/hermes", {
           method: "POST",
@@ -44,6 +45,21 @@ if (process.argv.includes("--studio-smoke")) {
       } catch {
         /* Report a failed bridge without calling any external service. */
       }
+      try {
+        const result = await fetch("/api/studio/model", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Studio-Request": "model",
+          },
+          body: JSON.stringify({ action: "__desktop_contract_check__" }),
+        });
+        const payload = await result.json();
+        modelBridgeAvailable =
+          result.ok &&
+          payload.data?.ok === false &&
+          payload.data?.httpStatus === 400;
+      } catch {}
       ipcRenderer.send("studio:smoke-ready", {
         title: document.title,
         buttons: root.querySelectorAll("button").length,
@@ -51,6 +67,7 @@ if (process.argv.includes("--studio-smoke")) {
         hasCanvas: root.textContent.includes("无限画布"),
         indexedDBAvailable: typeof indexedDB !== "undefined",
         hermesBridgeAvailable,
+        modelBridgeAvailable,
       });
     }
     observer.observe(document.documentElement, {

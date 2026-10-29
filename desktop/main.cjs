@@ -264,6 +264,7 @@ else {
             !!report.hasCanvas &&
             !!report.indexedDBAvailable &&
             !!report.hermesBridgeAvailable &&
+            !!report.modelBridgeAvailable &&
             report.buttons > 10;
           await finishSmoke(
             {
@@ -274,6 +275,7 @@ else {
               hasCanvas: !!report.hasCanvas,
               indexedDBAvailable: !!report.indexedDBAvailable,
               hermesBridgeAvailable: !!report.hermesBridgeAvailable,
+              modelBridgeAvailable: !!report.modelBridgeAvailable,
               url: mainWindow.webContents.getURL(),
             },
             ok ? 0 : 1,

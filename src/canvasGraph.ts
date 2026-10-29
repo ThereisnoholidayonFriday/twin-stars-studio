@@ -155,6 +155,45 @@ function size(node: CanvasNode) {
   };
 }
 
+/** Place newly created result cards clear of existing cards and other outputs. */
+export function placeOutputNodes(
+  outputs: CanvasNode[],
+  existing: CanvasNode[],
+) {
+  const bounds = (node: CanvasNode, all: CanvasNode[]) => {
+    const point = worldPosition(node, all);
+    const picture = ["image", "result"].includes(node.data.kind);
+    const width = Number(node.measured?.width) || (picture ? 268 : 340);
+    const height =
+      Number(node.measured?.height) ||
+      (picture
+        ? (268 * (node.data.height || 1024)) / (node.data.width || 1024)
+        : 260);
+    return { ...point, width, height };
+  };
+  const occupied = existing
+    .filter((node) => !node.hidden && node.data.kind !== "group")
+    .map((node) => bounds(node, existing));
+  return outputs.map((output) => {
+    const box = bounds(output, outputs);
+    let overlaps;
+    do {
+      overlaps = occupied.filter(
+        (other) =>
+          box.x < other.x + other.width + 24 &&
+          box.x + box.width + 24 > other.x &&
+          box.y < other.y + other.height + 24 &&
+          box.y + box.height + 24 > other.y,
+      );
+      if (overlaps.length)
+        box.y =
+          Math.max(...overlaps.map((other) => other.y + other.height)) + 48;
+    } while (overlaps.length);
+    occupied.push(box);
+    return { ...output, position: { x: box.x, y: box.y } };
+  });
+}
+
 export function outputPosition(
   node: CanvasNode,
   nodes: CanvasNode[],

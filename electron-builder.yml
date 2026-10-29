@@ -10,6 +10,7 @@ files:
   - dist/**/*
   - desktop/**/*
   - server/hermesBridge.mjs
+  - server/modelBridge.mjs
   - package.json
 extraMetadata:
   main: desktop/main.cjs

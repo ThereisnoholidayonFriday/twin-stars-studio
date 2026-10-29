@@ -9,6 +9,7 @@ import {
   resolveOperationSources,
   worldPosition,
   outputPosition,
+  placeOutputNodes,
 } from "./canvasGraph";
 import { CANVAS_PRESETS, createPreset } from "./canvasPresets";
 
@@ -34,6 +35,21 @@ const ids = () => {
 };
 
 describe("canvas graph editing", () => {
+  it("keeps new result batches clear of existing images and one another", () => {
+    const existing = {
+      ...node("existing", 400, 100),
+      data: { kind: "result" as const, label: "old", width: 100, height: 200 },
+    };
+    const outputs = ["a", "b"].map((id) => ({
+      ...node(id, 400, 120),
+      data: { kind: "result" as const, label: id, width: 200, height: 100 },
+    }));
+    const placed = placeOutputNodes(outputs, [existing]);
+    expect(placed[0].position.y).toBeGreaterThan(100 + 536);
+    expect(placed[1].position.y).toBeGreaterThan(placed[0].position.y + 134);
+    expect(existing.position).toEqual({ x: 400, y: 100 });
+    expect(placed.map((output) => output.position.x)).toEqual([400, 400]);
+  });
   it("places processing results below a function with a downstream consumer", () => {
     const source = {
       ...node("s", 100, 200),

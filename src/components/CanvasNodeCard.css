@@ -433,3 +433,67 @@
   font-size: 12px;
   line-height: 1.4;
 }
+.sn-heading .sn-run-state {
+  margin-left: auto;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 9px;
+  color: #b7b7b7;
+}
+.sn-run-state.is-error {
+  color: #e4b78f;
+}
+.sn-run-state.is-success {
+  color: #afc4b5;
+}
+.sn-run-state.is-running svg,
+.sn-spinning {
+  animation: sn-spin 1.2s linear infinite;
+}
+@keyframes sn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.sn-image-list {
+  flex-wrap: wrap;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 2px;
+}
+.sn-image-list button[aria-pressed="true"] {
+  border: 2px solid #e4e4e4;
+  box-shadow: 0 0 0 2px #777;
+}
+.sn-batch-mode {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 3px;
+  color: #bcbcbc;
+}
+.canvas-workspace .sn-batch-mode select {
+  appearance: auto;
+  max-width: 120px;
+  background: transparent;
+  border: 0;
+  color: #ccc;
+  box-shadow: none;
+  padding: 3px;
+  font-size: 10px;
+}
+.sn-batch-mode option {
+  background: #2b2b2b;
+  color: #ddd;
+}
+.sn-input-count {
+  color: #999;
+  padding-left: 5px;
+  font-size: 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sn-run-state.is-running svg,
+  .sn-spinning {
+    animation: none;
+  }
+}

@@ -60,12 +60,16 @@ import {
   ClipboardPaste,
   Workflow,
   Keyboard,
+  Play,
+  Square,
+  ListChecks,
 } from "lucide-react";
 import type { Asset, CanvasNodeData, CanvasProps } from "../types";
 import { exportProject, resolveSize } from "../utils";
 import "@xyflow/react/dist/style.css";
 import "./Canvas.css";
-import StudioCard, { NodeContext } from "./CanvasNodeCard";
+import StudioCard from "./CanvasNodeCard";
+import { NodeContext } from "./CanvasNodeContext";
 import {
   captureSelection,
   pasteFragment,
@@ -73,9 +77,17 @@ import {
   alignNodes,
   resolveOperationSources,
   outputPosition,
+  placeOutputNodes,
   type GraphFragment,
 } from "../canvasGraph";
 import { CANVAS_PRESETS, createPreset } from "../canvasPresets";
+import {
+  isUtilityOperation,
+  joinCanvasText,
+  selectCanvasImages,
+  planCanvasWorkflow,
+  executeCanvasWorkflow,
+} from "../canvasWorkflow";
 import CanvasComposer, { type CanvasComposerValue } from "./CanvasComposer";
 import { linkNewNode, type PendingCanvasLink } from "../canvasNodeUI";
 import {
@@ -93,10 +105,12 @@ import {
 import {
   isLocalImageOperation,
   runLocalImageOperation,
+  type LocalImageOutput,
 } from "../localImageOperations";
 
 type StudioNode = Node<CanvasNodeData>;
 type Snapshot = { nodes: StudioNode[]; edges: Edge[] };
+type CanvasRun = { cancelled: boolean; projectId: string; workflow?: boolean };
 type ConnectionDrag = {
   nodeId: string;
   handleId: string | null;
@@ -453,6 +467,18 @@ function CanvasWorkspace({
     Math.round((project.viewport?.zoom || 1) * 100),
   );
   const [runBusy, setRunBusy] = useState(false);
+  const activeRun = useRef<CanvasRun | null>(null);
+  const [runStates, setRunStates] = useState<
+    Record<string, "running" | "success" | "error" | "stopped">
+  >({});
+  const [workflowProgress, setWorkflowProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const [runLog, setRunLog] = useState<
+    { id: string; label: string; state: string }[]
+  >([]);
+  const [logOpen, setLogOpen] = useState(false);
   const [toolMenu, setToolMenu] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteTab, setPaletteTab] = useState<"nodes" | "workflows">("nodes");
@@ -504,6 +530,12 @@ function CanvasWorkspace({
   }, []);
   const patchById = (id: string, data: Partial<CanvasNodeData>) => {
     const p = projectRef.current;
+    const affected = new Set([id, ...reachableNodes(p.edges, [id], p.nodes)]);
+    setRunStates((states) =>
+      Object.fromEntries(
+        Object.entries(states).filter(([key]) => !affected.has(key)),
+      ),
+    );
     const existing = p.nodes.find((n) => n.id === id);
     if (existing && inferOperation(existing.data) === "angle" && data.params) {
       const values = normalizeOperationParams("angle", data.params);
@@ -540,6 +572,17 @@ function CanvasWorkspace({
     const changedInputs = Object.keys(data).some(
       (key) => key !== "label" && data[key] !== selected.data[key],
     );
+    if (changedInputs) {
+      const affected = new Set([
+        selected.id,
+        ...reachableNodes(p.edges, [selected.id], p.nodes),
+      ]);
+      setRunStates((states) =>
+        Object.fromEntries(
+          Object.entries(states).filter(([key]) => !affected.has(key)),
+        ),
+      );
+    }
     const nodes = p.nodes.map((n) =>
       n.id === selected.id ? { ...n, data: { ...n.data, ...data } } : n,
     );
@@ -573,6 +616,10 @@ function CanvasWorkspace({
     setClipboard(null);
     setNodeMenu(null);
     setNavigatorOpen(false);
+    if (activeRun.current) activeRun.current.cancelled = true;
+    setRunStates({});
+    setRunLog([]);
+    setWorkflowProgress(null);
   }, [project.id]);
 
   const createNode = (
@@ -907,10 +954,10 @@ function CanvasWorkspace({
         id,
       );
   };
-  const runNode = async (id: string) => {
+  const executeNode = async (id: string, run: CanvasRun): Promise<boolean> => {
     const p = projectRef.current;
     const node = p.nodes.find((n) => n.id === id);
-    if (!node) return;
+    if (!node || run.cancelled || run.projectId !== p.id) return false;
     const operationId = inferOperation(node.data);
     const definition = getOperation(operationId);
     const params = normalizeOperationParams(operationId, node.data.params);
@@ -919,7 +966,104 @@ function CanvasWorkspace({
       onNotify(
         `请先运行上游节点：${input.pendingSources.map((source) => source.data.label).join("、")}。`,
       );
-      return;
+      return false;
+    }
+    if (isUtilityOperation(operationId)) {
+      try {
+        const point = outputPosition(node, p.nodes, p.edges);
+        const batchId = uid();
+        let outputs: StudioNode[];
+        if (operationId === "text-join") {
+          const text = joinCanvasText(
+            input.directSources
+              .filter((source) => source.data.kind === "prompt")
+              .map((source) => source.data.prompt),
+            node.data.prompt || "",
+            params,
+          );
+          if (!text) throw new Error("请连接文本节点，或填写需要拼接的内容。");
+          outputs = [
+            {
+              id: uid(),
+              type: "studio",
+              position: point,
+              data: {
+                kind: "prompt",
+                label: "拼接结果",
+                prompt: text,
+                outputBatchId: batchId,
+              },
+            },
+          ];
+        } else {
+          const images = selectCanvasImages(
+            operationId,
+            input.imageNodes.filter((image) => !!image.data.url),
+            node.data.primaryReferenceId,
+          );
+          if (!images.length) throw new Error("请先连接需要收集或筛选的图片。");
+          const rowHeight =
+            Math.max(
+              ...images.map(
+                (image) =>
+                  (268 * (image.data.height || 1024)) /
+                  (image.data.width || 1024),
+              ),
+            ) + 64;
+          const columns = p.edges.some(
+            (edge) =>
+              edge.source === id &&
+              ["generate", "detail"].includes(
+                p.nodes.find((node) => node.id === edge.target)?.data.kind ||
+                  "",
+              ),
+          )
+            ? 1
+            : 3;
+          outputs = images.map((image, index) => ({
+            id: uid(),
+            type: "studio",
+            position: {
+              x: point.x + (index % columns) * 300,
+              y: point.y + Math.floor(index / columns) * rowHeight,
+            },
+            data: {
+              ...image.data,
+              kind: "result",
+              label: image.data.label,
+              stale: false,
+              outputBatchId: batchId,
+              sourceOperation: operationId,
+            },
+          }));
+        }
+        history();
+        outputs = placeOutputNodes(outputs, p.nodes);
+        const patch = {
+          nodes: [
+            ...invalidateResults(p.nodes, p.edges, [id], false),
+            ...outputs,
+          ],
+          edges: [
+            ...p.edges,
+            ...outputs.map((output) => ({
+              id: uid(),
+              source: id,
+              target: output.id,
+              type: "default",
+            })),
+          ],
+        };
+        projectRef.current = { ...p, ...patch };
+        onChange(patch);
+        onNotify(
+          `${definition.label}完成，已输出 ${outputs.length} ${operationId === "text-join" ? "段文本" : "张图片"}。`,
+        );
+        return true;
+      } catch (error) {
+        onNotify(error instanceof Error ? error.message : "节点处理失败。");
+        return false;
+      }
     }
     const actualSize = resolveOperationSize({
       sizeMode:
@@ -946,31 +1090,65 @@ function CanvasWorkspace({
     });
     if (operationId === "detail") {
       onDetail();
-      return;
+      return false;
     }
     if (isLocalImageOperation(operationId, params)) {
       if (!input.refNode?.data.url) {
         onNotify("先连接一张图片，或在画布上选择图片再使用该工具。");
-        return;
+        return false;
       }
-      if (runBusy) return;
       if (definition.showSize && actualSize.conflict) {
         onNotify(actualSize.warnings.join("；") || "请检查输出尺寸。");
-        return;
+        return false;
       }
-      setRunBusy(true);
       try {
-        const outputs = await runLocalImageOperation({
-          operation: operationId,
-          source: { url: input.refNode.data.url },
-          params,
-          targetSize: operationId === "resize" ? actualSize : undefined,
-        });
+        const outputs: (LocalImageOutput & { parentId?: string })[] = [];
+        const sources =
+          node.data.batchMode === "first" ? [input.refNode] : input.imageNodes;
+        for (const source of sources) {
+          if (run.cancelled || projectRef.current.id !== run.projectId)
+            return false;
+          const targetSize =
+            operationId === "resize"
+              ? resolveOperationSize({
+                  sizeMode:
+                    node.data.outputSizeMode === "original"
+                      ? "auto"
+                      : node.data.outputSizeMode ||
+                        (node.data.sizeMode === "manual" ? "custom" : "auto"),
+                  ratio: node.data.ratio,
+                  resolution: (node.data.resolution === "original"
+                    ? "2K"
+                    : node.data.resolution ||
+                      "2K") as CanvasComposerValue["resolution"],
+                  width: node.data.width,
+                  height: node.data.height,
+                  prompt: input.prompt,
+                  reference: {
+                    width: source.data.width || 1024,
+                    height: source.data.height || 1024,
+                  },
+                })
+              : undefined;
+          const processed = await runLocalImageOperation({
+            operation: operationId,
+            source: { url: source.data.url! },
+            params,
+            targetSize,
+          });
+          outputs.push(
+            ...processed.map((output) => ({
+              ...output,
+              parentId: source.data.assetId,
+            })),
+          );
+        }
+        if (run.cancelled) return false;
         const current = projectRef.current;
         const target = current.nodes.find((n) => n.id === id);
         if (current.id !== p.id || !target) {
           onNotify("项目或节点已切换，本次处理结果未加入其他项目。");
-          return;
+          return false;
         }
         const changed =
           JSON.stringify(target.data) !== JSON.stringify(node.data) ||
@@ -988,44 +1166,55 @@ function CanvasWorkspace({
           version: 1,
           status: "draft",
           origin: "canvas",
-          parentId: input.ref?.id,
+          parentId: output.parentId,
           createdAt: new Date().toISOString(),
         }));
         const outputBatchId = uid();
+        const columns = current.edges.some(
+          (edge) =>
+            edge.source === id &&
+            ["generate", "detail"].includes(
+              current.nodes.find((node) => node.id === edge.target)?.data
+                .kind || "",
+            ),
+        )
+          ? 1
+          : 3;
         const outputRowHeight =
           Math.max(
             ...assets.map((asset) => (268 * asset.height) / asset.width),
           ) + 64;
-        const nodes: StudioNode[] = assets.map((asset, index) => ({
-          id: uid(),
-          type: "studio",
-          position: {
-            x: point.x + (index % 3) * 300,
-            y: point.y + Math.floor(index / 3) * outputRowHeight,
-          },
-          data: {
-            kind: "result",
-            label: asset.name,
-            assetId: asset.id,
-            url: asset.url,
-            width: asset.width,
-            height: asset.height,
-            status: changed ? "输入已变化 · 历史结果" : "本地处理",
-            stale: changed,
-            sourceOperation: operationId,
-            outputBatchId,
-            params,
-            inputImageIds: input.imageNodes.map((n) => n.id),
-            inputAssetIds: input.imageNodes.map((n) => n.data.assetId),
-          },
-          selected: index === 0,
-        }));
+        const nodes: StudioNode[] = placeOutputNodes(
+          assets.map((asset, index) => ({
+            id: uid(),
+            type: "studio",
+            position: {
+              x: point.x + (index % columns) * 300,
+              y: point.y + Math.floor(index / columns) * outputRowHeight,
+            },
+            data: {
+              kind: "result",
+              label: asset.name,
+              assetId: asset.id,
+              url: asset.url,
+              width: asset.width,
+              height: asset.height,
+              status: changed ? "输入已变化 · 历史结果" : "本地处理",
+              stale: changed,
+              sourceOperation: operationId,
+              outputBatchId,
+              params,
+              inputImageIds: input.imageNodes.map((n) => n.id),
+              inputAssetIds: input.imageNodes.map((n) => n.data.assetId),
+            },
+            selected: false,
+          })),
+          current.nodes,
+        );
         const patch = {
           assets: [...current.assets, ...assets],
           nodes: [
-            ...invalidateResults(current.nodes, current.edges, [id], false).map(
-              (n) => ({ ...n, selected: false }),
-            ),
+            ...invalidateResults(current.nodes, current.edges, [id], false),
             ...nodes,
           ],
           edges: [
@@ -1040,16 +1229,15 @@ function CanvasWorkspace({
         };
         projectRef.current = { ...current, ...patch };
         onChange(patch);
-        setSelectedId(nodes[0]?.id || id);
+        if (!run.workflow) setSelectedId(id);
         onNotify(
           `${outputs[0].notice} 已保存 ${outputs.length} 张新图片，原图保留。`,
         );
+        return !changed;
       } catch (error) {
         onNotify(error instanceof Error ? error.message : "本地图片处理失败。");
-      } finally {
-        setRunBusy(false);
+        return false;
       }
-      return;
     }
     const requiredImages = definition.inputs.filter(
       (role) => role.kind === "image" && role.required,
@@ -1058,7 +1246,7 @@ function CanvasWorkspace({
       onNotify(
         `${definition.label}需要${requiredImages.map((role) => role.label).join("和")}，请先连接参考图片。`,
       );
-      return;
+      return false;
     }
     if (operationId !== "generate" && operationId !== "prompt-reverse") {
       const chosen = models.find((m) => m.id === node.data.modelId);
@@ -1067,7 +1255,7 @@ function CanvasWorkspace({
         !supportsOperationModel(operationId, chosen.capabilities, params)
       ) {
         onNotify("请在底部选择具备相应能力的模型。");
-        return;
+        return false;
       }
       const demo = createDemoOperationResult(operationId, params);
       history();
@@ -1077,11 +1265,11 @@ function CanvasWorkspace({
         demoOperation: demo,
       });
       onNotify(demo.message);
-      return;
+      return false;
     }
     if (node.data.kind === "detail") {
       onDetail();
-      return;
+      return false;
     }
     const reversePrompt = operationId === "prompt-reverse";
     const model =
@@ -1091,11 +1279,11 @@ function CanvasWorkspace({
       );
     if (!model) {
       onNotify("尚未配置可用模型，请到设置中心添加模型或启用演示模型。");
-      return;
+      return false;
     }
     if (reversePrompt && !model.capabilities.includes("vision")) {
       onNotify("提示词反推需要看图能力，请选择视觉模型。");
-      return;
+      return false;
     }
     if (
       !reversePrompt &&
@@ -1103,26 +1291,26 @@ function CanvasWorkspace({
       !model.capabilities.includes("edit")
     ) {
       onNotify("所选模型没有图片生成或编辑能力，请选择图片模型。");
-      return;
+      return false;
     }
     const { ref, refNode, prompt, imageNodes, groups } = getInputs(node);
     if (
       groups.some((group) => expandImageSources(p.nodes, [group]).length === 0)
     ) {
       onNotify("连接的图片组还没有图片。请把图片拖入组内，或多选图片创建组。");
-      return;
+      return false;
     }
     if (reversePrompt) {
       if (!refNode) {
         onNotify("请先将需要分析的图片连接到反推节点。");
-        return;
+        return false;
       }
       history();
       const id = uid();
       const draft =
         "【演示反推模板，需根据实际图片修改】\n主体：描述产品的轮廓、结构、材质和颜色。\n构图：主体位于画面中部，四周保留文案空间。\n光线：柔和侧光，接触阴影清晰自然。\n背景：简洁中性色场景，避免抢占主体注意力。\n文案：填写实际需要出现的标题与语言。";
       const position = outputPosition(node, p.nodes, p.edges);
-      onChange({
+      const patch: Snapshot = {
         nodes: [
           ...invalidateResults(p.nodes, p.edges, [node.id], false),
           {
@@ -1142,26 +1330,26 @@ function CanvasWorkspace({
           ...p.edges,
           { id: uid(), source: node.id, target: id, type: "default" },
         ],
-      });
-      setSelectedId(id);
+      };
+      projectRef.current = { ...p, ...patch };
+      onChange(patch);
+      if (!run.workflow) setSelectedId(node.id);
       onNotify("已创建可编辑反推模板；演示模式未进行真实视觉分析。");
-      return;
+      return true;
     }
     const size = actualSize;
     if (size.conflict) {
       onNotify("提示词中存在多个尺寸，请保留一个明确尺寸后运行。");
-      return;
+      return false;
     }
     if (!prompt.trim() && !refNode) {
       onNotify("先写一句画面描述，或连接一张参考图片。");
-      return;
+      return false;
     }
-    if (runBusy) return;
     if (size.width > 4096 || size.height > 4096) {
       onNotify("浏览器原型的本地演示输出最长边支持 4096 px，请调整尺寸。");
-      return;
+      return false;
     }
-    setRunBusy(true);
     try {
       const url = await renderDemoImage(
         imageNodes.length
@@ -1172,9 +1360,9 @@ function CanvasWorkspace({
       );
       const latest = projectRef.current;
       const currentNode = latest.nodes.find((n) => n.id === id);
-      if (latest.id !== p.id || !currentNode) {
+      if (run.cancelled || latest.id !== p.id || !currentNode) {
         onNotify("节点已移除或项目已切换，演示输出未加入项目。");
-        return;
+        return false;
       }
       history();
       const changed =
@@ -1220,7 +1408,7 @@ function CanvasWorkspace({
             ? { angle: node.data.angle, sourceOperation: "angle" }
             : {}),
         },
-        selected: true,
+        selected: false,
       };
       const outputCount = Math.max(
         1,
@@ -1247,13 +1435,11 @@ function CanvasWorkspace({
               selected: false,
             },
       );
-      onChange({
+      const patch: Snapshot & { assets: Asset[] } = {
         assets: [...latest.assets, ...outputAssets],
         nodes: [
-          ...invalidateResults(latest.nodes, latest.edges, [id], false).map(
-            (n) => ({ ...n, selected: false }),
-          ),
-          ...outputNodes,
+          ...invalidateResults(latest.nodes, latest.edges, [id], false),
+          ...placeOutputNodes(outputNodes, latest.nodes),
         ],
         edges: [
           ...latest.edges,
@@ -1265,17 +1451,95 @@ function CanvasWorkspace({
             animated: false,
           })),
         ],
-      });
-      setSelectedId(result.id);
+      };
+      projectRef.current = { ...latest, ...patch };
+      onChange(patch);
+      if (!run.workflow) setSelectedId(id);
       onNotify(
         node.data.operation === "angle"
           ? "多角度参数已保留。演示输出仅复用参考图，没有生成真实新视角。"
           : `已创建 ${outputCount} 张 ${size.width} × ${size.height} 演示预览，复用全部 ${imageNodes.length || 1} 张参考；未调用 AI。`,
       );
+      return !changed;
     } catch {
       onNotify("演示画布创建失败，请确认参考图片可以正常打开后重试。");
+      return false;
+    }
+  };
+  const executeTracked = async (id: string, run: CanvasRun) => {
+    const node = projectRef.current.nodes.find((node) => node.id === id);
+    if (!node || run.cancelled || projectRef.current.id !== run.projectId)
+      return false;
+    setRunStates((states) => ({ ...states, [id]: "running" }));
+    let ok = false;
+    try {
+      ok = await executeNode(id, run);
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "节点运行失败。");
+    }
+    if (projectRef.current.id === run.projectId) {
+      const state = run.cancelled ? "stopped" : ok ? "success" : "error";
+      setRunStates((states) => ({ ...states, [id]: state }));
+      setRunLog((log) => [
+        ...log.slice(-99),
+        { id, label: node.data.label, state },
+      ]);
+    }
+    return ok;
+  };
+  const runNode = async (id: string) => {
+    if (activeRun.current) return;
+    const run = { cancelled: false, projectId: projectRef.current.id };
+    activeRun.current = run;
+    setRunBusy(true);
+    try {
+      await executeTracked(id, run);
     } finally {
-      setRunBusy(false);
+      if (activeRun.current === run) {
+        activeRun.current = null;
+        setRunBusy(false);
+      }
+    }
+  };
+  const runWorkflow = async () => {
+    if (activeRun.current) return;
+    const p = projectRef.current;
+    let order: string[];
+    try {
+      order = planCanvasWorkflow(
+        p.nodes,
+        p.edges,
+        p.nodes.filter((node) => node.selected).map((node) => node.id),
+      );
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "无法运行流程。");
+      return;
+    }
+    if (!order.length) {
+      onNotify("请选择功能节点或分组，或取消选择后运行整个画布。");
+      return;
+    }
+    const run = { cancelled: false, projectId: p.id, workflow: true };
+    activeRun.current = run;
+    setRunBusy(true);
+    setRunLog([]);
+    setWorkflowProgress({ done: 0, total: order.length });
+    try {
+      const result = await executeCanvasWorkflow(
+        order,
+        (id) => executeTracked(id, run),
+        () => run.cancelled || projectRef.current.id !== run.projectId,
+        (done) => setWorkflowProgress({ done, total: order.length }),
+      );
+      if (result.status === "blocked") {
+        setLogOpen(true);
+        onNotify("流程已暂停，请检查未完成的节点；已有结果保留。");
+      }
+    } finally {
+      if (activeRun.current === run) {
+        activeRun.current = null;
+        setRunBusy(false);
+      }
     }
   };
   const removeSelected = useCallback(() => {
@@ -2378,6 +2642,40 @@ function CanvasWorkspace({
             <Settings2 size={16} />
           </button>
         </div>
+        <div className="canvas-execution-controls">
+          {workflowProgress && (
+            <span className="canvas-run-progress" role="status">
+              {workflowProgress.done} / {workflowProgress.total}
+            </span>
+          )}
+          <button
+            aria-label="运行记录"
+            aria-expanded={logOpen}
+            onClick={() => setLogOpen((value) => !value)}
+          >
+            <ListChecks size={15} />
+          </button>
+          {runBusy ? (
+            <button
+              onClick={() => {
+                if (activeRun.current) activeRun.current.cancelled = true;
+              }}
+            >
+              <Square size={12} />
+              停止
+            </button>
+          ) : (
+            <button
+              className="canvas-run-workflow"
+              onClick={() => void runWorkflow()}
+            >
+              <Play size={13} />
+              {project.nodes.some((node) => node.selected)
+                ? "运行所选流程"
+                : "运行画布"}
+            </button>
+          )}
+        </div>
       </div>
       <div className="canvas-body">
         <nav className="canvas-tools" aria-label="画布工具">
@@ -2443,6 +2741,39 @@ function CanvasWorkspace({
           </div>
         </nav>
         <div className="canvas-flow-wrap">
+          {logOpen && (
+            <section
+              className="canvas-run-log"
+              role="dialog"
+              aria-label="节点运行记录"
+            >
+              <header>
+                <strong>运行记录</strong>
+                <button
+                  aria-label="关闭运行记录"
+                  onClick={() => setLogOpen(false)}
+                >
+                  <X size={14} />
+                </button>
+              </header>
+              {!runLog.length && <p>还没有运行记录</p>}
+              {runLog.map((entry, index) => (
+                <button
+                  key={`${entry.id}-${index}`}
+                  onClick={() => focusNodes([entry.id])}
+                >
+                  <span>{entry.label}</span>
+                  <small className={`is-${entry.state}`}>
+                    {entry.state === "success"
+                      ? "已完成"
+                      : entry.state === "stopped"
+                        ? "已停止"
+                        : "检查输入 / 设置"}
+                  </small>
+                </button>
+              ))}
+            </section>
+          )}
           {navigatorOpen && (
             <section
               className="canvas-navigator"
@@ -2501,7 +2832,9 @@ function CanvasWorkspace({
                       <span>
                         {node.data.label}
                         <small>
-                          {kindNames[node.data.kind]}
+                          {["generate", "detail"].includes(node.data.kind)
+                            ? getOperation(inferOperation(node.data)).label
+                            : kindNames[node.data.kind]}
                           {node.hidden ? " · 已折叠" : ""}
                         </small>
                       </span>
@@ -2536,6 +2869,7 @@ function CanvasWorkspace({
               patch: patchById,
               models,
               busy: runBusy,
+              runStates,
               importForNode: (id, files) => void importImages(files, id),
               chooseReferences: openReferences,
               translate: (id, language) => createTranslation(id, language),

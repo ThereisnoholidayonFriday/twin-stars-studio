@@ -9,6 +9,17 @@ import type { GraphFragment } from "./canvasGraph";
 
 export const CANVAS_PRESETS = [
   {
+    id: "batch-prepare",
+    name: "批量图片处理",
+    description: "图片收集 → 色彩调整 → 调整尺寸 → 图片筛选",
+    operations: [
+      "image-collect",
+      "color-adjust",
+      "resize",
+      "image-select",
+    ] as OperationId[],
+  },
+  {
     id: "formats",
     name: "多尺寸出图",
     description: "原图 → 方形裁剪 / 竖版裁剪 / 横版裁剪",
