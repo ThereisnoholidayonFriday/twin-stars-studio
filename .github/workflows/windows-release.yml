@@ -1,0 +1,49 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CI: true
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.25.0
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Test
+        run: pnpm test
+      - name: Assign increasing release version
+        run: node scripts/set-ci-version.mjs
+      - name: Build Windows installer
+        run: pnpm desktop:dist
+      - name: Verify packaged application
+        shell: pwsh
+        run: |
+          $out = Join-Path $PWD 'release/smoke-ci'
+          $exe = Join-Path $PWD 'release/win-unpacked/Twin Stars Studio.exe'
+          $process = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', ('"--smoke-output=' + $out + '"')) -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw 'Packaged application smoke test failed' }
+          $report = Get-Content (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
+          if (-not $report.ok) { throw 'Packaged application readiness failed' }
+      - name: Publish installer to public releases repository
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: node scripts/publish-release.mjs
