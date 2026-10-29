@@ -253,32 +253,169 @@
   color: #bbb;
 }
 .cf-model-picker {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   min-width: 0;
-  max-width: 170px;
-  color: #ccc;
-  padding: 3px;
-  border-radius: 5px;
+  max-width: 240px;
+  color: #ddd;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.cf-model-picker span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.cf-model-picker svg {
+  flex-shrink: 0;
 }
 .cf-model-picker:hover {
   background: #373737;
 }
-.cf-model-picker select {
-  appearance: none;
-  border: 0 !important;
-  background: transparent !important;
-  color: #ccc !important;
-  font-size: 10px;
-  padding: 4px !important;
-  box-shadow: none !important;
+.cf-model-picker:focus-visible {
+  outline: 2px solid #aaa;
+  outline-offset: 2px;
+}
+.cf-model-panel {
+  position: fixed;
+  z-index: 1400;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 12px;
+  border: 1px solid #535353;
+  border-radius: 12px;
+  background: #292929;
+  color: #eee;
+  box-shadow: 0 12px 42px #0008;
+  font:
+    13px/1.5 "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  color-scheme: dark;
+}
+.cf-model-panel header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  flex-shrink: 0;
+}
+.cf-model-panel header strong {
+  display: block;
+  font-size: 14px;
+}
+.cf-model-panel header small {
+  display: block;
+  margin-top: 3px;
+  color: #aaa;
+}
+.cf-model-panel button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cf-model-panel header button {
+  background: transparent;
+  border: 0;
+  padding: 4px;
+  border-radius: 5px;
+}
+.cf-model-panel button:focus-visible {
+  outline: 2px solid #aaa;
+  outline-offset: -2px;
+}
+.cf-model-search {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0 8px;
+  padding: 7px 10px;
+  border: 1px solid #555;
+  border-radius: 7px;
+  flex-shrink: 0;
+}
+.cf-model-search input {
   width: 100%;
   min-width: 0;
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: #eee;
   outline: none;
-  text-overflow: ellipsis;
 }
-.cf-model-picker option {
-  background: #2d2d2d;
-  color: #ddd;
+.cf-model-search:focus-within {
+  border-color: #aaa;
+}
+.cf-model-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.cf-model-list h4 {
+  margin: 10px 5px 5px;
+  color: #aaa;
+  font-size: 11px;
+  font-weight: 400;
+}
+.cf-model-option {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+}
+.cf-model-option:hover:not(:disabled),
+.cf-model-option.is-selected {
+  background: #383838;
+}
+.cf-model-option:disabled {
+  cursor: default;
+  color: #aaa;
+}
+.cf-model-option > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.cf-model-description {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+.cf-model-description strong,
+.cf-model-description code,
+.cf-model-description small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cf-model-description strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.cf-model-description code {
+  color: #c3c3c3;
+  font-size: 11px;
+}
+.cf-model-description small {
+  color: #aaa;
+  font-size: 11px;
+}
+.cf-model-empty {
+  padding: 14px 8px;
+  color: #bbb;
 }
