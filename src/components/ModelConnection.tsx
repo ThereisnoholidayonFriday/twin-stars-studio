@@ -225,6 +225,7 @@ export function ModelProtocolFields({
               protocol: e.target.value as ModelConfig["protocol"],
               chatPath: "",
               imagePath: "",
+              imageEditPath: "",
             })
           }
         >
@@ -289,6 +290,18 @@ export function ModelProtocolFields({
             onChange={(e) => onChange({ ...model, imagePath: e.target.value })}
           />
         </label>
+        {protocol === "openai" && (
+          <label>
+            图片编辑路径
+            <input
+              value={model.imageEditPath || ""}
+              placeholder="/images/edits"
+              onChange={(e) =>
+                onChange({ ...model, imageEditPath: e.target.value })
+              }
+            />
+          </label>
+        )}
         <small>
           留空使用默认值。可填写 https://服务地址/v1
           或完整请求地址；自定义路径不要重复 /v1。

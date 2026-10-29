@@ -3244,3 +3244,117 @@
     font-size: 10px;
   }
 }
+.wb-chat {
+  position: relative;
+}
+.wb-drop-hint {
+  position: absolute;
+  inset: 12px;
+  z-index: 25;
+  pointer-events: none;
+  border: 2px dashed #71886d;
+  border-radius: 18px;
+  background: #f4f8f0ed;
+  display: grid;
+  place-items: center;
+  color: #42533d;
+  font-size: 16px;
+}
+.wb-composer-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+.wb-composer-mode button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #6b6b6b;
+}
+.wb-composer-mode button[aria-pressed="true"] {
+  background: #e7eae4;
+  color: #31402c;
+}
+.wb-composer-mode button:last-child {
+  margin-left: auto;
+}
+.wb-reference-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+.wb-reference-strip > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #dce1d7;
+  border-radius: 8px;
+  background: #fff;
+  max-width: 180px;
+}
+.wb-reference-strip button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10px;
+}
+.wb-reference-strip img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.wb-reference-strip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 95px;
+}
+.wb-reference-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 6px;
+  max-height: 200px;
+  overflow: auto;
+  margin-bottom: 10px;
+  padding: 6px;
+  border: 1px solid #e1e1e1;
+  border-radius: 8px;
+}
+.wb-reference-picker button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 10px;
+}
+.wb-reference-picker button[aria-pressed="true"] {
+  border-color: #7a8b70;
+  background: #f0f4ed;
+}
+.wb-reference-picker img {
+  width: 35px;
+  height: 35px;
+  object-fit: contain;
+}
+.wb-reference-picker span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-chat-gallery article footer .wb-reference-button {
+  margin-left: 0;
+  gap: 3px;
+  color: #53664c;
+}

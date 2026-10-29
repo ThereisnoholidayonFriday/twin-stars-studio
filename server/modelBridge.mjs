@@ -1,3 +1,8 @@
+import {
+  MODEL_BODY_LIMIT,
+  parseImages,
+  resolveReferenceImages,
+} from "./modelImages.mjs";
 const protocols = new Set(["openai", "responses", "anthropic", "gemini"]);
 const fail = (message, status = 400) => {
   throw Object.assign(new Error(message), { status });
@@ -25,7 +30,7 @@ export function modelBaseUrl(value, protocol = "openai") {
   let base = url.href
     .replace(/\/+$/, "")
     .replace(
-      /\/(chat\/completions|responses|messages|images\/generations|models)$/,
+      /\/(chat\/completions|responses|messages|images\/(?:generations|edits)|models)$/,
       "",
     );
   if (new URL(base).pathname === "/")
@@ -121,6 +126,59 @@ export function buildModelRequest(input) {
     )
       fail("请填写图片提示词（最多 10000 字符）");
     const limit = maxTokens;
+    const references = parseImages(input.images);
+    if (!image && references.length) fail("对话图片应附在用户消息中");
+    const messageImages = new Map(
+      (messages || []).map((m) => [m, parseImages(m.images)]),
+    );
+    if (
+      (messages || []).some(
+        (m) => m.role !== "user" && messageImages.get(m).length,
+      )
+    )
+      fail("仅用户消息可携带引用图片");
+    const geminiParts = (text, images) => [
+      { text },
+      ...images.map((p) => ({
+        inlineData: { mimeType: p.mime, data: p.data },
+      })),
+    ];
+    const textMessages = (kind) =>
+      messages
+        .filter((m) => m.role !== "system" || kind !== "anthropic")
+        .map((m) => {
+          const images = messageImages.get(m);
+          if (!images.length) return { role: m.role, content: m.content };
+          const content =
+            kind === "anthropic"
+              ? [
+                  ...images.map((p) => ({
+                    type: "image",
+                    source: {
+                      type: "base64",
+                      media_type: p.mime,
+                      data: p.data,
+                    },
+                  })),
+                  { type: "text", text: m.content },
+                ]
+              : kind === "responses"
+                ? [
+                    { type: "input_text", text: m.content },
+                    ...images.map((p) => ({
+                      type: "input_image",
+                      image_url: p.url,
+                    })),
+                  ]
+                : [
+                    { type: "text", text: m.content },
+                    ...images.map((p) => ({
+                      type: "image_url",
+                      image_url: { url: p.url },
+                    })),
+                  ];
+          return { role: m.role, content };
+        });
     if (protocol === "gemini") {
       if (!/^[a-zA-Z0-9._-]+$/.test(model.replace(/^models\//, "")))
         fail("Gemini 模型 ID 格式不正确");
@@ -137,12 +195,12 @@ export function buildModelRequest(input) {
             .join("\n");
       body = {
         contents: image
-          ? [{ role: "user", parts: [{ text: input.prompt }] }]
+          ? [{ role: "user", parts: geminiParts(input.prompt, references) }]
           : messages
               .filter((m) => m.role !== "system")
               .map((m) => ({
                 role: m.role === "assistant" ? "model" : "user",
-                parts: [{ text: m.content }],
+                parts: geminiParts(m.content, messageImages.get(m)),
               })),
         generationConfig: image
           ? { responseModalities: ["TEXT", "IMAGE"] }
@@ -150,8 +208,23 @@ export function buildModelRequest(input) {
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
       };
     } else if (image) {
-      url = route(base, config.imagePath, "/images/generations");
-      body = { model, prompt: input.prompt, n: 1, size: "1024x1024" };
+      if (references.length) {
+        url = route(base, config.imageEditPath, "/images/edits");
+        body = new FormData();
+        body.set("model", model);
+        body.set("prompt", input.prompt);
+        body.set("n", "1");
+        for (const [index, image] of references.entries())
+          body.append(
+            references.length === 1 ? "image" : "image[]",
+            new Blob([image.bytes], { type: image.mime }),
+            `reference-${index + 1}.${image.mime.split("/")[1]}`,
+          );
+        delete headers["Content-Type"];
+      } else {
+        url = route(base, config.imagePath, "/images/generations");
+        body = { model, prompt: input.prompt, n: 1, size: "1024x1024" };
+      }
     } else if (protocol === "anthropic") {
       url = route(base, config.chatPath, "/messages");
       body = {
@@ -161,14 +234,19 @@ export function buildModelRequest(input) {
           .filter((m) => m.role === "system")
           .map((m) => m.content)
           .join("\n"),
-        messages: messages.filter((m) => m.role !== "system"),
+        messages: textMessages("anthropic"),
       };
     } else if (protocol === "responses") {
       url = route(base, config.chatPath, "/responses");
-      body = { model, input: messages, max_output_tokens: limit, store: false };
+      body = {
+        model,
+        input: textMessages("responses"),
+        max_output_tokens: limit,
+        store: false,
+      };
     } else {
       url = route(base, config.chatPath, "/chat/completions");
-      body = { model, messages, stream: false };
+      body = { model, messages: textMessages("openai"), stream: false };
       body[
         /^(gpt-[5-9]|o[1-9])/.test(model)
           ? "max_completion_tokens"
@@ -181,7 +259,9 @@ export function buildModelRequest(input) {
     options: {
       method: body ? "POST" : "GET",
       headers,
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(body
+        ? { body: body instanceof FormData ? body : JSON.stringify(body) }
+        : {}),
       redirect: "error",
     },
     timeout,
@@ -322,12 +402,14 @@ export async function forwardModel(input, fetcher = fetch, externalSignal) {
   const start = performance.now();
   let timer;
   try {
-    const { url, options, timeout } = buildModelRequest(input);
+    const timeout = integer(input?.config?.timeoutSeconds, 60, 3, 300);
     const controller = new AbortController();
     timer = setTimeout(() => controller.abort(), timeout * 1000);
     const signal = externalSignal
       ? AbortSignal.any([externalSignal, controller.signal])
       : controller.signal;
+    input = await resolveReferenceImages(input, fetcher, signal);
+    const { url, options } = buildModelRequest(input);
     const fetchJson = async (target) => {
       const upstream = await fetcher(target, { ...options, signal });
       if (!upstream.ok) {
@@ -436,7 +518,7 @@ export function modelMiddleware(fetcher = fetch) {
       let size = 0;
       for await (const part of req) {
         size += part.length;
-        if (size > 1024 * 1024) fail("请求内容过大", 413);
+        if (size > MODEL_BODY_LIMIT) fail("请求内容过大（最多 24 MB）", 413);
         chunks.push(part);
       }
       let input;

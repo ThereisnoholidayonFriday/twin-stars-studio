@@ -119,7 +119,7 @@ export function desktopHandler(
             const { done, value } = await reader.read();
             if (done) break;
             bytes += value.byteLength;
-            if (bytes > (isModel ? 1024 * 1024 : 32768)) {
+            if (bytes > (isModel ? 24 * 1024 * 1024 : 32768)) {
               await reader.cancel();
               return json({ error: "请求内容过大" }, 413);
             }

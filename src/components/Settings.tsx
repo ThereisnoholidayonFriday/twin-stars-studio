@@ -1066,7 +1066,7 @@ export default function Settings({
                 ? "添加推理模型"
                 : "添加图像模型"
           }
-          subtitle="配置接口、获取模型并验证实际调用。保存后可在工作台使用文本模型。"
+          subtitle="配置接口、获取模型并验证实际调用。保存后可在工作台进行文本对话或图片生成。"
           onClose={() => setModelDraft(null)}
         >
           <form className="settings-form" onSubmit={saveModel}>

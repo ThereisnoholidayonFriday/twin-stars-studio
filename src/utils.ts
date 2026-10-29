@@ -509,7 +509,11 @@ export function validateImportedProject(data: unknown): Project {
       !str(msg.role, 200) ||
       !str(msg.text) ||
       !str(msg.time, 200) ||
-      (msg.modelId !== undefined && !str(msg.modelId, 200))
+      (msg.modelId !== undefined && !str(msg.modelId, 200)) ||
+      (msg.assetIds !== undefined &&
+        (!Array.isArray(msg.assetIds) ||
+          msg.assetIds.some((id) => !str(id, 200)))) ||
+      (msg.action !== undefined && !oneOf(msg.action, ["chat", "image"]))
     )
       fail();
   for (const req of p.requirements)

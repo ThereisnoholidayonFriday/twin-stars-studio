@@ -1,0 +1,194 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { requestWorkbenchModel } from "./workbenchModel";
+import type { ModelConfig } from "./types";
+
+const model: ModelConfig = {
+  id: "image-model",
+  name: "生成模型",
+  provider: "test",
+  baseUrl: "http://127.0.0.1:18765/v1",
+  modelId: "qa-image",
+  capabilities: ["image"],
+  category: "image",
+  status: "unverified",
+  concurrency: 1,
+};
+afterEach(() => vi.unstubAllGlobals());
+const reference = {
+  id: "original",
+  name: "原图",
+  url: "data:image/png;base64,test",
+  width: 1,
+  height: 1,
+  version: 1,
+  status: "source" as const,
+  origin: "import" as const,
+  createdAt: "2026-10-29",
+};
+it("sends selected original images for editing and records the new version relationship", async () => {
+  const fetcher = mockResult({
+    ok: true,
+    images: ["data:image/png;base64,result"],
+    elapsedMs: 20,
+  });
+  const reply = await requestWorkbenchModel(
+    model,
+    "换蓝色背景",
+    history,
+    new AbortController().signal,
+    [reference],
+  );
+  const body = JSON.parse(
+    (fetcher.mock.calls as unknown as [string, RequestInit][])[0][1]
+      .body as string,
+  );
+  expect(body.images).toEqual([reference.url]);
+  expect(reply.assets[0]).toMatchObject({
+    parentId: "original",
+    version: 2,
+    referenceAssetIds: ["original"],
+  });
+  expect(reply.text).toContain("按引用图片修改");
+});
+it("attaches references only to the latest user message for vision conversation", async () => {
+  const fetcher = mockResult({ ok: true, text: "I see it", elapsedMs: 20 });
+  await requestWorkbenchModel(
+    { ...model, category: "reasoning" },
+    "看图",
+    [
+      { role: "user", content: "earlier" },
+      { role: "user", content: "看图" },
+    ],
+    new AbortController().signal,
+    [reference],
+  );
+  const body = JSON.parse(
+    (fetcher.mock.calls as unknown as [string, RequestInit][])[0][1]
+      .body as string,
+  );
+  expect(body.messages[0].images).toBeUndefined();
+  expect(body.messages[1].images).toEqual([reference.url]);
+  expect(body.images).toBeUndefined();
+});
+const history = [{ role: "user" as const, content: "previous conversation" }];
+function mockResult(data: Record<string, unknown>) {
+  const fetcher = vi.fn(async () => new Response(JSON.stringify({ data })));
+  vi.stubGlobal("fetch", fetcher);
+  return fetcher;
+}
+it("submits an image-only model to image generation and links results to project assets", async () => {
+  const fetcher = mockResult({
+    ok: true,
+    images: ["data:image/png;base64,test"],
+    elapsedMs: 2500,
+  });
+  const reply = await requestWorkbenchModel(
+    model,
+    "一只白猫",
+    history,
+    new AbortController().signal,
+  );
+  const body = JSON.parse(
+    (fetcher.mock.calls as unknown as [string, RequestInit][])[0][1]
+      .body as string,
+  );
+  expect(body).toMatchObject({
+    action: "image",
+    prompt: "一只白猫",
+    config: { modelId: "qa-image" },
+  });
+  expect(body.messages).toBeUndefined();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(reply).toMatchObject({
+    action: "image",
+    delivery: "complete",
+    latencyMs: 2500,
+  });
+  expect(reply.assets[0]).toMatchObject({
+    origin: "workbench",
+    status: "pending",
+    prompt: "一只白猫",
+    url: "data:image/png;base64,test",
+  });
+});
+it("uses the explicit image category even for a model also labelled text or vision", async () => {
+  mockResult({
+    ok: true,
+    images: ["https://example.com/result.png"],
+    elapsedMs: 30,
+  });
+  const reply = await requestWorkbenchModel(
+    { ...model, capabilities: ["image", "text", "vision"] },
+    "cat",
+    history,
+    new AbortController().signal,
+  );
+  expect(reply.action).toBe("image");
+  expect(reply.assets).toHaveLength(1);
+});
+it("keeps a text model on chat and preserves its history", async () => {
+  const fetcher = mockResult({ ok: true, text: "回答", elapsedMs: 50 });
+  const reply = await requestWorkbenchModel(
+    { ...model, category: "reasoning", capabilities: ["text"] },
+    "hello",
+    history,
+    new AbortController().signal,
+  );
+  const body = JSON.parse(
+    (fetcher.mock.calls as unknown as [string, RequestInit][])[0][1]
+      .body as string,
+  );
+  expect(body.action).toBe("chat");
+  expect(body.messages).toEqual(history);
+  expect(reply.text).toBe("回答");
+  expect(reply.assets).toEqual([]);
+});
+it("does not invent image assets or retry a failed or empty generation", async () => {
+  const fetcher = mockResult({
+    ok: false,
+    error: "HTTP 401 · 认证失败",
+    elapsedMs: 13,
+  });
+  const reply = await requestWorkbenchModel(
+    model,
+    "cat",
+    history,
+    new AbortController().signal,
+  );
+  expect(reply).toMatchObject({
+    delivery: "failed",
+    assets: [],
+    latencyMs: 13,
+  });
+  expect(reply.text).toContain("401");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  mockResult({ ok: true, images: [], elapsedMs: 20 });
+  expect(
+    (
+      await requestWorkbenchModel(
+        model,
+        "cat",
+        history,
+        new AbortController().signal,
+      )
+    ).delivery,
+  ).toBe("failed");
+});
+it("passes cancellation to the model request without retrying", async () => {
+  const controller = new AbortController();
+  const fetcher = vi.fn(async (_url: string, options: RequestInit) => {
+    expect(options.signal?.aborted).toBe(true);
+    throw new DOMException("cancelled", "AbortError");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  controller.abort();
+  const reply = await requestWorkbenchModel(
+    model,
+    "cat",
+    history,
+    controller.signal,
+  );
+  expect(reply.delivery).toBe("failed");
+  expect(reply.assets).toEqual([]);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

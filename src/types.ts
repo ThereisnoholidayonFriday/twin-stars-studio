@@ -11,6 +11,8 @@ export type Stage =
   | "review"
   | "complete";
 export type Asset = {
+  generatedByModelId?: string;
+  referenceAssetIds?: string[];
   id: string;
   name: string;
   url: string;
@@ -61,6 +63,8 @@ export type Task = {
   error?: string;
 };
 export type Message = {
+  action?: "chat" | "image";
+  assetIds?: string[];
   delivery?: "pending" | "complete" | "failed";
   latencyMs?: number;
   modelId?: string;
@@ -181,6 +185,7 @@ export type ModelConfig = {
   chatPath?: string;
   modelsPath?: string;
   imagePath?: string;
+  imageEditPath?: string;
   category?: "reasoning" | "image";
   id: string;
   name: string;

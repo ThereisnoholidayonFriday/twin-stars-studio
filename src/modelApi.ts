@@ -21,6 +21,7 @@ export type ModelResult = {
 export type ChatInput = {
   role: "system" | "user" | "assistant";
   content: string;
+  images?: string[];
 };
 // Credentials live only in this page's memory, never in workspace exports or browser storage.
 const keys = new Map<string, { baseUrl: string; key: string }>();
@@ -61,6 +62,7 @@ export function modelFingerprint(model: ModelConfig, token: string) {
     model.modelsPath,
     model.chatPath,
     model.imagePath,
+    model.imageEditPath,
     token.trim(),
     modelIsImage(model),
     [...model.capabilities].sort(),
@@ -80,6 +82,7 @@ export async function modelRequest(
     token?: string;
     messages?: ChatInput[];
     prompt?: string;
+    images?: string[];
     signal?: AbortSignal;
   } = {},
 ): Promise<ModelResult> {
@@ -105,6 +108,7 @@ export async function modelRequest(
         token: options.token ?? getModelKey(model),
         messages: options.messages,
         prompt: options.prompt,
+        images: options.images,
       }),
     });
     const payload = await response.json();
