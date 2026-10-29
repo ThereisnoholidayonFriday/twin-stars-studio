@@ -1,3 +1,4 @@
+import { modelIsImage } from "../modelApi";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Check, Languages, X } from "lucide-react";
@@ -32,8 +33,11 @@ export function CanvasModelPicker({
   modelId: string;
   onChange: (id: string) => void;
 }) {
-  const compatible = models.filter((model) =>
-    supportsOperationModel(operation, model.capabilities, params),
+  const compatible = models.filter(
+    (model) =>
+      supportsOperationModel(operation, model.capabilities, params) &&
+      (!["prompt-reverse", "prompt-edit"].includes(operation) ||
+        !modelIsImage(model)),
   );
   return (
     <label className="cf-model-picker" title="模型">

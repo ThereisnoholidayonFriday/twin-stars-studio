@@ -1,3 +1,4 @@
+import { prepareModelImages } from "./modelReferences";
 import { modelIsImage, modelRequest, type ChatInput } from "./modelApi";
 import type { Asset, ModelConfig } from "./types";
 
@@ -16,23 +17,7 @@ export async function requestWorkbenchModel(
   const action = workbenchModelAction(model);
   const started = performance.now();
   try {
-    const images = await Promise.all(
-      references.map(async (asset) => {
-        if (/^(data:|https?:)/.test(asset.url)) return asset.url;
-        const response = await fetch(asset.url, { signal });
-        if (!response.ok) throw new Error(`无法读取引用图片：${asset.name}`);
-        const blob = await response.blob();
-        if (blob.size > 8 * 1024 * 1024)
-          throw new Error(`引用图片超过 8 MB：${asset.name}`);
-        return await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () =>
-            reject(new Error(`无法读取引用图片：${asset.name}`));
-          reader.readAsDataURL(blob);
-        });
-      }),
-    );
+    const images = await prepareModelImages(references, signal);
     const withImages = messages.map((message, index) =>
       index === messages.length - 1 && message.role === "user" && images.length
         ? { ...message, images }

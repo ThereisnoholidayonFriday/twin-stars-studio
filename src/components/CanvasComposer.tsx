@@ -229,8 +229,14 @@ export default function CanvasComposer({
                   {op.execution === "local"
                     ? "本地"
                     : op.execution === "hybrid"
-                      ? "本地 / AI"
-                      : "AI"}
+                      ? "本地 / AI 待接入"
+                      : ["generate", "prompt-reverse", "prompt-edit"].includes(
+                            op.id,
+                          )
+                        ? "AI"
+                        : op.id === "detail"
+                          ? "策划入口"
+                          : "待接入"}
                 </small>
               </button>
             ))}

@@ -1,0 +1,182 @@
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  canvasModelPrompt,
+  requestCanvasModel,
+  type CanvasModelInput,
+} from "./canvasModel";
+// @ts-expect-error The Electron bridge is a JavaScript module tested at its wire boundary.
+import { buildModelRequest } from "../server/modelBridge.mjs";
+
+const png =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=";
+const input: CanvasModelInput = {
+  operation: "prompt-reverse",
+  prompt: "重点分析灯光",
+  language: "English",
+  params: { focus: "lighting", detailLevel: "detailed", includeCopy: false },
+  references: [{ url: png, name: "source" }],
+  model: {
+    id: "my-glm",
+    name: "GLM",
+    provider: "custom",
+    protocol: "openai",
+    baseUrl: "http://localhost:18765/v1",
+    modelId: "my-vision-model",
+    category: "reasoning",
+    capabilities: ["text", "vision"],
+    status: "unverified",
+    concurrency: 1,
+  },
+};
+const imageInput: CanvasModelInput = {
+  ...input,
+  operation: "generate",
+  prompt: "背景改蓝色",
+  count: 2,
+  size: { width: 1536, height: 1024 },
+  model: { ...input.model, category: "image", capabilities: ["image", "edit"] },
+};
+const signal = () => new AbortController().signal;
+afterEach(() => vi.unstubAllGlobals());
+function mock(...results: Record<string, unknown>[]) {
+  const fetcher = vi.fn(
+    async () => new Response(JSON.stringify({ data: results.shift() })),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  return fetcher;
+}
+function body(fetcher: ReturnType<typeof mock>, index = 0) {
+  return JSON.parse(
+    (fetcher.mock.calls as unknown as [string, RequestInit][])[index][1]
+      .body as string,
+  );
+}
+it("sends the real attached image and selected model through the vision wire format, and returns provider text verbatim", async () => {
+  const fetcher = mock({
+    ok: true,
+    text: "Actual provider output #219",
+    elapsedMs: 40,
+  });
+  const result = await requestCanvasModel(input, signal());
+  const request = body(fetcher);
+  expect(request.action).toBe("chat");
+  expect(request.config.modelId).toBe("my-vision-model");
+  expect(request.messages[0].images).toEqual([png]);
+  const wire = buildModelRequest(request);
+  expect(JSON.parse(wire.options.body).messages[0].content).toContainEqual({
+    type: "image_url",
+    image_url: { url: png },
+  });
+  expect(result).toMatchObject({
+    ok: true,
+    text: "Actual provider output #219",
+    images: [],
+  });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+it("carries analysis controls, requested language and user requirements into the request", () => {
+  expect(canvasModelPrompt(input)).toContain("分析重点：光影与材质");
+  expect(canvasModelPrompt(input)).toContain("描述深度：详细");
+  expect(canvasModelPrompt(input)).toContain("不要转写");
+  expect(canvasModelPrompt(input)).toContain("English");
+  expect(canvasModelPrompt(input)).toContain("重点分析灯光");
+  expect(
+    canvasModelPrompt({ ...input, params: { includeCopy: true } }),
+  ).toContain("逐字转写");
+});
+it.each([
+  { ...input, references: [] },
+  { ...input, references: Array(5).fill(input.references[0]) },
+  { ...input, model: { ...input.model, status: "demo" as const } },
+  { ...input, model: { ...input.model, category: "image" as const } },
+  { ...input, model: { ...input.model, capabilities: ["text"] } },
+  { ...input, operation: "repair" as const },
+])(
+  "rejects invalid/unimplemented requests before contacting the provider: %#",
+  async (candidate) => {
+    const fetcher = mock();
+    const result = await requestCanvasModel(candidate, signal());
+    expect(result.ok).toBe(false);
+    expect(result.images).toEqual([]);
+    expect(result.text).toBe("");
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
+it.each([
+  { ok: false, error: "HTTP 401 invalid key" },
+  { ok: true, text: "   " },
+])(
+  "does not fabricate reverse output on failure or empty responses",
+  async (response) => {
+    const fetcher = mock(response);
+    const result = await requestCanvasModel(input, signal());
+    expect(result.ok).toBe(false);
+    expect(result.text).toBe("");
+    expect(result.error).toBeTruthy();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  },
+);
+it("rewrites connected prompt text with the chosen language and preservation options", async () => {
+  const fetcher = mock({ ok: true, text: "rewritten text" });
+  const result = await requestCanvasModel(
+    {
+      ...input,
+      operation: "prompt-edit",
+      references: [],
+      prompt: "原文 1200x800",
+      params: { editMode: "translate", preserveSize: true },
+    },
+    signal(),
+  );
+  expect(body(fetcher).messages[0].content).toContain("原文 1200x800");
+  expect(body(fetcher).messages[0].content).toContain("修改方式：翻译");
+  expect(body(fetcher).messages[0].content).toContain("保持已有尺寸信息：是");
+  expect(result.text).toBe("rewritten text");
+});
+it("requests each image separately, sends source bytes and size, and keeps distinct results", async () => {
+  const fetcher = mock(
+    { ok: true, images: ["first"] },
+    { ok: true, images: ["second"] },
+  );
+  const result = await requestCanvasModel(imageInput, signal());
+  expect(result).toMatchObject({ ok: true, images: ["first", "second"] });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  const request = body(fetcher);
+  expect(request).toMatchObject({
+    action: "image",
+    size: "1536x1024",
+    images: [png],
+  });
+  const wire = buildModelRequest(request);
+  expect(wire.url).toContain("/images/edits");
+  expect(wire.options.body.get("size")).toBe("1536x1024");
+  expect(wire.options.body.get("image").size).toBeGreaterThan(20);
+  const generation = buildModelRequest({ ...request, images: [] });
+  expect(JSON.parse(generation.options.body).size).toBe("1536x1024");
+});
+it("retains a completed image but reports an incomplete batch when the next request fails", async () => {
+  const fetcher = mock(
+    { ok: true, images: ["first"] },
+    { ok: false, error: "rate limit" },
+  );
+  expect(
+    await requestCanvasModel({ ...imageInput, count: 4 }, signal()),
+  ).toMatchObject({ ok: false, images: ["first"], error: "rate limit" });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it("cancels the active request and stops additional image requests", async () => {
+  const controller = new AbortController();
+  const fetcher = vi.fn(async (_url, options) => {
+    expect(options.signal.aborted).toBe(false);
+    controller.abort();
+    expect(options.signal.aborted).toBe(true);
+    return new Response(
+      JSON.stringify({ data: { ok: true, images: ["already-returned"] } }),
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+  expect(await requestCanvasModel(imageInput, controller.signal)).toMatchObject(
+    { ok: false, images: ["already-returned"] },
+  );
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

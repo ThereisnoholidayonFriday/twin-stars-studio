@@ -174,7 +174,7 @@ it("does not invent image assets or retry a failed or empty generation", async (
     ).delivery,
   ).toBe("failed");
 });
-it("passes cancellation to the model request without retrying", async () => {
+it("does not dispatch an already cancelled request", async () => {
   const controller = new AbortController();
   const fetcher = vi.fn(async (_url: string, options: RequestInit) => {
     expect(options.signal?.aborted).toBe(true);
@@ -190,5 +190,5 @@ it("passes cancellation to the model request without retrying", async () => {
   );
   expect(reply.delivery).toBe("failed");
   expect(reply.assets).toEqual([]);
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher).not.toHaveBeenCalled();
 });

@@ -497,3 +497,14 @@
     animation: none;
   }
 }
+.sn-execution-message {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--sn-border, #444);
+  color: #b9c6bd;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.sn-execution-message.is-error {
+  color: #f3b3a8;
+}

@@ -231,7 +231,7 @@ export default function CanvasNodeCard({
                 ? "已完成"
                 : runState === "stopped"
                   ? "已停止"
-                  : "待处理"}
+                  : "失败"}
           </span>
         )}
         {!prompt &&
@@ -252,6 +252,19 @@ export default function CanvasNodeCard({
             </button>
           )}
       </header>
+      {runState !== "running" && typeof data.executionMessage === "string" && (
+        <div
+          className={`sn-execution-message ${data.executionFailed ? "is-error" : ""}`}
+          role={data.executionFailed ? "alert" : "status"}
+        >
+          {data.executionMessage}
+        </div>
+      )}
+      {prompt && !!data.generatedByModelId && data.status && (
+        <div className="sn-execution-message" role="status">
+          {data.status}
+        </div>
+      )}
       {prompt ? (
         <textarea
           className="sn-prompt sn-text-only nodrag nowheel"

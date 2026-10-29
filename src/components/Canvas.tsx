@@ -64,6 +64,8 @@ import {
   Square,
   ListChecks,
 } from "lucide-react";
+import { requestCanvasModel, selectCanvasModel } from "../canvasModel";
+import { formatLatency, modelIsImage } from "../modelApi";
 import type { Asset, CanvasNodeData, CanvasProps } from "../types";
 import { exportProject, resolveSize } from "../utils";
 import "@xyflow/react/dist/style.css";
@@ -99,7 +101,6 @@ import {
   normalizeOperationParams,
   resolveOperationSize,
   supportsOperationModel,
-  createDemoOperationResult,
   type OperationId,
 } from "../canvasOperations";
 import {
@@ -110,7 +111,12 @@ import {
 
 type StudioNode = Node<CanvasNodeData>;
 type Snapshot = { nodes: StudioNode[]; edges: Edge[] };
-type CanvasRun = { cancelled: boolean; projectId: string; workflow?: boolean };
+type CanvasRun = {
+  cancelled: boolean;
+  projectId: string;
+  workflow?: boolean;
+  controller: AbortController;
+};
 type ConnectionDrag = {
   nodeId: string;
   handleId: string | null;
@@ -348,65 +354,6 @@ function orderParentNodes(nodes: StudioNode[]) {
   nodes.forEach(visit);
   return result;
 }
-async function renderDemoImage(
-  sources: string[],
-  width: number,
-  height: number,
-) {
-  const images = await Promise.all(
-    sources.map(
-      (source) =>
-        new Promise<HTMLImageElement>((resolve, reject) => {
-          const value = new window.Image();
-          value.crossOrigin = "anonymous";
-          value.onload = () => resolve(value);
-          value.onerror = () => reject(new Error("参考图加载失败"));
-          value.src = source;
-        }),
-    ),
-  );
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("无法创建演示画布");
-  context.fillStyle = "#ebe9e3";
-  context.fillRect(0, 0, width, height);
-  const columns = Math.ceil(Math.sqrt(images.length));
-  const rows = Math.ceil(images.length / columns);
-  const cellWidth = (width * 0.9) / columns;
-  const cellHeight = (height * 0.88) / rows;
-  images.forEach((image, index) => {
-    const fit = Math.min(
-      (cellWidth * 0.95) / image.naturalWidth,
-      (cellHeight * 0.95) / image.naturalHeight,
-    );
-    const imageWidth = image.naturalWidth * fit;
-    const imageHeight = image.naturalHeight * fit;
-    const x =
-      width * 0.05 +
-      (index % columns) * cellWidth +
-      (cellWidth - imageWidth) / 2;
-    const y =
-      height * 0.06 +
-      Math.floor(index / columns) * cellHeight +
-      (cellHeight - imageHeight) / 2;
-    context.drawImage(image, x, y, imageWidth, imageHeight);
-  });
-  const fontSize = Math.max(10, Math.round(Math.min(width, height) / 65));
-  context.font = `${fontSize}px "Microsoft YaHei", Arial, sans-serif`;
-  context.fillStyle = "#777971";
-  context.textAlign = "center";
-  context.fillText(
-    images.length > 1
-      ? `演示组合输入 · ${images.length} 张参考 · 未调用 AI`
-      : "演示输出 · 未调用 AI",
-    width / 2,
-    height - Math.max(fontSize * 1.5, height * 0.025),
-  );
-  return canvas.toDataURL("image/png");
-}
-
 const nodeTypes = {
   studio: StudioCard,
   image: StudioCard,
@@ -551,7 +498,17 @@ function CanvasWorkspace({
     }
     const nodes = invalidateResults(
       p.nodes.map((n) =>
-        n.id === id ? { ...n, data: { ...n.data, ...data } } : n,
+        n.id === id
+          ? {
+              ...n,
+              data: {
+                ...n.data,
+                executionMessage: undefined,
+                executionFailed: undefined,
+                ...data,
+              },
+            }
+          : n,
       ),
       p.edges,
       [id],
@@ -573,6 +530,11 @@ function CanvasWorkspace({
       (key) => key !== "label" && data[key] !== selected.data[key],
     );
     if (changedInputs) {
+      data = {
+        ...data,
+        executionMessage: undefined,
+        executionFailed: undefined,
+      };
       const affected = new Set([
         selected.id,
         ...reachableNodes(p.edges, [selected.id], p.nodes),
@@ -616,11 +578,24 @@ function CanvasWorkspace({
     setClipboard(null);
     setNodeMenu(null);
     setNavigatorOpen(false);
-    if (activeRun.current) activeRun.current.cancelled = true;
+    if (activeRun.current) {
+      activeRun.current.cancelled = true;
+      activeRun.current.controller.abort();
+    }
     setRunStates({});
     setRunLog([]);
     setWorkflowProgress(null);
   }, [project.id]);
+
+  useEffect(
+    () => () => {
+      if (activeRun.current) {
+        activeRun.current.cancelled = true;
+        activeRun.current.controller.abort();
+      }
+    },
+    [],
+  );
 
   const createNode = (
     kind: CanvasNodeData["kind"],
@@ -667,12 +642,7 @@ function CanvasWorkspace({
         sizeMode: "auto",
         width: 1024,
         height: 1024,
-        modelId:
-          models.find((m) =>
-            m.capabilities.includes(
-              label === "提示词反推" ? "vision" : "image",
-            ),
-          )?.id || models[0]?.id,
+        modelId: selectCanvasModel(models, inferOperation({ label, kind }))?.id,
         language: project.language,
         resolution: "2K",
         locked: true,
@@ -1248,223 +1218,207 @@ function CanvasWorkspace({
       );
       return false;
     }
-    if (operationId !== "generate" && operationId !== "prompt-reverse") {
-      const chosen = models.find((m) => m.id === node.data.modelId);
-      if (
-        !chosen ||
-        !supportsOperationModel(operationId, chosen.capabilities, params)
-      ) {
-        onNotify("请在底部选择具备相应能力的模型。");
-        return false;
-      }
-      const demo = createDemoOperationResult(operationId, params);
-      history();
-      patchById(id, {
-        status: "参数已保存 · 未调用 AI",
-        params,
-        demoOperation: demo,
-      });
-      onNotify(demo.message);
-      return false;
-    }
-    if (node.data.kind === "detail") {
-      onDetail();
-      return false;
-    }
-    const reversePrompt = operationId === "prompt-reverse";
-    const model =
-      models.find((m) => m.id === node.data.modelId) ||
-      models.find((m) =>
-        m.capabilities.includes(reversePrompt ? "vision" : "image"),
+    if (!["generate", "prompt-reverse", "prompt-edit"].includes(operationId)) {
+      throw new Error(
+        `${definition.label}的模型执行尚未接入，未发送请求。可在图片生成节点连接参考图并输入改图要求。`,
       );
-    if (!model) {
-      onNotify("尚未配置可用模型，请到设置中心添加模型或启用演示模型。");
-      return false;
     }
-    if (reversePrompt && !model.capabilities.includes("vision")) {
-      onNotify("提示词反推需要看图能力，请选择视觉模型。");
-      return false;
-    }
-    if (
-      !reversePrompt &&
-      !model.capabilities.includes("image") &&
-      !model.capabilities.includes("edit")
-    ) {
-      onNotify("所选模型没有图片生成或编辑能力，请选择图片模型。");
-      return false;
-    }
-    const { ref, refNode, prompt, imageNodes, groups } = getInputs(node);
+    const imageOutput = operationId === "generate";
+    // An explicitly selected model must never silently fall back to another provider.
+    const model = node.data.modelId
+      ? models.find((m) => m.id === node.data.modelId)
+      : models.find(
+          (m) =>
+            m.status !== "demo" &&
+            !!m.baseUrl &&
+            modelIsImage(m) === imageOutput &&
+            (operationId !== "prompt-reverse" ||
+              m.capabilities.includes("vision")),
+        );
+    if (!model)
+      throw new Error(
+        "请选择已配置的真实模型；图片反推需要支持看图的文本模型。",
+      );
+    const { prompt, imageNodes, groups } = input;
     if (
       groups.some((group) => expandImageSources(p.nodes, [group]).length === 0)
-    ) {
-      onNotify("连接的图片组还没有图片。请把图片拖入组内，或多选图片创建组。");
-      return false;
-    }
-    if (reversePrompt) {
-      if (!refNode) {
-        onNotify("请先将需要分析的图片连接到反推节点。");
-        return false;
-      }
-      history();
-      const id = uid();
-      const draft =
-        "【演示反推模板，需根据实际图片修改】\n主体：描述产品的轮廓、结构、材质和颜色。\n构图：主体位于画面中部，四周保留文案空间。\n光线：柔和侧光，接触阴影清晰自然。\n背景：简洁中性色场景，避免抢占主体注意力。\n文案：填写实际需要出现的标题与语言。";
-      const position = outputPosition(node, p.nodes, p.edges);
-      const patch: Snapshot = {
-        nodes: [
-          ...invalidateResults(p.nodes, p.edges, [node.id], false),
-          {
-            id,
-            type: "studio",
-            position,
-            data: {
-              kind: "prompt",
-              label: "反推提示词 · 演示",
-              outputBatchId: id,
-              prompt: draft,
-              status: "演示模板",
-            },
-          },
-        ],
-        edges: [
-          ...p.edges,
-          { id: uid(), source: node.id, target: id, type: "default" },
-        ],
-      };
-      projectRef.current = { ...p, ...patch };
-      onChange(patch);
-      if (!run.workflow) setSelectedId(node.id);
-      onNotify("已创建可编辑反推模板；演示模式未进行真实视觉分析。");
-      return true;
-    }
-    const size = actualSize;
-    if (size.conflict) {
-      onNotify("提示词中存在多个尺寸，请保留一个明确尺寸后运行。");
-      return false;
-    }
-    if (!prompt.trim() && !refNode) {
-      onNotify("先写一句画面描述，或连接一张参考图片。");
-      return false;
-    }
-    if (size.width > 4096 || size.height > 4096) {
-      onNotify("浏览器原型的本地演示输出最长边支持 4096 px，请调整尺寸。");
-      return false;
-    }
-    try {
-      const url = await renderDemoImage(
-        imageNodes.length
-          ? imageNodes.map((n) => n.data.url!)
-          : ["/images/chair.jpg"],
-        size.width,
-        size.height,
-      );
-      const latest = projectRef.current;
-      const currentNode = latest.nodes.find((n) => n.id === id);
-      if (run.cancelled || latest.id !== p.id || !currentNode) {
-        onNotify("节点已移除或项目已切换，演示输出未加入项目。");
-        return false;
-      }
-      history();
-      const changed =
-        JSON.stringify(currentNode.data) !== JSON.stringify(node.data) ||
-        JSON.stringify(latest.edges.filter((e) => e.target === id)) !==
-          JSON.stringify(p.edges.filter((e) => e.target === id)) ||
-        getInputs(currentNode).prompt !== prompt ||
-        JSON.stringify(
-          getInputs(currentNode).imageNodes.map((n) => [n.id, n.data.url]),
-        ) !== JSON.stringify(imageNodes.map((n) => [n.id, n.data.url]));
-      const asset: Asset = {
-        id: uid(),
-        name: `${node.data.label} · 演示结果`,
-        url,
-        width: size.width,
-        height: size.height,
-        version: 1,
-        status: "draft",
-        origin: "demo",
+    )
+      throw new Error("连接的图片组还没有图片，请先添加图片。");
+    if (imageOutput && actualSize.conflict)
+      throw new Error("输出尺寸冲突或无效，请保留一个明确尺寸后运行。");
+    const reply = await requestCanvasModel(
+      {
+        operation: operationId,
+        model,
         prompt,
-        createdAt: new Date().toISOString(),
-      };
-      const result: StudioNode = {
-        id: uid(),
-        type: "studio",
-        position: outputPosition(currentNode, latest.nodes, latest.edges),
-        data: {
-          kind: "result",
-          label: asset.name,
-          outputBatchId: uid(),
-          assetId: asset.id,
-          url: asset.url,
-          width: asset.width,
-          height: asset.height,
-          status: changed ? "输入已变化 · 历史结果" : "演示结果",
-          stale: changed,
-          demo: true,
-          locked: node.data.locked,
-          inputImageIds: imageNodes.map((n) => n.id),
-          inputAssetIds: imageNodes.map((n) => n.data.assetId).filter(Boolean),
-          inputImageCount: imageNodes.length,
-          ...(node.data.operation === "angle"
-            ? { angle: node.data.angle, sourceOperation: "angle" }
-            : {}),
-        },
-        selected: false,
-      };
-      const outputCount = Math.max(
-        1,
-        Math.min(4, Math.floor(Number(node.data.count || params.count || 1))),
-      );
-      const outputAssets = Array.from({ length: outputCount }, (_, index) =>
-        index === 0
-          ? asset
-          : { ...asset, id: uid(), name: `${asset.name} ${index + 1}` },
-      );
-      const outputNodes = outputAssets.map((item, index) =>
-        index === 0
-          ? result
-          : {
-              ...structuredClone(result),
-              id: uid(),
-              position: {
-                x: result.position.x,
-                y:
-                  result.position.y +
-                  index * ((268 * asset.height) / asset.width + 64),
-              },
-              data: { ...result.data, label: item.name, assetId: item.id },
-              selected: false,
-            },
-      );
-      const patch: Snapshot & { assets: Asset[] } = {
-        assets: [...latest.assets, ...outputAssets],
-        nodes: [
-          ...invalidateResults(latest.nodes, latest.edges, [id], false),
-          ...placeOutputNodes(outputNodes, latest.nodes),
-        ],
-        edges: [
-          ...latest.edges,
-          ...outputNodes.map((item) => ({
-            id: uid(),
-            source: id,
-            target: item.id,
-            type: "default",
-            animated: false,
-          })),
-        ],
-      };
-      projectRef.current = { ...latest, ...patch };
-      onChange(patch);
-      if (!run.workflow) setSelectedId(id);
-      onNotify(
-        node.data.operation === "angle"
-          ? "多角度参数已保留。演示输出仅复用参考图，没有生成真实新视角。"
-          : `已创建 ${outputCount} 张 ${size.width} × ${size.height} 演示预览，复用全部 ${imageNodes.length || 1} 张参考；未调用 AI。`,
-      );
-      return !changed;
-    } catch {
-      onNotify("演示画布创建失败，请确认参考图片可以正常打开后重试。");
-      return false;
+        params,
+        language: node.data.language,
+        references: imageNodes.map((n) => ({
+          url: n.data.url!,
+          name: n.data.label,
+        })),
+        count: node.data.count || Number(params.count || 1),
+        size: imageOutput ? actualSize : undefined,
+      },
+      run.controller.signal,
+    );
+    const latest = projectRef.current;
+    const currentNode = latest.nodes.find((n) => n.id === id);
+    if (latest.id !== p.id || !currentNode) return false;
+    const changed =
+      JSON.stringify(currentNode.data) !== JSON.stringify(node.data) ||
+      JSON.stringify(latest.edges.filter((e) => e.target === id)) !==
+        JSON.stringify(p.edges.filter((e) => e.target === id)) ||
+      getInputs(currentNode).prompt !== prompt ||
+      JSON.stringify(
+        getInputs(currentNode).imageNodes.map((n) => [n.id, n.data.url]),
+      ) !== JSON.stringify(imageNodes.map((n) => [n.id, n.data.url]));
+    const outputAssets: Asset[] = reply.images.map((url, index) => ({
+      id: uid(),
+      name: `${node.data.label} · ${model.name} ${index + 1}`,
+      url,
+      width: 0,
+      height: 0,
+      version: 1,
+      origin: "canvas",
+      status: "pending",
+      generatedByModelId: model.id,
+      referenceAssetIds: imageNodes
+        .map((n) => n.data.assetId)
+        .filter((id): id is string => !!id),
+      prompt,
+      createdAt: new Date().toISOString(),
+    }));
+    // Record decoded provider dimensions, never the requested dimensions as if they were verified.
+    await Promise.all(
+      outputAssets.map(
+        (asset) =>
+          new Promise<void>((resolve) => {
+            const image = new window.Image();
+            const timer = window.setTimeout(() => finish(), 10000);
+            function finish() {
+              window.clearTimeout(timer);
+              image.onload = image.onerror = null;
+              resolve();
+            }
+            image.onload = () => {
+              asset.width = image.naturalWidth;
+              asset.height = image.naturalHeight;
+              finish();
+            };
+            image.onerror = finish;
+            image.src = asset.url;
+          }),
+      ),
+    );
+    const fresh = projectRef.current;
+    const liveNode = fresh.nodes.find((n) => n.id === id);
+    if (fresh.id !== p.id || !liveNode) return false;
+    if (outputAssets.some((asset) => !asset.width || !asset.height)) {
+      reply.ok = false;
+      reply.error =
+        "接口返回了图片地址，但图片未能加载；已保留地址，请检查链接有效性。";
     }
+    const incomplete = !reply.ok || run.cancelled;
+    const stale =
+      changed ||
+      JSON.stringify(liveNode.data) !== JSON.stringify(currentNode.data) ||
+      getInputs(liveNode).prompt !== prompt ||
+      JSON.stringify(
+        getInputs(liveNode).imageNodes.map((n) => [n.id, n.data.url]),
+      ) !== JSON.stringify(imageNodes.map((n) => [n.id, n.data.url]));
+    const status = stale
+      ? "输入已变化 · 历史结果"
+      : incomplete
+        ? "部分结果 · 流程未完成"
+        : `模型返回 · ${formatLatency(reply.elapsedMs)}`;
+    const batchId = uid();
+    const position = outputPosition(liveNode, fresh.nodes, fresh.edges);
+    const metadata = {
+      outputBatchId: batchId,
+      status,
+      stale: stale || incomplete,
+      generatedByModelId: model.id,
+      latencyMs: reply.elapsedMs,
+      inputImageIds: imageNodes.map((n) => n.id),
+      inputImageCount: imageNodes.length,
+    };
+    const outputs: StudioNode[] = imageOutput
+      ? outputAssets.map((asset, index) => ({
+          id: uid(),
+          type: "studio",
+          position: { x: position.x, y: position.y + index * 340 },
+          data: {
+            ...metadata,
+            kind: "result",
+            label: asset.name,
+            assetId: asset.id,
+            url: asset.url,
+            width: asset.width,
+            height: asset.height,
+          },
+        }))
+      : reply.text
+        ? [
+            {
+              id: uid(),
+              type: "studio",
+              position,
+              data: {
+                ...metadata,
+                kind: "prompt",
+                label:
+                  operationId === "prompt-reverse"
+                    ? "反推提示词"
+                    : "修改后的提示词",
+                prompt: reply.text,
+                language: node.data.language,
+              },
+            },
+          ]
+        : [];
+    const message = incomplete
+      ? `${reply.error || "已停止请求"} · ${formatLatency(reply.elapsedMs)}`
+      : stale
+        ? "运行期间输入已变化，请重新运行；本次返回已保留。"
+        : `${definition.label}完成 · ${model.name} · ${formatLatency(reply.elapsedMs)}${imageOutput ? ` · 实际返回 ${outputAssets.length} 张 ${outputAssets.map((a) => `${a.width} × ${a.height}`).join("、")} px` : ""}`;
+    if (outputs.length) history();
+    const baseNodes = outputs.length
+      ? invalidateResults(fresh.nodes, fresh.edges, [id], false)
+      : fresh.nodes;
+    const patch = {
+      assets: [...fresh.assets, ...outputAssets],
+      nodes: [
+        ...baseNodes.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  executionMessage: message,
+                  executionFailed: incomplete || stale,
+                  latencyMs: reply.elapsedMs,
+                },
+              }
+            : n,
+        ),
+        ...placeOutputNodes(outputs, fresh.nodes),
+      ],
+      edges: [
+        ...fresh.edges,
+        ...outputs.map((n) => ({
+          id: uid(),
+          source: id,
+          target: n.id,
+          type: "default",
+        })),
+      ],
+    };
+    projectRef.current = { ...fresh, ...patch };
+    onChange(patch);
+    if (!run.workflow) setSelectedId(id);
+    onNotify(message);
+    return !incomplete && !stale;
   };
   const executeTracked = async (id: string, run: CanvasRun) => {
     const node = projectRef.current.nodes.find((node) => node.id === id);
@@ -1475,7 +1429,25 @@ function CanvasWorkspace({
     try {
       ok = await executeNode(id, run);
     } catch (error) {
-      onNotify(error instanceof Error ? error.message : "节点运行失败。");
+      const message = error instanceof Error ? error.message : "节点运行失败。";
+      const p = projectRef.current;
+      if (p.id === run.projectId) {
+        const nodes = p.nodes.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  executionMessage: message,
+                  executionFailed: true,
+                },
+              }
+            : n,
+        );
+        projectRef.current = { ...p, nodes };
+        onChange({ nodes });
+      }
+      onNotify(message);
     }
     if (projectRef.current.id === run.projectId) {
       const state = run.cancelled ? "stopped" : ok ? "success" : "error";
@@ -1489,7 +1461,11 @@ function CanvasWorkspace({
   };
   const runNode = async (id: string) => {
     if (activeRun.current) return;
-    const run = { cancelled: false, projectId: projectRef.current.id };
+    const run: CanvasRun = {
+      cancelled: false,
+      projectId: projectRef.current.id,
+      controller: new AbortController(),
+    };
     activeRun.current = run;
     setRunBusy(true);
     try {
@@ -1519,7 +1495,12 @@ function CanvasWorkspace({
       onNotify("请选择功能节点或分组，或取消选择后运行整个画布。");
       return;
     }
-    const run = { cancelled: false, projectId: p.id, workflow: true };
+    const run: CanvasRun = {
+      cancelled: false,
+      projectId: p.id,
+      workflow: true,
+      controller: new AbortController(),
+    };
     activeRun.current = run;
     setRunBusy(true);
     setRunLog([]);
@@ -2315,10 +2296,7 @@ function CanvasWorkspace({
   };
   const changeOperation = (operation: OperationId) => {
     const params = createOperationParams(operation);
-    const modelId =
-      models.find((m) =>
-        supportsOperationModel(operation, m.capabilities, params),
-      )?.id || "";
+    const modelId = selectCanvasModel(models, operation, params)?.id || "";
     if (editingOperation) {
       history();
       patchById(editingOperation.id, {
@@ -2453,8 +2431,7 @@ function CanvasWorkspace({
           ...createOperationParams("prompt-edit"),
           editMode: "translate",
         },
-        modelId: models.find((model) => model.capabilities.includes("text"))
-          ?.id,
+        modelId: selectCanvasModel(models, "prompt-edit")?.id,
         status: "待执行",
       },
       selected: true,
@@ -2658,7 +2635,10 @@ function CanvasWorkspace({
           {runBusy ? (
             <button
               onClick={() => {
-                if (activeRun.current) activeRun.current.cancelled = true;
+                if (activeRun.current) {
+                  activeRun.current.cancelled = true;
+                  activeRun.current.controller.abort();
+                }
               }}
             >
               <Square size={12} />
@@ -3401,7 +3381,7 @@ function CanvasWorkspace({
                       <p className="canvas-help">
                         连接的提示词会合并为执行输入。
                       </p>
-                      <label className="canvas-field-label">图片模型</label>
+                      <label className="canvas-field-label">执行模型</label>
                       <select
                         value={
                           selectedData?.modelId ||
@@ -3584,9 +3564,11 @@ function CanvasWorkspace({
                         <Sparkles size={16} />
                         {selectedData?.kind === "detail"
                           ? "打开详情策划"
-                          : "运行节点 · 演示"}
+                          : "运行节点"}
                       </button>
-                      <p>使用预置图片 · 不产生 API 费用</p>
+                      <p>
+                        模型节点会发送请求，费用以服务商计费为准；本地图片工具在本机执行。
+                      </p>
                       <div className="canvas-node-actions">
                         <button onClick={duplicate}>
                           <Copy size={13} />
@@ -3924,8 +3906,16 @@ function CanvasWorkspace({
                             {op.execution === "local"
                               ? "本地"
                               : op.execution === "hybrid"
-                                ? "本地 / AI"
-                                : "AI"}
+                                ? "本地 / AI 待接入"
+                                : [
+                                      "generate",
+                                      "prompt-reverse",
+                                      "prompt-edit",
+                                    ].includes(op.id)
+                                  ? "AI"
+                                  : op.id === "detail"
+                                    ? "策划入口"
+                                    : "待接入"}
                           </span>
                         </button>
                       ))}

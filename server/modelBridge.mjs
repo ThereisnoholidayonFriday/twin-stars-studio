@@ -125,6 +125,16 @@ export function buildModelRequest(input) {
         input.prompt.length > 10000)
     )
       fail("请填写图片提示词（最多 10000 字符）");
+    if (
+      image &&
+      input.size !== undefined &&
+      (typeof input.size !== "string" ||
+        !/^\d{1,5}x\d{1,5}$/.test(input.size) ||
+        input.size
+          .split("x")
+          .some((value) => Number(value) < 1 || Number(value) > 16384))
+    )
+      fail("图片尺寸无效");
     const limit = maxTokens;
     const references = parseImages(input.images);
     if (!image && references.length) fail("对话图片应附在用户消息中");
@@ -214,6 +224,7 @@ export function buildModelRequest(input) {
         body.set("model", model);
         body.set("prompt", input.prompt);
         body.set("n", "1");
+        if (input.size) body.set("size", input.size);
         for (const [index, image] of references.entries())
           body.append(
             references.length === 1 ? "image" : "image[]",
@@ -223,7 +234,12 @@ export function buildModelRequest(input) {
         delete headers["Content-Type"];
       } else {
         url = route(base, config.imagePath, "/images/generations");
-        body = { model, prompt: input.prompt, n: 1, size: "1024x1024" };
+        body = {
+          model,
+          prompt: input.prompt,
+          n: 1,
+          size: input.size || "1024x1024",
+        };
       }
     } else if (protocol === "anthropic") {
       url = route(base, config.chatPath, "/messages");
