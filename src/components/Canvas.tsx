@@ -71,7 +71,7 @@ import {
   type ImageOutputTarget,
 } from "../imageOutputCheck";
 import { formatLatency, modelIsImage } from "../modelApi";
-import { saveOriginalImage } from "../imageDownloads";
+import { saveOriginalImage, cacheProjectImage } from "../imageDownloads";
 import { isLegacyCanvasPreview } from "../canvasLegacy";
 import type { Asset, CanvasNodeData, CanvasProps } from "../types";
 import { exportProject, resolveSize } from "../utils";
@@ -98,6 +98,11 @@ import {
   executeCanvasWorkflow,
 } from "../canvasWorkflow";
 import CanvasComposer, { type CanvasComposerValue } from "./CanvasComposer";
+import CanvasAssistantPanel from "./CanvasAssistantPanel";
+import {
+  canvasChatMessages,
+  planCanvasAssistantChanges,
+} from "../canvasAssistant";
 import { linkNewNode, type PendingCanvasLink } from "../canvasNodeUI";
 import {
   OPERATIONS,
@@ -417,6 +422,7 @@ function CanvasWorkspace({
   const [undoStack, setUndoStack] = useState<Snapshot[]>([]);
   const [redoStack, setRedoStack] = useState<Snapshot[]>([]);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [zoom, setZoom] = useState(() =>
     Math.round((project.viewport?.zoom || 1) * 100),
   );
@@ -1267,13 +1273,19 @@ function CanvasWorkspace({
       );
     const outputTarget: ImageOutputTarget = {
       size: actualSize,
+      nativeBudget:
+        model.imageAdapter === "evolink-gpt" && node.data.resolution === "4K"
+          ? 8294400
+          : undefined,
       count: node.data.count || Number(params.count || 1),
       resolution:
         node.data.resolution === "1K" || node.data.resolution === "4K"
           ? node.data.resolution
           : "2K",
       nativeTier:
-        model.protocol === "gemini" &&
+        (model.protocol === "gemini" ||
+          model.imageAdapter === "evolink-gemini" ||
+          model.imageAdapter === "evolink-gpt") &&
         !["custom", "original", "prompt-pixels"].includes(actualSize.source),
     };
     const reply = await requestCanvasModel(
@@ -1322,6 +1334,18 @@ function CanvasWorkspace({
       prompt,
       createdAt: new Date().toISOString(),
     }));
+    const cacheErrors: string[] = [];
+    await Promise.all(
+      outputAssets.map(async (asset) => {
+        try {
+          asset.url = await cacheProjectImage(asset.url);
+        } catch {
+          cacheErrors.push(
+            "原图未能保存到项目，已保留远程链接；请尽快保存原图。",
+          );
+        }
+      }),
+    );
     // Record decoded provider dimensions, never the requested dimensions as if they were verified.
     await Promise.all(
       outputAssets.map(
@@ -1353,7 +1377,12 @@ function CanvasWorkspace({
         "接口返回了图片地址，但图片未能加载；已保留地址，请检查链接有效性。";
     }
     const outputIssues = imageOutput
-      ? checkImageOutputs(outputAssets, outputTarget)
+      ? [
+          ...new Set([
+            ...cacheErrors,
+            ...checkImageOutputs(outputAssets, outputTarget),
+          ]),
+        ]
       : [];
     if (outputIssues.length) {
       reply.ok = false;
@@ -2724,9 +2753,22 @@ function CanvasWorkspace({
           <button
             className="canvas-inspector-toggle"
             aria-label="切换参数面板"
-            onClick={() => setInspectorOpen((v) => !v)}
+            onClick={() => {
+              setInspectorOpen((v) => !v);
+              setAssistantOpen(false);
+            }}
           >
             <Settings2 size={16} />
+          </button>
+          <button
+            aria-label="打开画布对话"
+            aria-expanded={assistantOpen}
+            onClick={() => {
+              setAssistantOpen((v) => !v);
+              setInspectorOpen(false);
+            }}
+          >
+            画布对话
           </button>
         </div>
         <div className="canvas-execution-controls">
@@ -3364,6 +3406,81 @@ function CanvasWorkspace({
             </section>
           )}
         </div>
+        {assistantOpen && (
+          <CanvasAssistantPanel
+            key={project.id}
+            project={project}
+            models={models}
+            selectedIds={project.nodes
+              .filter((n) => n.selected || n.id === selectedId)
+              .map((n) => n.id)}
+            running={runBusy}
+            getProject={() => projectRef.current}
+            onClose={() => setAssistantOpen(false)}
+            onRun={(id) => void runNode(id)}
+            onMessage={(message) => {
+              const p = projectRef.current;
+              if (p.id !== project.id) return;
+              const canvasChat = [
+                ...canvasChatMessages(p.canvasChat),
+                message,
+              ].slice(-100);
+              projectRef.current = { ...p, canvasChat };
+              onChange({ canvasChat });
+            }}
+            onApply={(reply, snapshot, imageModel) => {
+              if (activeRun.current)
+                throw new Error("画布正在运行，请完成后再修改节点。");
+              const p = projectRef.current;
+              const plan = planCanvasAssistantChanges(
+                p,
+                snapshot,
+                reply,
+                uid,
+                imageModel,
+              );
+              if (!plan.changedIds.length && !plan.createdIds.length)
+                return plan;
+              history();
+              const existing = plan.nodes.filter(
+                (n) => !plan.createdIds.includes(n.id),
+              );
+              const anchor = snapshot.nodes.find((n) =>
+                snapshot.selectedIds.includes(n.id),
+              );
+              const created = placeOutputNodes(
+                plan.nodes
+                  .filter((n) => plan.createdIds.includes(n.id))
+                  .map((n) => ({
+                    ...n,
+                    position: {
+                      x: (anchor?.position.x || 0) + 460,
+                      y: anchor?.position.y || 0,
+                    },
+                  })),
+                existing,
+              );
+              const nodes = invalidateResults(
+                [...existing, ...created],
+                plan.edges,
+                plan.changedIds,
+                false,
+              );
+              projectRef.current = { ...p, nodes, edges: plan.edges };
+              onChange({ nodes, edges: plan.edges });
+              setRunStates({});
+              if (created[0]) {
+                setSelectedId(created[0].id);
+                void flow.fitView({
+                  nodes: [{ id: created[0].id }],
+                  maxZoom: 1,
+                  duration: 250,
+                });
+              }
+              return plan;
+            }}
+          />
+        )}
         {inspectorOpen && (
           <aside className="canvas-inspector">
             <div className="canvas-inspector-heading">

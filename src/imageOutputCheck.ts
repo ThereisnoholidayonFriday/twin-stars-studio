@@ -4,12 +4,15 @@ export type ImageOutputTarget = {
   count: number;
   resolution: "1K" | "2K" | "4K";
   nativeTier: boolean;
+  nativeBudget?: number;
 };
 export function imageTargetLabel(target: ImageOutputTarget) {
   return target.nativeTier
-    ? target.size.width === target.size.height
-      ? `${{ "1K": 1024, "2K": 2048, "4K": 4096 }[target.resolution]} × ${{ "1K": 1024, "2K": 2048, "4K": 4096 }[target.resolution]} px（${target.resolution}）`
-      : `${target.resolution} · 模型原生画幅`
+    ? target.nativeBudget
+      ? `${target.resolution} · 服务商原生档位`
+      : target.size.width === target.size.height
+        ? `${{ "1K": 1024, "2K": 2048, "4K": 4096 }[target.resolution]} × ${{ "1K": 1024, "2K": 2048, "4K": 4096 }[target.resolution]} px（${target.resolution}）`
+        : `${target.resolution} · 模型原生画幅`
     : `${target.size.width} × ${target.size.height} px`;
 }
 export function checkImageOutputs(images: Size[], target: ImageOutputTarget) {
@@ -22,7 +25,8 @@ export function checkImageOutputs(images: Size[], target: ImageOutputTarget) {
     if (!image.width || !image.height) return;
     const edge = { "1K": 1024, "2K": 2048, "4K": 4096 }[target.resolution];
     // Native Gemini tiers have model-specific pixel rounding and roughly constant pixel area.
-    const area = (image.width * image.height) / (edge * edge);
+    const area =
+      (image.width * image.height) / (target.nativeBudget || edge * edge);
     const ratioError = Math.abs(
       image.width / image.height / (target.size.width / target.size.height) - 1,
     );

@@ -12,6 +12,7 @@ files:
   - server/hermesBridge.mjs
   - server/modelBridge.mjs
   - server/modelImages.mjs
+  - server/evolinkImages.mjs
   - package.json
 extraMetadata:
   main: desktop/main.cjs

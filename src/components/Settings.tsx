@@ -491,7 +491,7 @@ export default function Settings({
           <span className="settings-mini-mark">✦</span>
           <div>
             <strong>Twin Stars Studio</strong>
-            <span>产品原型 · v0.1.0</span>
+            <span>本机工作空间</span>
           </div>
           <span className="settings-small-dot" />
         </div>
@@ -506,7 +506,7 @@ export default function Settings({
             </div>
             <span className="settings-prototype-badge">
               <FlaskConical size={13} />
-              本地交互原型
+              配置保存在本机
             </span>
           </header>
           {feedback && (

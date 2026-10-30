@@ -42,3 +42,17 @@ it("does not accept a larger substituted size for an explicit pixel request", ()
     checkImageOutputs([{ width: 4096, height: 4096 }], target),
   ).toHaveLength(1);
 });
+it("checks EvoLink GPT 4K against its native pixel budget", () => {
+  const native: ImageOutputTarget = {
+    ...target,
+    nativeTier: true,
+    resolution: "4K",
+    nativeBudget: 8294400,
+  };
+  expect(checkImageOutputs([{ width: 2880, height: 2880 }], native)).toEqual(
+    [],
+  );
+  expect(
+    checkImageOutputs([{ width: 2048, height: 2048 }], native),
+  ).toHaveLength(1);
+});

@@ -223,6 +223,8 @@ export function ModelProtocolFields({
             onChange({
               ...model,
               protocol: e.target.value as ModelConfig["protocol"],
+              imageAdapter:
+                e.target.value === "openai" ? model.imageAdapter : "standard",
               chatPath: "",
               imagePath: "",
               imageEditPath: "",
@@ -236,6 +238,37 @@ export function ModelProtocolFields({
           ))}
         </select>
       </label>
+      {modelIsImage(model) && (
+        <label>
+          图片服务适配
+          <select
+            aria-label="图片服务适配"
+            value={model.imageAdapter || "standard"}
+            onChange={(e) =>
+              onChange({
+                ...model,
+                imageAdapter: e.target.value as ModelConfig["imageAdapter"],
+                ...(e.target.value !== "standard"
+                  ? { protocol: "openai", timeoutSeconds: 300 }
+                  : {}),
+              })
+            }
+          >
+            <option value="standard">标准协议（使用上方协议）</option>
+            <option value="evolink-gemini">
+              EvoLink · Banana / Gemini 图像
+            </option>
+            <option value="evolink-gpt">EvoLink · GPT Image</option>
+          </select>
+          {model.imageAdapter?.startsWith("evolink-") && (
+            <small>
+              使用官方 api.evolink.ai 地址及该服务的实际模型
+              ID。本地参考图会上传到 EvoLink
+              临时存储；提交一次任务后轮询结果，不自动重提生图请求。
+            </small>
+          )}
+        </label>
+      )}
       <div className="settings-form-grid">
         <label>
           请求超时（秒）

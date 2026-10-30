@@ -3,6 +3,7 @@ contextBridge.exposeInMainWorld(
   "studioDesktop",
   Object.freeze({
     images: Object.freeze({
+      cache: (source) => ipcRenderer.invoke("studio:images:cache", source),
       save: (value) =>
         ipcRenderer.invoke("studio:images:save", {
           source: value?.source,
@@ -40,6 +41,7 @@ if (process.argv.includes("--studio-smoke")) {
       let hermesBridgeAvailable = false;
       let modelBridgeAvailable = false;
       let imageSaveBridgeAvailable = false;
+      let imageCacheBridgeAvailable = false;
       try {
         const result = await fetch("/api/studio/hermes", {
           method: "POST",
@@ -74,6 +76,12 @@ if (process.argv.includes("--studio-smoke")) {
         });
         imageSaveBridgeAvailable = result?.status === "error";
       } catch {}
+      try {
+        const source =
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=";
+        const result = await ipcRenderer.invoke("studio:images:cache", source);
+        imageCacheBridgeAvailable = result?.source === source;
+      } catch {}
       ipcRenderer.send("studio:smoke-ready", {
         title: document.title,
         buttons: root.querySelectorAll("button").length,
@@ -83,6 +91,7 @@ if (process.argv.includes("--studio-smoke")) {
         hermesBridgeAvailable,
         modelBridgeAvailable,
         imageSaveBridgeAvailable,
+        imageCacheBridgeAvailable,
       });
     }
     observer.observe(document.documentElement, {

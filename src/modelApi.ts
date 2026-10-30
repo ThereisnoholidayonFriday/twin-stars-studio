@@ -17,6 +17,7 @@ export type ModelResult = {
   images?: string[];
   models?: { id: string; name: string }[];
   outputTokens?: number;
+  taskId?: string;
 };
 export type ChatInput = {
   role: "system" | "user" | "assistant";
@@ -63,6 +64,7 @@ export function modelFingerprint(model: ModelConfig, token: string) {
     model.chatPath,
     model.imagePath,
     model.imageEditPath,
+    model.imageAdapter,
     token.trim(),
     modelIsImage(model),
     [...model.capabilities].sort(),

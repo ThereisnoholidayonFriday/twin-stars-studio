@@ -392,6 +392,22 @@ export function validateImportedProject(data: unknown): Project {
     }
   }
   const nodeIds = new Set(p.nodes.map((n) => n.id));
+  if (p.canvasChat !== undefined) {
+    if (!Array.isArray(p.canvasChat) || p.canvasChat.length > 100) fail();
+    uniqueIds(p.canvasChat);
+    for (const message of p.canvasChat) {
+      if (
+        !oneOf(message.role, ["user", "assistant"]) ||
+        !str(message.content, 20000) ||
+        !str(message.time, 100) ||
+        (message.nodeIds !== undefined &&
+          (!Array.isArray(message.nodeIds) ||
+            message.nodeIds.length > 16 ||
+            message.nodeIds.some((id) => !str(id, 200))))
+      )
+        fail();
+    }
+  }
   for (const node of p.nodes) {
     if (
       !record(node.data) ||

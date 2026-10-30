@@ -167,7 +167,25 @@ else {
         return { action: "deny" };
       });
       const { autoUpdater } = require("electron-updater");
-      const { saveImageFile } = require("./image-files.cjs");
+      const { saveImageFile, readImageSource } = require("./image-files.cjs");
+      ipcMain.handle("studio:images:cache", async (event, source) => {
+        if (
+          event.sender !== mainWindow.webContents ||
+          event.senderFrame !== mainWindow.webContents.mainFrame ||
+          !isAppUrl(event.senderFrame.url)
+        )
+          throw new Error("不允许的图片读取请求");
+        try {
+          const { bytes, extension } = await readImageSource(source);
+          return {
+            source: `data:image/${extension === "jpg" ? "jpeg" : extension};base64,${bytes.toString("base64")}`,
+          };
+        } catch {
+          return {
+            error: "无法保存原图到项目，远程链接可能已过期或图片超过 25 MB。",
+          };
+        }
+      });
       let savingImage = false;
       ipcMain.handle("studio:images:save", async (event, value) => {
         if (
@@ -292,6 +310,7 @@ else {
             !!report.hermesBridgeAvailable &&
             !!report.modelBridgeAvailable &&
             !!report.imageSaveBridgeAvailable &&
+            !!report.imageCacheBridgeAvailable &&
             report.buttons > 10;
           await finishSmoke(
             {
@@ -304,6 +323,7 @@ else {
               hermesBridgeAvailable: !!report.hermesBridgeAvailable,
               modelBridgeAvailable: !!report.modelBridgeAvailable,
               imageSaveBridgeAvailable: !!report.imageSaveBridgeAvailable,
+              imageCacheBridgeAvailable: !!report.imageCacheBridgeAvailable,
               url: mainWindow.webContents.getURL(),
             },
             ok ? 0 : 1,

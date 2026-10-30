@@ -19,10 +19,8 @@ export type DesktopUpdateState = {
 };
 export type DesktopBridge = {
   images?: {
-    save(input: {
-      source: string;
-      name: string;
-    }): Promise<{
+    cache?(source: string): Promise<{ source?: string; error?: string }>;
+    save(input: { source: string; name: string }): Promise<{
       status: "saved" | "cancelled" | "error";
       filePath?: string;
       error?: string;

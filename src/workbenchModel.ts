@@ -1,4 +1,5 @@
 import { prepareModelImages } from "./modelReferences";
+import { cacheProjectImage } from "./imageDownloads";
 import { modelIsImage, modelRequest, type ChatInput } from "./modelApi";
 import type { Asset, ModelConfig } from "./types";
 
@@ -50,6 +51,16 @@ export async function requestWorkbenchModel(
             createdAt: new Date().toISOString(),
           }))
         : [];
+    let cacheWarning = "";
+    await Promise.all(
+      assets.map(async (asset) => {
+        try {
+          asset.url = await cacheProjectImage(asset.url);
+        } catch {
+          cacheWarning = " 原图未能保存到项目，请尽快下载，远程链接可能过期。";
+        }
+      }),
+    );
     const complete =
       result.ok &&
       (action === "image" ? assets.length > 0 : !!result.text?.trim());
@@ -60,7 +71,7 @@ export async function requestWorkbenchModel(
       latencyMs: result.elapsedMs,
       text: complete
         ? action === "image"
-          ? `已${references.length ? "按引用图片修改并生成" : "生成"} ${assets.length} 张图片，已加入项目图库。可继续输入修改要求。`
+          ? `已${references.length ? "按引用图片修改并生成" : "生成"} ${assets.length} 张图片，已加入项目图库。可继续输入修改要求。${cacheWarning}`
           : result.text!
         : `调用失败：${result.error || "接口未返回有效内容，请核对服务商任务记录后再试。"}`,
     };

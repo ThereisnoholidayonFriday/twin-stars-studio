@@ -83,6 +83,7 @@ export async function requestCanvasModel(
   const images: string[] = [];
   let text = "";
   let error = "";
+  let taskId = "";
   const image = input.operation === "generate";
   const count = image ? (input.count ?? 1) : 1;
   try {
@@ -141,7 +142,11 @@ export async function requestCanvasModel(
               messages: [{ role: "user", content: prompt, images: references }],
             }),
       });
-      if (!result.ok) throw new Error(result.error || "接口调用失败");
+      taskId = result.taskId || "";
+      if (!result.ok)
+        throw new Error(
+          `${result.error || "接口调用失败"}${taskId ? `（任务 ID：${taskId}）` : ""}`,
+        );
       if (image) {
         if (!result.images?.length)
           throw new Error("接口未返回图片，请检查服务商任务记录。");
@@ -171,5 +176,6 @@ export async function requestCanvasModel(
     images,
     error,
     elapsedMs: Math.round(performance.now() - started),
+    taskId,
   };
 }

@@ -3,6 +3,11 @@ import {
   parseImages,
   resolveReferenceImages,
 } from "./modelImages.mjs";
+import {
+  isEvolinkImage,
+  evolinkImagePayload,
+  runEvolinkImage,
+} from "./evolinkImages.mjs";
 const protocols = new Set(["openai", "responses", "anthropic", "gemini"]);
 const fail = (message, status = 400) => {
   throw Object.assign(new Error(message), { status });
@@ -132,6 +137,16 @@ export function buildModelRequest(input) {
     if (!model || model.length > 250 || /[\r\n\0]/.test(model))
       fail("请填写有效的模型 ID");
     const image = input.action === "image";
+    if (
+      image &&
+      config.imageAdapter &&
+      !["standard", "evolink-gemini", "evolink-gpt"].includes(
+        config.imageAdapter,
+      )
+    )
+      fail("未知的图片服务适配。");
+    if (isEvolinkImage(input) && protocol !== "openai")
+      fail("EvoLink 图片适配需选择 OpenAI 兼容协议。");
     if (image && !["openai", "gemini"].includes(protocol))
       fail("此协议未接入图片生成，请选择 OpenAI 兼容或 Gemini 原生接口");
     const messages =
@@ -261,6 +276,21 @@ export function buildModelRequest(input) {
           : { maxOutputTokens: limit },
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
       };
+    } else if (isEvolinkImage(input)) {
+      if (config.imagePath && config.imagePath !== "/images/generations")
+        fail(
+          "EvoLink 适配使用固定的 /images/generations 路径，请清空自定义图片路径。",
+        );
+      url = route(base, "", "/images/generations");
+      body = evolinkImagePayload(
+        input,
+        (config.imageAdapter === "evolink-gpt" && !input.imageResolution
+          ? undefined
+          : geminiImageConfig(input)) || {
+          aspectRatio: "1:1",
+          imageSize: "2K",
+        },
+      );
     } else if (image) {
       if (references.length) {
         url = route(base, config.imageEditPath, "/images/edits");
@@ -471,6 +501,22 @@ export async function forwardModel(input, fetcher = fetch, externalSignal) {
       : controller.signal;
     input = await resolveReferenceImages(input, fetcher, signal);
     const { url, options } = buildModelRequest(input);
+    if (isEvolinkImage(input)) {
+      const result = await runEvolinkImage(
+        input,
+        { url, options },
+        fetcher,
+        signal,
+        readJson,
+      );
+      return {
+        ...result,
+        ok: true,
+        httpStatus: 200,
+        elapsedMs: Math.round(performance.now() - start),
+        checkedAt: new Date().toISOString(),
+      };
+    }
     const fetchJson = async (target) => {
       const upstream = await fetcher(target, { ...options, signal });
       if (!upstream.ok) {
@@ -532,6 +578,7 @@ export async function forwardModel(input, fetcher = fetch, externalSignal) {
       httpStatus: error.status,
       elapsedMs: Math.round(performance.now() - start),
       checkedAt: new Date().toISOString(),
+      ...(error.taskId ? { taskId: error.taskId } : {}),
       error: error.status
         ? error.message
         : aborted

@@ -1,5 +1,32 @@
 import { downloadFile, readFile } from "./utils";
 
+/** Embed original bytes in the saved project so provider URLs may expire safely. */
+export async function cacheProjectImage(url: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (url.startsWith("data:image/")) return url;
+  if (window.studioDesktop?.images?.cache) {
+    const result = await window.studioDesktop.images.cache(url);
+    signal?.throwIfAborted();
+    if (!result.source) throw new Error(result.error || "原图未能保存到项目。");
+    return result.source;
+  }
+  const response = await fetch(url, {
+    credentials: "omit",
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(30000)])
+      : AbortSignal.timeout(30000),
+  });
+  if (!response.ok) throw new Error("原图下载失败，远程链接可能过期。");
+  const blob = await response.blob();
+  if (!blob.type.startsWith("image/") || blob.size > 25 * 1024 * 1024)
+    throw new Error("原图格式无效或超过 25 MB。");
+  const source = await readFile(
+    new File([blob], "generated-image", { type: blob.type }),
+  );
+  signal?.throwIfAborted();
+  return source;
+}
+
 export async function saveOriginalImage(url: string, name: string) {
   let source = url;
   if (window.studioDesktop?.images) {

@@ -120,6 +120,7 @@ export type CanvasNodeData = {
   [key: string]: unknown;
 };
 export type Project = {
+  canvasChat?: import("./canvasAssistant").CanvasChatMessage[];
   selectedDirections?: string[];
   designSets?: DesignSet[];
   competitorLinks?: string[];
@@ -179,6 +180,7 @@ export type DesignSet = {
   styleConfirmed: boolean;
 };
 export type ModelConfig = {
+  imageAdapter?: "standard" | "evolink-gemini" | "evolink-gpt";
   protocol?: "openai" | "responses" | "anthropic" | "gemini";
   timeoutSeconds?: number;
   maxOutputTokens?: number;
