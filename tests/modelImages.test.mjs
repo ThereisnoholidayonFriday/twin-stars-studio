@@ -1,11 +1,67 @@
 import { expect, it, vi } from "vitest";
 import { createServer } from "node:http";
 import { desktopHandler, APP_URL, APP_ORIGIN } from "../desktop/protocol.mjs";
-import { buildModelRequest, forwardModel } from "../server/modelBridge.mjs";
+import {
+  buildModelRequest,
+  forwardModel,
+  normalizeModelResult,
+} from "../server/modelBridge.mjs";
 import { parseImages, resolveReferenceImages } from "../server/modelImages.mjs";
 const b64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=";
 const image = `data:image/png;base64,${b64}`;
+it("ignores Gemini thought images and keeps only final images", () => {
+  const data = {
+    candidates: [
+      {
+        content: {
+          parts: [
+            { thought: true, inlineData: { mimeType: "image/png", data: b64 } },
+            { inlineData: { mimeType: "image/png", data: b64 } },
+          ],
+        },
+      },
+    ],
+  };
+  expect(normalizeModelResult(data, "image", "gemini").images).toEqual([image]);
+  data.candidates[0].content.parts.pop();
+  expect(() => normalizeModelResult(data, "image", "gemini")).toThrow(
+    "没有有效图片",
+  );
+});
+it.each(["1K", "2K", "4K"])(
+  "sends native Gemini %s configuration for generation and edits",
+  (resolution) => {
+    for (const images of [[], [image]]) {
+      const result = buildModelRequest(
+        request("gemini", {
+          action: "image",
+          prompt: "draw",
+          messages: undefined,
+          images,
+          size: "2048x1152",
+          imageResolution: resolution,
+        }),
+      );
+      expect(
+        JSON.parse(result.options.body).generationConfig.imageConfig,
+      ).toEqual({ aspectRatio: "16:9", imageSize: resolution });
+    }
+  },
+);
+it("rejects unsupported Gemini ratios before a paid request", () => {
+  expect(() =>
+    buildModelRequest(
+      request("gemini", {
+        action: "image",
+        prompt: "draw",
+        messages: undefined,
+        size: "1000x4200",
+        imageResolution: "2K",
+      }),
+    ),
+  ).toThrow("画幅比例");
+});
 const config = {
   baseUrl: "https://provider.example/v1",
   modelId: "vision",

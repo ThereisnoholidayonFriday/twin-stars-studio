@@ -29,6 +29,17 @@
   justify-content: space-between;
   gap: 6px;
 }
+.studio-picture-result-meta {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+.studio-picture-output-warning {
+  color: #e2bd80;
+  max-height: 96px;
+  overflow: auto;
+}
 .studio-picture-footer button {
   display: inline-flex;
   align-items: center;

@@ -1,0 +1,39 @@
+type Size = { width: number; height: number };
+export type ImageOutputTarget = {
+  size: Size;
+  count: number;
+  resolution: "1K" | "2K" | "4K";
+  nativeTier: boolean;
+};
+export function imageTargetLabel(target: ImageOutputTarget) {
+  return target.nativeTier
+    ? target.size.width === target.size.height
+      ? `${{ "1K": 1024, "2K": 2048, "4K": 4096 }[target.resolution]} × ${{ "1K": 1024, "2K": 2048, "4K": 4096 }[target.resolution]} px（${target.resolution}）`
+      : `${target.resolution} · 模型原生画幅`
+    : `${target.size.width} × ${target.size.height} px`;
+}
+export function checkImageOutputs(images: Size[], target: ImageOutputTarget) {
+  const errors: string[] = [];
+  if (images.length !== target.count)
+    errors.push(
+      `数量不符：要求 ${target.count} 张，实际返回 ${images.length} 张`,
+    );
+  images.forEach((image, index) => {
+    if (!image.width || !image.height) return;
+    const edge = { "1K": 1024, "2K": 2048, "4K": 4096 }[target.resolution];
+    // Native Gemini tiers have model-specific pixel rounding and roughly constant pixel area.
+    const area = (image.width * image.height) / (edge * edge);
+    const ratioError = Math.abs(
+      image.width / image.height / (target.size.width / target.size.height) - 1,
+    );
+    const matches = target.nativeTier
+      ? area >= 0.9 && area <= 1.3 && ratioError < 0.02
+      : image.width === target.size.width &&
+        image.height === target.size.height;
+    if (!matches)
+      errors.push(
+        `第 ${index + 1} 张尺寸不符：要求 ${imageTargetLabel(target)}，实际 ${image.width} × ${image.height} px`,
+      );
+  });
+  return errors;
+}

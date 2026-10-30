@@ -165,6 +165,36 @@ export default function CanvasNodeCard({
                 白边和演示文字已写入旧图片
               </p>
             )}
+            {data.kind === "result" && !data.legacyPreview && (
+              <div className="studio-picture-result-meta">
+                <span>
+                  {data.producerRunning
+                    ? "上次结果 · 正在生成新一批"
+                    : data.outputWarning
+                      ? "返回结果不符"
+                      : data.stale
+                        ? "历史结果 · 不计入本次生成"
+                        : "生成结果"}
+                </span>
+                {!!data.requestedCount && (
+                  <span>
+                    本批 {String(data.outputIndex)}/{String(data.returnedCount)}{" "}
+                    · 要求 {String(data.requestedCount)} 张
+                  </span>
+                )}
+                {!!data.requestedOutput && (
+                  <span>目标 {String(data.requestedOutput)}</span>
+                )}
+                {!!data.outputWarning && (
+                  <span
+                    className="studio-picture-output-warning nowheel"
+                    role="status"
+                  >
+                    {String(data.outputWarning)}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="studio-picture-save-row">
               <span>
                 {data.width && data.height

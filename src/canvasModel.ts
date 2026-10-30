@@ -33,6 +33,7 @@ export type CanvasModelInput = {
   references: { url: string; name: string }[];
   count?: number;
   size?: { width: number; height: number };
+  resolution?: "1K" | "2K" | "4K";
 };
 
 export function canvasModelPrompt(input: CanvasModelInput) {
@@ -63,7 +64,9 @@ export function canvasModelPrompt(input: CanvasModelInput) {
     settings,
     copy,
     input.size && input.operation === "generate"
-      ? `目标输出尺寸：${input.size.width} × ${input.size.height} px。`
+      ? input.resolution
+        ? `目标输出档位：${input.resolution}；画幅比例参照 ${input.size.width}:${input.size.height}，使用模型在此档位的原生像素尺寸。每次只返回一张最终图片。`
+        : `目标输出尺寸：${input.size.width} × ${input.size.height} px。每次只返回一张最终图片。`
       : "",
     input.prompt ? `用户要求与输入提示词：\n${input.prompt}` : "",
   ]
@@ -81,10 +84,10 @@ export async function requestCanvasModel(
   let text = "";
   let error = "";
   const image = input.operation === "generate";
-  const count = image
-    ? Math.max(1, Math.min(4, Math.floor(input.count || 1)))
-    : 1;
+  const count = image ? (input.count ?? 1) : 1;
   try {
+    if (!Number.isInteger(count) || count < 1 || count > 4)
+      throw new Error("图片数量须为 1–4 张，请重新选择数量。");
     if (
       !["generate", "prompt-reverse", "prompt-edit"].includes(input.operation)
     )
@@ -129,6 +132,7 @@ export async function requestCanvasModel(
           ? {
               prompt,
               images: references,
+              imageResolution: input.resolution,
               size: input.size
                 ? `${input.size.width}x${input.size.height}`
                 : undefined,
@@ -141,7 +145,13 @@ export async function requestCanvasModel(
       if (image) {
         if (!result.images?.length)
           throw new Error("接口未返回图片，请检查服务商任务记录。");
-        images.push(...result.images);
+        const unique = [...new Set(result.images)];
+        const fresh = unique.filter((url) => !images.includes(url));
+        images.push(...fresh);
+        if (unique.length !== 1 || fresh.length !== 1)
+          throw new Error(
+            `图片数量不符：每次请求 1 张，接口返回 ${unique.length} 张，其中新增 ${fresh.length} 张；已保留返回图片并停止后续请求。`,
+          );
       } else {
         if (!result.text?.trim()) throw new Error("接口未返回有效文本。");
         text = result.text;

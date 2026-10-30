@@ -65,6 +65,11 @@ import {
   ListChecks,
 } from "lucide-react";
 import { requestCanvasModel, selectCanvasModel } from "../canvasModel";
+import {
+  checkImageOutputs,
+  imageTargetLabel,
+  type ImageOutputTarget,
+} from "../imageOutputCheck";
 import { formatLatency, modelIsImage } from "../modelApi";
 import { saveOriginalImage } from "../imageDownloads";
 import { isLegacyCanvasPreview } from "../canvasLegacy";
@@ -1260,6 +1265,17 @@ function CanvasWorkspace({
       throw new Error(
         "连接的图片含旧版演示预览（带白边和演示文字）。请连接原图，或在旧结果下点击“从原图重新生成”。",
       );
+    const outputTarget: ImageOutputTarget = {
+      size: actualSize,
+      count: node.data.count || Number(params.count || 1),
+      resolution:
+        node.data.resolution === "1K" || node.data.resolution === "4K"
+          ? node.data.resolution
+          : "2K",
+      nativeTier:
+        model.protocol === "gemini" &&
+        !["custom", "original", "prompt-pixels"].includes(actualSize.source),
+    };
     const reply = await requestCanvasModel(
       {
         operation: operationId,
@@ -1271,7 +1287,10 @@ function CanvasWorkspace({
           url: n.data.url!,
           name: n.data.label,
         })),
-        count: node.data.count || Number(params.count || 1),
+        count: outputTarget.count,
+        resolution: outputTarget.nativeTier
+          ? outputTarget.resolution
+          : undefined,
         size: imageOutput ? actualSize : undefined,
       },
       run.controller.signal,
@@ -1333,6 +1352,19 @@ function CanvasWorkspace({
       reply.error =
         "接口返回了图片地址，但图片未能加载；已保留地址，请检查链接有效性。";
     }
+    const outputIssues = imageOutput
+      ? checkImageOutputs(outputAssets, outputTarget)
+      : [];
+    if (outputIssues.length) {
+      reply.ok = false;
+      reply.error = [
+        reply.error,
+        ...outputIssues,
+        "已保留原始返回图；未自动放大，也未自动重试。请检查模型支持的尺寸与接口设置。",
+      ]
+        .filter(Boolean)
+        .join("；");
+    }
     const incomplete = !reply.ok || run.cancelled;
     const stale =
       changed ||
@@ -1356,6 +1388,16 @@ function CanvasWorkspace({
       latencyMs: reply.elapsedMs,
       inputImageIds: imageNodes.map((n) => n.id),
       inputImageCount: imageNodes.length,
+      ...(imageOutput
+        ? {
+            requestedOutput: imageTargetLabel(outputTarget),
+            requestedCount: outputTarget.count,
+            returnedCount: outputAssets.length,
+            outputWarning:
+              outputIssues.join("；") || (reply.ok ? "" : reply.error),
+            generatedAt: new Date().toISOString(),
+          }
+        : {}),
     };
     const outputs: StudioNode[] = imageOutput
       ? outputAssets.map((asset, index) => ({
@@ -1364,6 +1406,7 @@ function CanvasWorkspace({
           position: { x: position.x, y: position.y + index * 340 },
           data: {
             ...metadata,
+            outputIndex: index + 1,
             kind: "result",
             label: asset.name,
             assetId: asset.id,
@@ -2548,6 +2591,12 @@ function CanvasWorkspace({
           n.data,
           project.assets.find((a) => a.id === n.data.assetId),
         ),
+        producerRunning:
+          n.data.kind === "result" &&
+          project.edges.some(
+            (edge) =>
+              edge.target === n.id && runStates[edge.source] === "running",
+          ),
         showActions: selectionCount <= 1,
         waitingForInput: getInputs(n).pendingSources.length > 0,
         inputPreviews: getInputs(n).imageNodes.map((ref) => ({

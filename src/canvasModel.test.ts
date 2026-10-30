@@ -175,6 +175,52 @@ it("retains a completed image but reports an incomplete batch when the next requ
   ).toMatchObject({ ok: false, images: ["first"], error: "rate limit" });
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+it("does not multiply provider over-delivery by the requested count", async () => {
+  const fetcher = mock({ ok: true, images: ["first", "extra"] });
+  const result = await requestCanvasModel(
+    { ...imageInput, count: 4 },
+    signal(),
+  );
+  expect(result).toMatchObject({ ok: false, images: ["first", "extra"] });
+  expect(result.error).toContain("图片数量不符");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+it("rejects repeated outputs across calls and does not silently duplicate a picture", async () => {
+  const fetcher = mock(
+    { ok: true, images: ["same"] },
+    { ok: true, images: ["same"] },
+  );
+  expect(await requestCanvasModel(imageInput, signal())).toMatchObject({
+    ok: false,
+    images: ["same"],
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it("carries square 2K through the renderer and Gemini wire request", async () => {
+  const fetcher = mock({ ok: true, images: [png] });
+  await requestCanvasModel(
+    {
+      ...imageInput,
+      count: 1,
+      size: { width: 2048, height: 2048 },
+      resolution: "2K",
+      model: { ...imageInput.model, protocol: "gemini" },
+    },
+    signal(),
+  );
+  const wire = buildModelRequest(body(fetcher));
+  expect(JSON.parse(wire.options.body).generationConfig.imageConfig).toEqual({
+    aspectRatio: "1:1",
+    imageSize: "2K",
+  });
+});
+it("rejects invalid counts instead of silently clamping them", async () => {
+  const fetcher = mock();
+  expect(
+    (await requestCanvasModel({ ...imageInput, count: 8 }, signal())).ok,
+  ).toBe(false);
+  expect(fetcher).not.toHaveBeenCalled();
+});
 it("cancels the active request and stops additional image requests", async () => {
   const controller = new AbortController();
   const fetcher = vi.fn(async (_url, options) => {

@@ -83,6 +83,7 @@ export async function modelRequest(
     messages?: ChatInput[];
     prompt?: string;
     size?: string;
+    imageResolution?: "1K" | "2K" | "4K";
     images?: string[];
     signal?: AbortSignal;
   } = {},
@@ -110,6 +111,7 @@ export async function modelRequest(
         messages: options.messages,
         prompt: options.prompt,
         size: options.size,
+        imageResolution: options.imageResolution,
         images: options.images,
       }),
     });

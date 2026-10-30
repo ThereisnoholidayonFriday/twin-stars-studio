@@ -55,6 +55,41 @@ const integer = (value, fallback, min, max) => {
     fail(`参数必须为 ${min}–${max} 的整数`);
   return value;
 };
+// Gemini uses native resolution tiers and aspect ratios, not the OpenAI size field.
+export function geminiImageConfig(input) {
+  if (!input.size && !input.imageResolution) return undefined;
+  const [width, height] = (input.size || "1024x1024").split("x").map(Number);
+  const ratios = [
+    "1:1",
+    "1:4",
+    "1:8",
+    "2:3",
+    "3:2",
+    "3:4",
+    "4:1",
+    "4:3",
+    "4:5",
+    "5:4",
+    "8:1",
+    "9:16",
+    "16:9",
+    "21:9",
+  ];
+  const aspectRatio = ratios.find((value) => {
+    const [w, h] = value.split(":").map(Number);
+    return Math.abs(width / height / (w / h) - 1) < 0.02;
+  });
+  if (!aspectRatio)
+    fail("Gemini 不支持当前画幅比例，请选择 1:1、4:5、16:9 等标准比例。");
+  const imageSize =
+    input.imageResolution ||
+    (Math.max(width, height) > 2048
+      ? "4K"
+      : Math.max(width, height) > 1024
+        ? "2K"
+        : "1K");
+  return { aspectRatio, imageSize };
+}
 export function buildModelRequest(input) {
   if (
     !input ||
@@ -135,6 +170,12 @@ export function buildModelRequest(input) {
           .some((value) => Number(value) < 1 || Number(value) > 16384))
     )
       fail("图片尺寸无效");
+    if (
+      image &&
+      input.imageResolution !== undefined &&
+      !["1K", "2K", "4K"].includes(input.imageResolution)
+    )
+      fail("图片分辨率档位无效");
     const limit = maxTokens;
     const references = parseImages(input.images);
     if (!image && references.length) fail("对话图片应附在用户消息中");
@@ -213,7 +254,10 @@ export function buildModelRequest(input) {
                 parts: geminiParts(m.content, messageImages.get(m)),
               })),
         generationConfig: image
-          ? { responseModalities: ["TEXT", "IMAGE"] }
+          ? {
+              responseModalities: ["TEXT", "IMAGE"],
+              imageConfig: geminiImageConfig(input),
+            }
           : { maxOutputTokens: limit },
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
       };
@@ -350,6 +394,7 @@ export function normalizeModelResult(data, action, protocol) {
     const images = (
       protocol === "gemini"
         ? (parts || [])
+            .filter((p) => !p.thought)
             .map((p) => p.inlineData || p.inline_data)
             .filter(Boolean)
             .map((p) => ({ b64_json: p.data, mime: p.mimeType || p.mime_type }))
