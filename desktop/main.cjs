@@ -7,13 +7,16 @@ const {
   protocol,
   session,
   safeStorage,
+  Tray,
+  autoUpdater: nativeUpdater,
   shell,
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 
-const smoke = process.argv.includes("--smoke-test");
+const traySmoke = process.argv.includes("--tray-smoke");
+const smoke = process.argv.includes("--smoke-test") || traySmoke;
 if (smoke) app.disableHardwareAcceleration();
 const smokeArg = process.argv.find((value) =>
   value.startsWith("--smoke-output="),
@@ -41,6 +44,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow;
+let background;
 const errors = [];
 let smokeTimer;
 let smokeImage;
@@ -87,9 +91,18 @@ async function finishSmoke(report, code) {
   app.exit(code);
 }
 
-if (!smoke && !app.requestSingleInstanceLock()) app.quit();
+const hasInstanceLock = smoke || app.requestSingleInstanceLock();
+if (!hasInstanceLock || (!smoke && process.argv.includes("--quit"))) app.quit();
 else {
-  app.on("second-instance", () => {
+  app.on("second-instance", (_event, argv) => {
+    if (argv.includes("--quit")) {
+      app.quit();
+      return;
+    }
+    if (background) {
+      background.show();
+      return;
+    }
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -113,7 +126,13 @@ else {
         if (canOpenExternal(url)) void shell.openExternal(url);
       };
       const menu = Menu.buildFromTemplate([
-        { label: "文件", submenu: [{ role: "quit", label: "退出" }] },
+        {
+          label: "文件",
+          submenu: [
+            { label: "隐藏到系统托盘", click: () => mainWindow?.close() },
+            { role: "quit", label: "退出" },
+          ],
+        },
         {
           label: "视图",
           submenu: [
@@ -159,7 +178,8 @@ else {
           sandbox: true,
           webSecurity: true,
           spellcheck: false,
-          offscreen: smoke,
+          backgroundThrottling: false,
+          offscreen: smoke && !traySmoke,
           additionalArguments: smoke ? ["--studio-smoke"] : [],
         },
       });
@@ -167,6 +187,25 @@ else {
         openExternal(url);
         return { action: "deny" };
       });
+      if (!smoke || traySmoke) {
+        try {
+          background = require("./background.cjs").createBackgroundController({
+            app,
+            window: mainWindow,
+            Tray,
+            Menu,
+            nativeUpdater,
+            icon: path.join(app.getAppPath(), "dist", "twin-stars.ico"),
+          });
+        } catch {
+          errors.push("tray unavailable");
+          if (!smoke)
+            void dialog.showMessageBox(mainWindow, {
+              type: "info",
+              message: "系统托盘暂时不可用，关闭窗口将退出软件。",
+            });
+        }
+      }
       const { autoUpdater } = require("electron-updater");
       const { createCredentialStore } = require("./model-credentials.cjs");
       const credentials = createCredentialStore(profilePath, safeStorage);
@@ -330,7 +369,32 @@ else {
             !isAppUrl(event.senderFrame.url)
           )
             return;
+          let backgroundClosePassed = !traySmoke;
+          let backgroundTimerPassed = !traySmoke;
+          let backgroundRestorePassed = !traySmoke;
+          if (traySmoke && background?.isAvailable()) {
+            // Exercise the normal visible -> close -> hidden -> restored lifecycle.
+            // Windows applies the test process's SW_HIDE to its first show call.
+            mainWindow.show();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            mainWindow.close();
+            backgroundClosePassed =
+              !mainWindow.isDestroyed() && !mainWindow.isVisible();
+            if (backgroundClosePassed) {
+              backgroundTimerPassed =
+                await mainWindow.webContents.executeJavaScript(
+                  "new Promise(resolve => setTimeout(() => resolve(true), 150))",
+                );
+              background.show();
+              await new Promise((resolve) => setTimeout(resolve, 250));
+              backgroundRestorePassed =
+                mainWindow.isVisible() && !mainWindow.isDestroyed();
+            }
+          }
           const ok =
+            backgroundClosePassed &&
+            backgroundTimerPassed &&
+            backgroundRestorePassed &&
             !!report.hasWorkspace &&
             !!report.hasCanvas &&
             !!report.indexedDBAvailable &&
@@ -355,6 +419,13 @@ else {
               credentialBridgeAvailable: !!report.credentialBridgeAvailable,
               credentialsRecoveredAfterRestart:
                 !!report.credentialsRecoveredAfterRestart,
+              ...(traySmoke
+                ? {
+                    backgroundClosePassed,
+                    backgroundTimerPassed,
+                    backgroundRestorePassed,
+                  }
+                : {}),
               url: mainWindow.webContents.getURL(),
             },
             ok ? 0 : 1,
