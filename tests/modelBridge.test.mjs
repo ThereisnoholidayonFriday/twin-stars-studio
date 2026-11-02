@@ -5,6 +5,7 @@ import {
   modelBaseUrl,
   forwardModel,
   modelMiddleware,
+  normalizeModelResult,
 } from "../server/modelBridge.mjs";
 import { desktopHandler, APP_URL, APP_ORIGIN } from "../desktop/protocol.mjs";
 const input = (overrides = {}) => ({
@@ -287,4 +288,61 @@ describe("app model endpoints", () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+});
+
+it.each([
+  [
+    "openai",
+    {
+      choices: [
+        {
+          finish_reason: "length",
+          message: { content: "", reasoning_content: "private thinking" },
+        },
+      ],
+    },
+  ],
+  [
+    "responses",
+    { incomplete_details: { reason: "max_output_tokens" }, output: [] },
+  ],
+  [
+    "anthropic",
+    {
+      stop_reason: "max_tokens",
+      content: [{ type: "text", text: '{"tool":' }],
+    },
+  ],
+  [
+    "gemini",
+    {
+      candidates: [
+        {
+          finishReason: "MAX_TOKENS",
+          content: { parts: [{ text: "partial" }] },
+        },
+      ],
+    },
+  ],
+])(
+  "detects truncated %s replies without exposing reasoning or partial instructions",
+  async (protocol, body) => {
+    expect(() => normalizeModelResult(body, "chat", protocol)).toThrow(
+      "额度已耗尽",
+    );
+  },
+);
+it("preserves the output exhaustion marker across the API bridge", async () => {
+  const result = await forwardModel(input(), async () =>
+    json({
+      choices: [
+        {
+          finish_reason: "length",
+          message: { content: "", reasoning_content: "private thinking" },
+        },
+      ],
+    }),
+  );
+  expect(result).toMatchObject({ ok: false, outputTruncated: true });
+  expect(JSON.stringify(result)).not.toContain("private thinking");
 });

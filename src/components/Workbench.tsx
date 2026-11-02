@@ -503,10 +503,7 @@ export default function Workbench({
         setReferenceIds([]);
         setDocumentIds([]);
         setMessage("");
-        addMessage(
-          `已关联文件夹「${result.folder.name}」。直接输入问题，当前 API 模型会按需查看目录、读取相关文件或图片。不会预先导入整批文件。`,
-          "system",
-        );
+        addMessage(`已关联「${result.folder.name}」`, "system");
       } else if (!result.cancelled)
         onNotify(result.error || "关联文件夹失败。");
     } catch (cause) {
@@ -745,6 +742,11 @@ export default function Workbench({
                   assetIds: result.assets.map((asset) => asset.id),
                   delivery: result.delivery,
                   latencyMs: result.latencyMs,
+                  errorDetail:
+                    "errorDetail" in result &&
+                    typeof result.errorDetail === "string"
+                      ? result.errorDetail
+                      : undefined,
                   time: now(),
                 }
               : m,
@@ -1041,6 +1043,12 @@ export default function Workbench({
             );
             const user = entry.role === "user";
             const system = entry.role === "system";
+            const failureDetail =
+              entry.errorDetail ||
+              (entry.delivery === "failed" &&
+              entry.text.startsWith("本轮未完成：")
+                ? entry.text
+                : undefined);
             return (
               <div
                 key={entry.id}
@@ -1082,8 +1090,18 @@ export default function Workbench({
                   {system && <CheckCheck size={14} />}
                   {entry.delivery === "pending" && !chatBusy
                     ? "上次模型请求已中断，请重新发送。"
-                    : entry.text}
+                    : failureDetail
+                      ? entry.errorDetail
+                        ? entry.text
+                        : "暂未完成，请重试。"
+                      : entry.text}
                 </div>
+                {failureDetail && (
+                  <details className="wb-error-details">
+                    <summary>查看详情</summary>
+                    <div>{failureDetail}</div>
+                  </details>
+                )}
                 {entry.latencyMs !== undefined && (
                   <small>
                     {entry.delivery === "complete"
@@ -1312,81 +1330,85 @@ export default function Workbench({
               </div>
             )}
             {project.linkedFolder && (
-              <div className="wb-material-references" aria-label="关联文件夹">
-                <strong>按需读取 · {project.linkedFolder.name}</strong>
-                <div title={project.linkedFolder.path}>
-                  {project.linkedFolder.path}
-                </div>
-                <button
-                  disabled={chatBusy || uploading}
-                  onClick={() => void linkFolder()}
-                >
-                  更换文件夹
-                </button>
-                <button
-                  disabled={chatBusy || uploading}
-                  onClick={() =>
-                    patch({
-                      linkedFolder: undefined,
-                      folderMemories: undefined,
-                    })
-                  }
-                >
-                  断开
-                </button>
-                <details>
-                  <summary>
-                    本机读取记录 ·{" "}
-                    {Object.values(project.folderMemories || {}).reduce(
-                      (sum, memory) => sum + memory.sources.length,
-                      0,
-                    )}{" "}
-                    项
-                  </summary>
-                  {[
-                    ...new Set(
-                      Object.values(project.folderMemories || {}).flatMap(
-                        (memory) => memory.sources,
-                      ),
-                    ),
-                  ].map((source) => (
-                    <div key={source}>{source}</div>
-                  ))}
-                </details>
-              </div>
-            )}
-            {!!project.documents.some((document) =>
-              document.content?.trim(),
-            ) && (
-              <details className="wb-material-references">
-                <summary>
-                  文字资料引用 · {referenceDocuments.length} 份（点击选择 /
-                  预览）
+              <details className="wb-folder-chip" aria-label="关联文件夹">
+                <summary title={project.linkedFolder.path}>
+                  <FolderOpen size={14} />
+                  {project.linkedFolder.name}
+                  <ChevronDown size={12} />
                 </summary>
-                {project.documents
-                  .filter((document) => document.content?.trim())
-                  .map((document) => (
-                    <label key={document.id}>
-                      <input
-                        type="checkbox"
-                        disabled={chatBusy || uploading}
-                        checked={documentIds.includes(document.id)}
-                        onChange={(event) =>
-                          setDocumentIds((ids) =>
-                            event.target.checked
-                              ? [...ids, document.id]
-                              : ids.filter((id) => id !== document.id),
-                          )
-                        }
-                      />
-                      <span>{document.relativePath || document.name}</span>
-                      <button onClick={() => setDocumentPreview(document)}>
-                        预览
-                      </button>
-                    </label>
-                  ))}
+                <div className="wb-folder-details">
+                  <div className="wb-folder-path">
+                    {project.linkedFolder.path}
+                  </div>
+                  <div className="wb-folder-actions">
+                    <button
+                      disabled={chatBusy || uploading}
+                      onClick={() => void linkFolder()}
+                    >
+                      更换文件夹
+                    </button>
+                    <button
+                      disabled={chatBusy || uploading}
+                      onClick={() =>
+                        patch({
+                          linkedFolder: undefined,
+                          folderMemories: undefined,
+                        })
+                      }
+                    >
+                      断开
+                    </button>
+                  </div>
+                  <details>
+                    <summary>读取记录</summary>
+                    {[
+                      ...new Set(
+                        Object.values(project.folderMemories || {}).flatMap(
+                          (memory) => memory.sources,
+                        ),
+                      ),
+                    ].map((source) => (
+                      <div key={source}>{source}</div>
+                    ))}
+                  </details>
+                </div>
               </details>
             )}
+            {(!project.linkedFolder || referenceDocuments.length > 0) &&
+              project.documents.some((document) =>
+                document.content?.trim(),
+              ) && (
+                <details className="wb-material-references">
+                  <summary>
+                    引用资料
+                    {referenceDocuments.length > 0
+                      ? " · " + referenceDocuments.length + " 份"
+                      : ""}
+                  </summary>
+                  {project.documents
+                    .filter((document) => document.content?.trim())
+                    .map((document) => (
+                      <label key={document.id}>
+                        <input
+                          type="checkbox"
+                          disabled={chatBusy || uploading}
+                          checked={documentIds.includes(document.id)}
+                          onChange={(event) =>
+                            setDocumentIds((ids) =>
+                              event.target.checked
+                                ? [...ids, document.id]
+                                : ids.filter((id) => id !== document.id),
+                            )
+                          }
+                        />
+                        <span>{document.relativePath || document.name}</span>
+                        <button onClick={() => setDocumentPreview(document)}>
+                          预览
+                        </button>
+                      </label>
+                    ))}
+                </details>
+              )}
             {!!referenceAssets.length && (
               <div className="wb-material-references">
                 <button

@@ -63,6 +63,7 @@ export type Task = {
   error?: string;
 };
 export type Message = {
+  errorDetail?: string;
   action?: "chat" | "image";
   assetIds?: string[];
   delivery?: "pending" | "complete" | "failed";

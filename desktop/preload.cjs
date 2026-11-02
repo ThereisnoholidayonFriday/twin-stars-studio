@@ -211,7 +211,7 @@ if (process.argv.includes("--studio-smoke")) {
         folderLinkUiPassed =
           !document.querySelector(".material-dialog") &&
           !document.querySelector(".wb-reference-strip img") &&
-          root.textContent.includes("按需读取");
+          !document.querySelector('[aria-label="关联文件夹"]').open;
         [...document.querySelectorAll("button")]
           .find((button) => button.textContent === "保存资料副本")
           .click();

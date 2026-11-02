@@ -478,8 +478,18 @@ export function normalizeModelResult(data, action, protocol) {
               .map((o) => textParts(o.content))
               .join("\n")
           : textParts(data.choices?.[0]?.message?.content);
-  if (!text?.trim())
-    fail("请求已返回，但模型正文为空；请检查输出额度、内容拦截或接口协议", 502);
+  const outputTruncated =
+    data.choices?.[0]?.finish_reason === "length" ||
+    data.stop_reason === "max_tokens" ||
+    data.candidates?.[0]?.finishReason === "MAX_TOKENS" ||
+    data.incomplete_details?.reason === "max_output_tokens";
+  // Never execute a partial tool instruction or present a partial answer as complete.
+  if (outputTruncated)
+    throw Object.assign(new Error("模型输出额度已耗尽，回答未完成。"), {
+      status: 502,
+      outputTruncated: true,
+    });
+  if (!text?.trim()) fail("模型未返回正文。", 502);
   const tokens =
     data.usage?.completion_tokens ??
     data.usage?.output_tokens ??
@@ -579,6 +589,7 @@ export async function forwardModel(input, fetcher = fetch, externalSignal) {
       elapsedMs: Math.round(performance.now() - start),
       checkedAt: new Date().toISOString(),
       ...(error.taskId ? { taskId: error.taskId } : {}),
+      ...(error.outputTruncated ? { outputTruncated: true } : {}),
       error: error.status
         ? error.message
         : aborted

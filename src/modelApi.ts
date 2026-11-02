@@ -17,6 +17,7 @@ export type ModelResult = {
   images?: string[];
   models?: { id: string; name: string }[];
   outputTokens?: number;
+  outputTruncated?: boolean;
   taskId?: string;
 };
 export type ChatInput = {
