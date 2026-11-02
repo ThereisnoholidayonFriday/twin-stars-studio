@@ -9,6 +9,21 @@ import {
   parseMaterial,
 } from "../desktop/local-materials.cjs";
 const roots = [];
+it("enumerates all files beyond the previous 250-file limit", async () => {
+  const root = await fs.mkdtemp(
+    path.join(os.tmpdir(), "studio-material-count-"),
+  );
+  roots.push(root);
+  await Promise.all(
+    Array.from({ length: 270 }, (_, index) =>
+      fs.writeFile(path.join(root, `${index}.txt`), "资料"),
+    ),
+  );
+  const library = createMaterialLibrary(),
+    result = await library.scan(root);
+  expect(result.files).toHaveLength(270);
+  expect(result.warnings).toEqual([]);
+});
 afterEach(async () => {
   for (const root of roots.splice(0))
     await fs.rm(root, { recursive: true, force: true });

@@ -302,19 +302,10 @@ function createMaterialLibrary() {
     root = await fs.realpath(root);
     const files = [],
       warnings = [];
-    let visited = 0;
-    async function visit(directory, depth) {
-      if (depth > 12) {
-        warnings.push("超过 12 层的目录未扫描。");
-        return;
-      }
+    async function visit(directory) {
       for (const entry of await fs.readdir(directory, {
         withFileTypes: true,
       })) {
-        if (++visited > 2000 || files.length >= 250) {
-          warnings.push("文件过多，仅显示前 250 个文件。");
-          return;
-        }
         if (
           entry.isSymbolicLink() ||
           entry.name.startsWith(".") ||
@@ -322,7 +313,7 @@ function createMaterialLibrary() {
         )
           continue;
         const target = path.join(directory, entry.name);
-        if (entry.isDirectory()) await visit(target, depth + 1);
+        if (entry.isDirectory()) await visit(target);
         else if (entry.isFile()) {
           const stat = await fs.stat(target);
           const relativePath = path.relative(root, target);
@@ -342,7 +333,7 @@ function createMaterialLibrary() {
         }
       }
     }
-    await visit(root, 0);
+    await visit(root);
     const session = crypto.randomUUID();
     sessions.clear();
     sessions.set(session, {

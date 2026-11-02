@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { LocalMaterialFile } from "../desktopUpdates";
 import type { Asset, DocumentAsset } from "../types";
 import { saveLocalFile } from "../localLibrary";
@@ -28,11 +28,15 @@ export default function MaterialImport({
   const [busy, setBusy] = useState(false),
     [progress, setProgress] = useState(""),
     [error, setError] = useState("");
+  const stopRequested = useRef(false);
+  const [stopping, setStopping] = useState(false);
   const chosen = selection.files.filter((file) => selected.includes(file.id));
   const bytes = chosen.reduce((sum, file) => sum + file.size, 0);
   async function importFiles() {
     const bridge = window.studioDesktop?.materials;
-    if (!bridge || !chosen.length || bytes > 200 * 1024 * 1024) return;
+    if (!bridge || !chosen.length || busy) return;
+    stopRequested.current = false;
+    setStopping(false);
     setBusy(true);
     setError("");
     const documents: DocumentAsset[] = [],
@@ -40,6 +44,12 @@ export default function MaterialImport({
       warnings = [...selection.warnings];
     try {
       for (const [index, file] of chosen.entries()) {
+        if (stopRequested.current) {
+          warnings.push(
+            `已停止导入，保留已完成的 ${documents.length} 个文件；其余文件尚未导入。`,
+          );
+          break;
+        }
         setProgress(`${index + 1}/${chosen.length} · ${file.relativePath}`);
         try {
           const result = await bridge.read(selection.session, file.id);
@@ -88,6 +98,15 @@ export default function MaterialImport({
           warnings.push(
             `${file.relativePath}：${cause instanceof Error ? cause.message : "导入失败"}`,
           );
+          if (
+            cause instanceof DOMException &&
+            cause.name === "QuotaExceededError"
+          ) {
+            warnings.push(
+              "本机存储空间不足，已停止后续导入；已完成的文件会保留。",
+            );
+            break;
+          }
         }
       }
       if (!documents.length) {
@@ -97,6 +116,7 @@ export default function MaterialImport({
       onImport(documents, assets, warnings);
     } finally {
       setBusy(false);
+      setStopping(false);
     }
   }
   return (
@@ -114,8 +134,16 @@ export default function MaterialImport({
               {selection.name} · {selection.files.length} 个文件
             </p>
           </div>
-          <button disabled={busy} onClick={onClose}>
-            取消
+          <button
+            disabled={stopping}
+            onClick={() => {
+              if (busy) {
+                stopRequested.current = true;
+                setStopping(true);
+              } else onClose();
+            }}
+          >
+            {busy ? (stopping ? "正在停止…" : "停止导入") : "取消"}
           </button>
         </header>
         <p>
@@ -140,8 +168,8 @@ export default function MaterialImport({
             清空选择
           </button>
           <span>
-            已选 {chosen.length} 个 · {(bytes / 1024 / 1024).toFixed(1)} MB /
-            200 MB
+            已选 {chosen.length} 个 · {(bytes / 1024 / 1024).toFixed(1)} MB ·
+            总量不限
           </span>
         </div>
         <div className="material-files">
@@ -177,7 +205,7 @@ export default function MaterialImport({
               : "支持 PNG / JPG / WebP / TIFF / XLSX / PPTX / DOCX / 文本 / OTF / TTF"}
           </span>
           <button
-            disabled={busy || !chosen.length || bytes > 200 * 1024 * 1024}
+            disabled={busy || !chosen.length}
             onClick={() => void importFiles()}
           >
             {busy ? "读取中…" : "导入并引用"}
