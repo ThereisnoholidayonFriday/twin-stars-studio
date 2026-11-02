@@ -24,8 +24,54 @@ export type ChatInput = {
   content: string;
   images?: string[];
 };
-// Credentials live only in this page's memory, never in workspace exports or browser storage.
+// Renderer cache is restored from the desktop's encrypted vault, never project exports.
 const keys = new Map<string, { baseUrl: string; key: string }>();
+const credentialBridge = () =>
+  typeof window !== "undefined" ? window.studioDesktop?.credentials : undefined;
+export const hasLocalKeyStorage = () => !!credentialBridge();
+let restore: Promise<void> | undefined;
+export function restoreModelKeys(): Promise<void> {
+  const bridge = credentialBridge();
+  if (!bridge) return Promise.resolve();
+  if (!restore)
+    restore = bridge
+      .list()
+      .then((result) => {
+        if (!result.ok || !Array.isArray(result.entries))
+          throw new Error(result.error || "本机密钥读取失败。");
+        for (const entry of result.entries)
+          keys.set(entry.id, { baseUrl: entry.baseUrl, key: entry.key });
+      })
+      .catch((error) => {
+        restore = undefined;
+        throw error;
+      });
+  return restore;
+}
+export async function saveModelKey(model: ModelConfig, key: string) {
+  await restoreModelKeys();
+  const bridge = credentialBridge();
+  if (bridge) {
+    const result = key.trim()
+      ? await bridge.save({
+          id: model.id,
+          baseUrl: model.baseUrl.trim(),
+          key: key.trim(),
+        })
+      : await bridge.remove(model.id);
+    if (!result.ok) throw new Error(result.error || "密钥保存失败。");
+  }
+  setModelKey(model, key);
+}
+export async function removeSavedModelKey(id: string) {
+  await restoreModelKeys();
+  const bridge = credentialBridge();
+  if (bridge) {
+    const result = await bridge.remove(id);
+    if (!result.ok) throw new Error(result.error || "密钥清除失败。");
+  }
+  clearModelKey(id);
+}
 const tests = new Map<string, { fingerprint: string; result: ModelResult }>();
 export function rememberModelTest(
   model: ModelConfig,
@@ -92,6 +138,7 @@ export async function modelRequest(
 ): Promise<ModelResult> {
   const start = performance.now();
   try {
+    if (options.token === undefined) await restoreModelKeys();
     const timeout = AbortSignal.timeout(
       ((model.timeoutSeconds || 60) + 5) * 1000,
     );

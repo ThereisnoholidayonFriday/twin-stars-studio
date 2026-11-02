@@ -1,4 +1,5 @@
 import { editedSetVersion } from "./designSets";
+import { restoreModelKeys } from "./modelApi";
 import {
   useCallback,
   useEffect,
@@ -178,6 +179,12 @@ function Studio() {
     let active = true;
     loadWorkspace()
       .then(async (saved) => {
+        await restoreModelKeys().catch((error) => {
+          if (active)
+            notify(
+              error instanceof Error ? error.message : "本机密钥读取失败。",
+            );
+        });
         if (saved && saved.version !== 1) {
           await backupWorkspaceForRecovery();
           throw new Error("版本不受支持");

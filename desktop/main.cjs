@@ -6,6 +6,7 @@ const {
   ipcMain,
   protocol,
   session,
+  safeStorage,
   shell,
 } = require("electron");
 const path = require("node:path");
@@ -167,6 +168,32 @@ else {
         return { action: "deny" };
       });
       const { autoUpdater } = require("electron-updater");
+      const { createCredentialStore } = require("./model-credentials.cjs");
+      const credentials = createCredentialStore(profilePath, safeStorage);
+      for (const action of ["list", "save", "remove"]) {
+        ipcMain.handle(`studio:credentials:${action}`, async (event, value) => {
+          if (
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            !isAppUrl(event.senderFrame.url)
+          )
+            throw new Error("不允许的密钥请求");
+          try {
+            const entries = await credentials[action](value);
+            return { ok: true, ...(action === "list" ? { entries } : {}) };
+          } catch (error) {
+            return {
+              ok: false,
+              error:
+                error.message?.startsWith("本机") ||
+                error.message?.startsWith("密钥") ||
+                error.message?.startsWith("系统")
+                  ? error.message
+                  : "密钥操作失败，请检查配置或稍后重试。",
+            };
+          }
+        });
+      }
       const { saveImageFile, readImageSource } = require("./image-files.cjs");
       ipcMain.handle("studio:images:cache", async (event, source) => {
         if (
@@ -311,6 +338,7 @@ else {
             !!report.modelBridgeAvailable &&
             !!report.imageSaveBridgeAvailable &&
             !!report.imageCacheBridgeAvailable &&
+            !!report.credentialBridgeAvailable &&
             report.buttons > 10;
           await finishSmoke(
             {
@@ -324,6 +352,9 @@ else {
               modelBridgeAvailable: !!report.modelBridgeAvailable,
               imageSaveBridgeAvailable: !!report.imageSaveBridgeAvailable,
               imageCacheBridgeAvailable: !!report.imageCacheBridgeAvailable,
+              credentialBridgeAvailable: !!report.credentialBridgeAvailable,
+              credentialsRecoveredAfterRestart:
+                !!report.credentialsRecoveredAfterRestart,
               url: mainWindow.webContents.getURL(),
             },
             ok ? 0 : 1,

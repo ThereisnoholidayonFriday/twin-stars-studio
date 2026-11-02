@@ -40,9 +40,10 @@ import ModelConnection, {
   ModelTestResult,
 } from "./ModelConnection";
 import {
-  clearModelKey,
+  removeSavedModelKey,
   getModelKey,
-  setModelKey,
+  saveModelKey,
+  hasLocalKeyStorage,
   getModelTest,
   rememberModelTest,
 } from "../modelApi";
@@ -268,6 +269,9 @@ export default function Settings({
   const [connectorDraft, setConnectorDraft] = useState<Connector | null>(null);
   const [transport, setTransport] = useState<"http" | "stdio">("http");
   const [sessionKeys, setSessionKeys] = useState<Record<string, string>>({});
+  const [keyBusy, setKeyBusy] = useState(false);
+  const keyBusyRef = useRef(false);
+  const localKeys = hasLocalKeyStorage();
   const [, refreshModelTests] = useState(0);
   const draftToken = modelDraft
     ? (sessionKeys[modelDraft.id] ?? getModelKey(modelDraft))
@@ -318,7 +322,7 @@ export default function Settings({
     setSection(next);
     setFeedback("");
   };
-  function saveModel(event: FormEvent) {
+  async function saveModel(event: FormEvent) {
     event.preventDefault();
     if (!modelDraft) return;
     if (!modelDraft.capabilities.length) {
@@ -369,7 +373,20 @@ export default function Settings({
         return;
       }
     }
-    setModelKey(draft, draftToken);
+    if (keyBusyRef.current) return;
+    keyBusyRef.current = true;
+    setKeyBusy(true);
+    try {
+      await saveModelKey(draft, draftToken);
+    } catch (error) {
+      tell(
+        error instanceof Error ? error.message : "密钥保存失败，未保存配置。",
+      );
+      return;
+    } finally {
+      keyBusyRef.current = false;
+      setKeyBusy(false);
+    }
     onChange({
       models: state.models.some((item) => item.id === draft.id)
         ? state.models.map((item) => (item.id === draft.id ? draft : item))
@@ -377,16 +394,31 @@ export default function Settings({
     });
     setModelDraft(null);
     tell(
-      "模型配置已保存；API 密钥在本次软件会话中可用于工作台，重启或刷新后需重新填写。",
+      localKeys
+        ? "模型配置已保存，API Key 已加密保存在本机，下次启动自动读取。"
+        : "配置已保存；网页版密钥仅当前会话有效。使用桌面安装版可加密保存密钥。",
     );
   }
-  function removeModel(model: ModelConfig) {
+  async function removeModel(model: ModelConfig) {
     if (state.models.length <= 1) {
       tell("至少保留一个模型配置。你可以编辑当前模型，或先添加替代模型。");
       return;
     }
     const models = state.models.filter((item) => item.id !== model.id);
-    clearModelKey(model.id);
+    if (keyBusyRef.current) return;
+    keyBusyRef.current = true;
+    setKeyBusy(true);
+    try {
+      await removeSavedModelKey(model.id);
+    } catch (error) {
+      tell(
+        error instanceof Error ? error.message : "密钥清除失败，未删除模型。",
+      );
+      return;
+    } finally {
+      keyBusyRef.current = false;
+      setKeyBusy(false);
+    }
     const affected = state.personas.filter(
       (persona) => persona.modelId === model.id,
     ).length;
@@ -658,8 +690,10 @@ export default function Settings({
               <div className="settings-footnote">
                 <LockKeyhole size={15} />
                 <p>
-                  配置保存在本机；API Key
-                  仅在本次软件会话的内存中暂存，刷新或退出后清除。测试会发送真实请求；测试结果仅代表当前配置与当前时刻。
+                  {localKeys
+                    ? "API Key 加密保存在本机，重启后自动读取，可随时清除。"
+                    : "网页版 API Key 仅当前会话有效；桌面安装版支持本机加密保存。"}
+                  测试会发送真实请求；测试结果仅代表当前配置与当前时刻。
                 </p>
               </div>
             </>
@@ -1070,178 +1104,217 @@ export default function Settings({
           onClose={() => setModelDraft(null)}
         >
           <form className="settings-form" onSubmit={saveModel}>
-            <ModelProtocolFields model={modelDraft} onChange={setModelDraft} />
-            <label>
-              模型板块
-              <select
-                aria-label="模型板块"
-                value={modelCategory(modelDraft)}
-                onChange={(event) =>
-                  setModelDraft({
-                    ...modelDraft,
-                    category: event.target.value as ModelCategory,
-                  })
-                }
-              >
-                <option value="reasoning">推理模型</option>
-                <option value="image">图像模型</option>
-              </select>
-            </label>
-            <div className="settings-form-grid">
+            <fieldset disabled={keyBusy} style={{ display: "contents" }}>
+              <ModelProtocolFields
+                model={modelDraft}
+                onChange={setModelDraft}
+              />
               <label>
-                显示名称
-                <input
-                  value={modelDraft.name}
+                模型板块
+                <select
+                  aria-label="模型板块"
+                  value={modelCategory(modelDraft)}
                   onChange={(event) =>
-                    setModelDraft({ ...modelDraft, name: event.target.value })
+                    setModelDraft({
+                      ...modelDraft,
+                      category: event.target.value as ModelCategory,
+                    })
                   }
-                  placeholder={
-                    modelCategory(modelDraft) === "reasoning"
-                      ? "例如：创意推理引擎"
-                      : "例如：图像创作引擎"
-                  }
+                >
+                  <option value="reasoning">推理模型</option>
+                  <option value="image">图像模型</option>
+                </select>
+              </label>
+              <div className="settings-form-grid">
+                <label>
+                  显示名称
+                  <input
+                    value={modelDraft.name}
+                    onChange={(event) =>
+                      setModelDraft({ ...modelDraft, name: event.target.value })
+                    }
+                    placeholder={
+                      modelCategory(modelDraft) === "reasoning"
+                        ? "例如：创意推理引擎"
+                        : "例如：图像创作引擎"
+                    }
+                    required
+                  />
+                </label>
+                <label>
+                  服务提供方
+                  <input
+                    value={modelDraft.provider}
+                    onChange={(event) =>
+                      setModelDraft({
+                        ...modelDraft,
+                        provider: event.target.value,
+                      })
+                    }
+                    placeholder="自定义兼容接口"
+                  />
+                </label>
+              </div>
+              <label>
+                接口地址 <span>Base URL</span>
+                <input
+                  value={modelDraft.baseUrl}
+                  onChange={(event) => {
+                    if (event.target.value.trim() !== modelDraft.baseUrl.trim())
+                      setSessionKeys((previous) => ({
+                        ...previous,
+                        [modelDraft.id]: "",
+                      }));
+                    setModelDraft({
+                      ...modelDraft,
+                      baseUrl: event.target.value,
+                    });
+                  }}
+                  placeholder="https://api.example.com/v1"
                   required
                 />
               </label>
               <label>
-                服务提供方
+                模型标识 <span>Model ID</span>
                 <input
-                  value={modelDraft.provider}
+                  value={modelDraft.modelId}
                   onChange={(event) =>
                     setModelDraft({
                       ...modelDraft,
-                      provider: event.target.value,
+                      modelId: event.target.value,
                     })
                   }
-                  placeholder="自定义兼容接口"
+                  placeholder="填写服务商提供的实际模型 ID"
+                  required
                 />
               </label>
-            </div>
-            <label>
-              接口地址 <span>Base URL</span>
-              <input
-                value={modelDraft.baseUrl}
-                onChange={(event) =>
-                  setModelDraft({ ...modelDraft, baseUrl: event.target.value })
-                }
-                placeholder="https://api.example.com/v1"
-                required
-              />
-            </label>
-            <label>
-              模型标识 <span>Model ID</span>
-              <input
-                value={modelDraft.modelId}
-                onChange={(event) =>
-                  setModelDraft({ ...modelDraft, modelId: event.target.value })
-                }
-                placeholder="填写服务商提供的实际模型 ID"
-                required
-              />
-            </label>
-            <label>
-              API Key <span>仅当前会话，不持久化</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={draftToken}
-                onChange={(event) =>
-                  setSessionKeys({
-                    ...sessionKeys,
-                    [modelDraft.id]: event.target.value,
-                  })
-                }
-                placeholder="服务商 API Key；本机免认证接口可留空"
-              />
-            </label>
-            <ModelConnection
-              model={modelDraft}
-              token={draftToken}
-              onChange={setModelDraft}
-              onResult={(model, token, result) => {
-                rememberModelTest(model, token, result);
-                refreshModelTests((value) => value + 1);
-              }}
-            />
-            <fieldset className="settings-capabilities">
-              <legend>
-                模型能力 <span>按实际接口选择</span>
-              </legend>
-              {capabilities.map((capability) => (
-                <label key={capability.id}>
-                  <input
-                    type="checkbox"
-                    checked={modelDraft.capabilities.includes(capability.id)}
-                    onChange={() =>
-                      setModelDraft({
-                        ...modelDraft,
-                        capabilities: modelDraft.capabilities.includes(
-                          capability.id,
-                        )
-                          ? modelDraft.capabilities.filter(
-                              (item) => item !== capability.id,
-                            )
-                          : [...modelDraft.capabilities, capability.id],
-                      })
-                    }
-                  />
-                  {capability.label}
-                </label>
-              ))}
-            </fieldset>
-            <label>
-              并发任务数
-              <input
-                className="settings-small-input"
-                type="number"
-                min={1}
-                step={1}
-                value={modelDraft.concurrency}
-                onChange={(event) =>
-                  setModelDraft({
-                    ...modelDraft,
-                    concurrency: Math.max(
-                      1,
-                      Math.floor(Number(event.target.value) || 1),
-                    ),
-                  })
-                }
-              />
-            </label>
-            <div className="settings-form-note">
-              <LockKeyhole size={15} />
-              <p>
-                模型配置存于本机；密钥仅保留到本次软件会话结束，不进入项目备份。能力标签不会自动启用尚未接入的画布操作。
-              </p>
-            </div>
-            <div className="settings-modal-footer">
-              <button
-                type="button"
-                className="settings-text-button"
-                onClick={() => {
-                  setSessionKeys((previous) => ({
-                    ...previous,
-                    [modelDraft.id]: "",
-                  }));
-                  clearModelKey(modelDraft.id);
+              <label>
+                API Key{" "}
+                <span>
+                  {localKeys
+                    ? "本机加密保存，重启自动读取"
+                    : "网页版仅当前会话；桌面版可保存"}
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={draftToken}
+                  onChange={(event) =>
+                    setSessionKeys({
+                      ...sessionKeys,
+                      [modelDraft.id]: event.target.value,
+                    })
+                  }
+                  placeholder="服务商 API Key；本机免认证接口可留空"
+                />
+              </label>
+              <ModelConnection
+                model={modelDraft}
+                token={draftToken}
+                onChange={setModelDraft}
+                onResult={(model, token, result) => {
+                  rememberModelTest(model, token, result);
+                  refreshModelTests((value) => value + 1);
                 }}
-              >
-                <FlaskConical size={15} />
-                清除密钥
-              </button>
-              <div>
-                <button
-                  className="secondary"
-                  type="button"
-                  onClick={() => setModelDraft(null)}
-                >
-                  取消
-                </button>
-                <button className="primary" type="submit">
-                  保存配置
-                </button>
+              />
+              <fieldset className="settings-capabilities">
+                <legend>
+                  模型能力 <span>按实际接口选择</span>
+                </legend>
+                {capabilities.map((capability) => (
+                  <label key={capability.id}>
+                    <input
+                      type="checkbox"
+                      checked={modelDraft.capabilities.includes(capability.id)}
+                      onChange={() =>
+                        setModelDraft({
+                          ...modelDraft,
+                          capabilities: modelDraft.capabilities.includes(
+                            capability.id,
+                          )
+                            ? modelDraft.capabilities.filter(
+                                (item) => item !== capability.id,
+                              )
+                            : [...modelDraft.capabilities, capability.id],
+                        })
+                      }
+                    />
+                    {capability.label}
+                  </label>
+                ))}
+              </fieldset>
+              <label>
+                并发任务数
+                <input
+                  className="settings-small-input"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={modelDraft.concurrency}
+                  onChange={(event) =>
+                    setModelDraft({
+                      ...modelDraft,
+                      concurrency: Math.max(
+                        1,
+                        Math.floor(Number(event.target.value) || 1),
+                      ),
+                    })
+                  }
+                />
+              </label>
+              <div className="settings-form-note">
+                <LockKeyhole size={15} />
+                <p>
+                  {localKeys
+                    ? "密钥使用系统加密保存，随当前 Windows 账户自动读取，不包含在导出的项目文件中。"
+                    : "网页版本暂存密钥；需要重启后继续使用，请打开桌面安装版。"}
+                  能力标签不会自动启用尚未接入的画布操作。
+                </p>
               </div>
-            </div>
+              <div className="settings-modal-footer">
+                <button
+                  type="button"
+                  className="settings-text-button"
+                  onClick={async () => {
+                    if (keyBusyRef.current) return;
+                    keyBusyRef.current = true;
+                    setKeyBusy(true);
+                    try {
+                      await removeSavedModelKey(modelDraft.id);
+                      setSessionKeys((previous) => ({
+                        ...previous,
+                        [modelDraft.id]: "",
+                      }));
+                      tell("密钥已清除。");
+                    } catch (error) {
+                      tell(
+                        error instanceof Error
+                          ? error.message
+                          : "密钥清除失败。",
+                      );
+                    } finally {
+                      keyBusyRef.current = false;
+                      setKeyBusy(false);
+                    }
+                  }}
+                >
+                  <FlaskConical size={15} />
+                  清除密钥
+                </button>
+                <div>
+                  <button
+                    className="secondary"
+                    type="button"
+                    onClick={() => setModelDraft(null)}
+                  >
+                    取消
+                  </button>
+                  <button className="primary" type="submit">
+                    {keyBusy ? "正在保存…" : "保存配置"}
+                  </button>
+                </div>
+              </div>
+            </fieldset>
           </form>
         </Modal>
       )}

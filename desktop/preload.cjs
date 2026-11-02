@@ -2,6 +2,16 @@ const { ipcRenderer, contextBridge } = require("electron");
 contextBridge.exposeInMainWorld(
   "studioDesktop",
   Object.freeze({
+    credentials: Object.freeze({
+      list: () => ipcRenderer.invoke("studio:credentials:list"),
+      save: (value) =>
+        ipcRenderer.invoke("studio:credentials:save", {
+          id: value?.id,
+          baseUrl: value?.baseUrl,
+          key: value?.key,
+        }),
+      remove: (id) => ipcRenderer.invoke("studio:credentials:remove", id),
+    }),
     images: Object.freeze({
       cache: (source) => ipcRenderer.invoke("studio:images:cache", source),
       save: (value) =>
@@ -42,6 +52,8 @@ if (process.argv.includes("--studio-smoke")) {
       let modelBridgeAvailable = false;
       let imageSaveBridgeAvailable = false;
       let imageCacheBridgeAvailable = false;
+      let credentialBridgeAvailable = false;
+      let credentialsRecoveredAfterRestart = false;
       try {
         const result = await fetch("/api/studio/hermes", {
           method: "POST",
@@ -82,6 +94,38 @@ if (process.argv.includes("--studio-smoke")) {
         const result = await ipcRenderer.invoke("studio:images:cache", source);
         imageCacheBridgeAvailable = result?.source === source;
       } catch {}
+      try {
+        const fixture = {
+          id: "__smoke_persist__",
+          baseUrl: "https://example.invalid/v1",
+          key: "smoke-only-not-a-real-api-key",
+        };
+        const previous = await ipcRenderer.invoke("studio:credentials:list");
+        credentialsRecoveredAfterRestart = !!previous.entries?.some(
+          (item) => item.id === fixture.id && item.key === fixture.key,
+        );
+        const saved = await ipcRenderer.invoke(
+          "studio:credentials:save",
+          fixture,
+        );
+        await ipcRenderer.invoke("studio:credentials:save", {
+          ...fixture,
+          id: "__smoke_remove__",
+        });
+        const removed = await ipcRenderer.invoke(
+          "studio:credentials:remove",
+          "__smoke_remove__",
+        );
+        const loaded = await ipcRenderer.invoke("studio:credentials:list");
+        credentialBridgeAvailable =
+          saved.ok &&
+          removed.ok &&
+          loaded.ok &&
+          loaded.entries.some(
+            (item) => item.id === fixture.id && item.key === fixture.key,
+          ) &&
+          !loaded.entries.some((item) => item.id === "__smoke_remove__");
+      } catch {}
       ipcRenderer.send("studio:smoke-ready", {
         title: document.title,
         buttons: root.querySelectorAll("button").length,
@@ -92,6 +136,8 @@ if (process.argv.includes("--studio-smoke")) {
         modelBridgeAvailable,
         imageSaveBridgeAvailable,
         imageCacheBridgeAvailable,
+        credentialBridgeAvailable,
+        credentialsRecoveredAfterRestart,
       });
     }
     observer.observe(document.documentElement, {

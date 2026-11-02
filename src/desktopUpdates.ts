@@ -18,6 +18,19 @@ export type DesktopUpdateState = {
   error: string;
 };
 export type DesktopBridge = {
+  credentials?: {
+    list(): Promise<{
+      ok: boolean;
+      entries?: { id: string; baseUrl: string; key: string }[];
+      error?: string;
+    }>;
+    save(value: {
+      id: string;
+      baseUrl: string;
+      key: string;
+    }): Promise<{ ok: boolean; error?: string }>;
+    remove(id: string): Promise<{ ok: boolean; error?: string }>;
+  };
   images?: {
     cache?(source: string): Promise<{ source?: string; error?: string }>;
     save(input: { source: string; name: string }): Promise<{
