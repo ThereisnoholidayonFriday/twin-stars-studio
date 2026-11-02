@@ -1,6 +1,7 @@
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { forwardHermes } from "../server/hermesBridge.mjs";
+import { MODEL_BODY_LIMIT } from "../server/modelImages.mjs";
 import { forwardModel } from "../server/modelBridge.mjs";
 
 export const APP_URL = "twin-stars://studio/";
@@ -119,7 +120,7 @@ export function desktopHandler(
             const { done, value } = await reader.read();
             if (done) break;
             bytes += value.byteLength;
-            if (bytes > (isModel ? 24 * 1024 * 1024 : 32768)) {
+            if (bytes > (isModel ? MODEL_BODY_LIMIT : 32768)) {
               await reader.cancel();
               return json({ error: "请求内容过大" }, 413);
             }

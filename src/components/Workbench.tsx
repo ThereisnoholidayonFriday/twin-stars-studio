@@ -342,8 +342,8 @@ export default function Workbench({
   });
   function referenceImage(asset: Asset) {
     if (chatBusy || uploading) return;
-    if (!referenceIds.includes(asset.id) && referenceIds.length >= 4) {
-      onNotify("每次最多引用 4 张图片，请先移除一张。");
+    if (!referenceIds.includes(asset.id) && referenceIds.length >= 16) {
+      onNotify("每次最多引用 16 张图片，请先移除一张。");
       return;
     }
     setReferenceIds((ids) =>
@@ -464,7 +464,7 @@ export default function Workbench({
     });
     if (attach)
       setReferenceIds((ids) =>
-        [...new Set([...ids, ...assets.map((a) => a.id)])].slice(0, 4),
+        [...new Set([...ids, ...assets.map((a) => a.id)])].slice(0, 16),
       );
     if (attach)
       setDocumentIds((ids) => [
@@ -542,8 +542,8 @@ export default function Workbench({
             );
             continue;
           }
-          if (imageCount >= 4) {
-            onNotify("每次最多引用 4 张图片，其余图片未添加。");
+          if (imageCount >= 16) {
+            onNotify("每次最多引用 16 张图片，其余图片未添加。");
             continue;
           }
           imageCount++;
@@ -694,10 +694,10 @@ export default function Workbench({
           workbenchModelAction(models.find((m) => m.id === actor.modelId)!) ===
           "image",
       ) &&
-      references.length > 4
+      references.length > 16
     ) {
       onNotify(
-        "整组资料分析请选择有看图能力的文本模型；生成图片每次最多引用 4 张。",
+        "整组资料分析请选择有看图能力的文本模型；生成图片每次最多引用 16 张。",
       );
       return;
     }
@@ -831,7 +831,7 @@ export default function Workbench({
           ),
         });
         if (result.assets.length)
-          setReferenceIds(result.assets.map((asset) => asset.id).slice(0, 4));
+          setReferenceIds(result.assets.map((asset) => asset.id).slice(0, 16));
       }
     } finally {
       chatAbort.current = null;

@@ -97,7 +97,7 @@ it("carries analysis controls, requested language and user requirements into the
 });
 it.each([
   { ...input, references: [] },
-  { ...input, references: Array(5).fill(input.references[0]) },
+  { ...input, references: Array(17).fill(input.references[0]) },
   { ...input, model: { ...input.model, status: "demo" as const } },
   { ...input, model: { ...input.model, category: "image" as const } },
   { ...input, model: { ...input.model, capabilities: ["text"] } },
@@ -236,4 +236,21 @@ it("cancels the active request and stops additional image requests", async () =>
     { ok: false, images: ["already-returned"] },
   );
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("keeps all sixteen canvas references in the generation request", async () => {
+  const fetcher = mock({ ok: true, images: [png], elapsedMs: 1 });
+  const result = await requestCanvasModel(
+    {
+      ...imageInput,
+      count: 1,
+      references: Array(16).fill(input.references[0]),
+    },
+    signal(),
+  );
+  expect(result.ok).toBe(true);
+  expect(body(fetcher).images).toHaveLength(16);
+  expect(
+    buildModelRequest(body(fetcher)).options.body.getAll("image[]"),
+  ).toHaveLength(16);
 });

@@ -1,6 +1,6 @@
-export const MODEL_BODY_LIMIT = 24 * 1024 * 1024;
+export const MODEL_BODY_LIMIT = 176 * 1024 * 1024;
 const IMAGE_LIMIT = 8 * 1024 * 1024;
-const TOTAL_LIMIT = 16 * 1024 * 1024;
+const TOTAL_LIMIT = 128 * 1024 * 1024;
 const invalid = (message) => {
   throw Object.assign(new Error(message), { status: 400 });
 };
@@ -42,11 +42,11 @@ export function parseImage(value) {
   };
 }
 export function parseImages(values = []) {
-  if (!Array.isArray(values) || values.length > 4)
-    invalid("每次最多引用 4 张图片");
+  if (!Array.isArray(values) || values.length > 16)
+    invalid("每次最多引用 16 张图片");
   const images = values.map(parseImage);
   if (images.reduce((sum, image) => sum + image.bytes.length, 0) > TOTAL_LIMIT)
-    invalid("引用图片总大小不能超过 16 MB");
+    invalid("引用图片总大小不能超过 128 MB");
   return images;
 }
 // Fetch only user-selected image resources, never forwarding provider credentials.
@@ -58,8 +58,8 @@ export async function resolveReferenceImages(input, fetcher, signal) {
       ? input.messages.map((m) => m?.images)
       : []),
   ].filter((v) => v !== undefined);
-  if (lists.some((v) => !Array.isArray(v)) || lists.flat().length > 4)
-    invalid("每次最多引用 4 张图片");
+  if (lists.some((v) => !Array.isArray(v)) || lists.flat().length > 16)
+    invalid("每次最多引用 16 张图片");
   let total = 0;
   const resolve = async (value) => {
     if (typeof value !== "string") invalid("引用图片地址无效");
@@ -114,7 +114,7 @@ export async function resolveReferenceImages(input, fetcher, signal) {
     }
     const image = parseImage(dataUrl);
     total += image.bytes.length;
-    if (total > TOTAL_LIMIT) invalid("引用图片总大小不能超过 16 MB");
+    if (total > TOTAL_LIMIT) invalid("引用图片总大小不能超过 128 MB");
     return image.url;
   };
   const result = { ...input };

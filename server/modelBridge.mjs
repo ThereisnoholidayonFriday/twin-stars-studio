@@ -8,6 +8,7 @@ import {
   evolinkImagePayload,
   runEvolinkImage,
 } from "./evolinkImages.mjs";
+export const MODEL_RESPONSE_LIMIT = 2400 * 1024 * 1024;
 const protocols = new Set(["openai", "responses", "anthropic", "gemini"]);
 const fail = (message, status = 400) => {
   throw Object.assign(new Error(message), { status });
@@ -358,6 +359,10 @@ export function buildModelRequest(input) {
   };
 }
 async function readJson(response) {
+  if (Number(response.headers.get("content-length")) > MODEL_RESPONSE_LIMIT) {
+    await response.body?.cancel();
+    fail("模型响应超过 2400 MB 限制", 502);
+  }
   const reader = response.body?.getReader();
   if (!reader) fail("模型服务返回空响应", 502);
   const chunks = [];
@@ -367,18 +372,20 @@ async function readJson(response) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > 24 * 1024 * 1024) {
+      if (bytes > MODEL_RESPONSE_LIMIT) {
         await reader.cancel();
-        fail("模型响应超过 24 MB 限制", 502);
+        fail("模型响应超过 2400 MB 限制", 502);
       }
-      chunks.push(Buffer.from(value));
+      chunks.push(value);
     }
   } finally {
     reader.releaseLock();
   }
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
+  } catch (error) {
+    if (error instanceof RangeError)
+      fail("响应超过当前进程可解析的内存容量，请使用返回图片链接的接口。", 502);
     fail("接口返回非 JSON，请检查地址是否指向网页或登录页", 502);
   }
 }
@@ -637,7 +644,7 @@ export function modelMiddleware(fetcher = fetch) {
       let size = 0;
       for await (const part of req) {
         size += part.length;
-        if (size > MODEL_BODY_LIMIT) fail("请求内容过大（最多 24 MB）", 413);
+        if (size > MODEL_BODY_LIMIT) fail("请求内容过大（最多 176 MB）", 413);
         chunks.push(part);
       }
       let input;

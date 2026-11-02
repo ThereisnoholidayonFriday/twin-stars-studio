@@ -18,8 +18,8 @@ export async function cacheProjectImage(url: string, signal?: AbortSignal) {
   });
   if (!response.ok) throw new Error("原图下载失败，远程链接可能过期。");
   const blob = await response.blob();
-  if (!blob.type.startsWith("image/") || blob.size > 25 * 1024 * 1024)
-    throw new Error("原图格式无效或超过 25 MB。");
+  if (!blob.type.startsWith("image/") || blob.size > 2400 * 1024 * 1024)
+    throw new Error("原图格式无效或超过 2400 MB。");
   const source = await readFile(
     new File([blob], "generated-image", { type: blob.type }),
   );
@@ -35,7 +35,7 @@ export async function saveOriginalImage(url: string, name: string) {
       const response = await fetch(source);
       if (!response.ok) throw new Error("无法读取原图。");
       const blob = await response.blob();
-      if (blob.size > 25 * 1024 * 1024) throw new Error("图片超过 25 MB。");
+      if (blob.size > 2400 * 1024 * 1024) throw new Error("图片超过 2400 MB。");
       source = await readFile(new File([blob], name, { type: blob.type }));
     }
     const result = await window.studioDesktop.images.save({ source, name });
@@ -51,7 +51,7 @@ export async function saveOriginalImage(url: string, name: string) {
   if (!response.ok) throw new Error("无法下载原图，链接可能已过期。");
   const blob = await response.blob();
   if (!blob.type.startsWith("image/")) throw new Error("地址未返回图片。");
-  if (blob.size > 25 * 1024 * 1024) throw new Error("图片超过 25 MB。");
+  if (blob.size > 2400 * 1024 * 1024) throw new Error("图片超过 2400 MB。");
   const ext = blob.type.split("/")[1].replace("jpeg", "jpg");
   const filename = `${name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\.(png|jpe?g|webp|gif|bmp|avif)$/i, "") || "图片"}.${ext}`;
   downloadFile(filename, blob);

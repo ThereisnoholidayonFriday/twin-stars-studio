@@ -1719,6 +1719,18 @@ function CanvasWorkspace({
     const offset = 64 * ++pasteCount.current;
     insertFragment(pasteFragment(clipboard, { x: offset, y: offset }));
   };
+  const copySelectionFromMenu = async () => {
+    if (!selectionIds().length) return;
+    copySelection();
+    try {
+      const marker = "Twin Stars · 画布节点";
+      if (window.studioDesktop?.clipboard)
+        await window.studioDesktop.clipboard.writeText(marker);
+      else await navigator.clipboard.writeText(marker);
+    } catch {
+      onNotify("节点已复制，可通过画布菜单粘贴。");
+    }
+  };
   const duplicate = () => {
     const p = projectRef.current;
     insertFragment(
@@ -2022,10 +2034,9 @@ function CanvasWorkspace({
       }
       const key = e.key.toLowerCase(),
         command = e.ctrlKey || e.metaKey;
-      if (command && ["a", "c", "v", "d", "g", "y", "f", "k"].includes(key)) {
+      // Copy/paste must reach the native clipboard events, including image bytes.
+      if (command && ["a", "d", "g", "y", "f", "k"].includes(key)) {
         e.preventDefault();
-        if (key === "c") copySelection();
-        if (key === "v") pasteSelection();
         if (key === "d") duplicate();
         if (key === "g") e.shiftKey ? ungroupSelected() : groupSelected();
         if (key === "y") redo();
@@ -2084,14 +2095,30 @@ function CanvasWorkspace({
       event.clipboardData?.setData("text/plain", "Twin Stars · 画布节点");
     };
     const onPaste = (event: ClipboardEvent) => {
-      if (
-        clipboardEditable(event) ||
-        !clipboard ||
-        event.clipboardData?.files.length
-      )
-        return;
-      event.preventDefault();
-      pasteSelection();
+      if (clipboardEditable(event) || !event.clipboardData) return;
+      const data = event.clipboardData;
+      const files = Array.from(data.files).filter((file) =>
+        file.type.startsWith("image/"),
+      );
+      // Some applications expose copied screenshots through items, not files.
+      const images = files.length
+        ? files
+        : Array.from(data.items)
+            .filter(
+              (item) => item.kind === "file" && item.type.startsWith("image/"),
+            )
+            .map((item) => item.getAsFile())
+            .filter((file): file is File => !!file);
+      if (images.length) {
+        event.preventDefault();
+        void importImages(images);
+      } else if (
+        clipboard &&
+        data.getData("text/plain") === "Twin Stars · 画布节点"
+      ) {
+        event.preventDefault();
+        pasteSelection();
+      }
     };
     window.addEventListener("keydown", handler);
     window.addEventListener("copy", onCopy);
@@ -4179,7 +4206,7 @@ function CanvasWorkspace({
               ? `${selectionCount} 个节点`
               : selected?.data.label}
           </div>
-          <button role="menuitem" onClick={copySelection}>
+          <button role="menuitem" onClick={() => void copySelectionFromMenu()}>
             <Copy size={14} />
             复制节点<kbd>Ctrl C</kbd>
           </button>

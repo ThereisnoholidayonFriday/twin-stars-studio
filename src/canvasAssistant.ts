@@ -63,7 +63,7 @@ export function captureCanvasChat(
 ): CanvasChatSnapshot {
   const selectedIds = [...new Set(ids)];
   if (!selectedIds.length) throw new Error("请先引用画布节点。");
-  if (selectedIds.length > 8) throw new Error("一次最多引用 8 个节点。");
+  if (selectedIds.length > 16) throw new Error("一次最多引用 16 个节点。");
   const selected = selectedIds.map((id) => {
     const node = project.nodes.find((n) => n.id === id);
     if (!node) throw new Error("引用的节点已删除，请重新选择。");
@@ -94,8 +94,8 @@ export function captureCanvasChat(
   const nodes = [...all.values()];
   if (nodes.length > 24)
     throw new Error("引用内容过多，请减少节点或拆开图片组。");
-  if (nodes.filter((n) => !!n.data.url).length > 4)
-    throw new Error("节点及其参考图合计最多 4 张图片，请减少引用。");
+  if (nodes.filter((n) => !!n.data.url).length > 16)
+    throw new Error("节点及其参考图合计最多 16 张图片，请减少引用。");
   return {
     projectId: project.id,
     selectedIds,
@@ -313,7 +313,7 @@ export function planCanvasAssistantChanges(
       !str(value.prompt, 10000) ||
       !value.prompt.trim() ||
       !Array.isArray(value.referenceIds) ||
-      value.referenceIds.length > 4 ||
+      value.referenceIds.length > 16 ||
       value.referenceIds.some(
         (id) =>
           typeof id !== "string" ||

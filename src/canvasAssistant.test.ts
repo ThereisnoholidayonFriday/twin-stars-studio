@@ -49,12 +49,12 @@ it("expands group references and rejects too many images instead of silently dro
   const p = project();
   p.nodes.push(node("group", { kind: "group" }));
   p.nodes.push(
-    ...Array.from({ length: 5 }, (_, i) => ({
+    ...Array.from({ length: 17 }, (_, i) => ({
       ...node(`im${i}`, { kind: "image", url: "data:image/png;base64,x" }),
       parentId: "group",
     })),
   );
-  expect(() => captureCanvasChat(p, ["group"])).toThrow("4 张");
+  expect(() => captureCanvasChat(p, ["group"])).toThrow("16 张");
 });
 it("atomically synchronizes generation counts and dimensions without mutating the input", () => {
   const p = project();

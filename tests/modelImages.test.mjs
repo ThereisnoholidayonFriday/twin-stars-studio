@@ -182,7 +182,7 @@ it("resolves generated image URLs without exposing model keys or following redir
 it("rejects invalid, oversized, too many or credentialed references before contacting a model", async () => {
   for (const values of [
     ["data:image/png;base64,SGVsbG8="],
-    Array(5).fill(image),
+    Array(17).fill(image),
     ["data:image/png;base64," + "A".repeat(12 * 1024 * 1024)],
   ])
     expect(() => parseImages(values)).toThrow();
@@ -277,4 +277,99 @@ it("does not drop images when a protocol cannot generate edited output", () => {
       }),
     ),
   ).toThrow("此协议未接入图片生成");
+});
+
+it("sends all sixteen references through the desktop bridge as original multipart images", async () => {
+  const refs = Array(16).fill(image);
+  const fetcher = vi.fn(async (_url, options) => {
+    const files = options.body.getAll("image[]");
+    expect(files).toHaveLength(16);
+    for (const file of files)
+      expect(Buffer.from(await file.arrayBuffer()).toString("base64")).toBe(
+        b64,
+      );
+    return new Response(JSON.stringify({ data: [{ b64_json: b64 }] }));
+  });
+  const handler = desktopHandler("dist", {
+    callModel: (input) => forwardModel(input, fetcher),
+  });
+  const response = await handler(
+    new Request(APP_URL + "api/studio/model", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Studio-Request": "model",
+        Origin: APP_ORIGIN,
+      },
+      body: JSON.stringify(
+        request("openai", {
+          action: "image",
+          messages: undefined,
+          prompt: "16 reference images",
+          images: refs,
+        }),
+      ),
+    }),
+  );
+  expect((await response.json()).data.ok).toBe(true);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+it("accepts sixteen references across messages and rejects seventeen before any download", async () => {
+  const fetcher = vi.fn();
+  const result = await resolveReferenceImages(
+    {
+      messages: [
+        { images: Array(8).fill(image) },
+        { images: Array(8).fill(image) },
+      ],
+    },
+    fetcher,
+  );
+  expect(result.messages.flatMap((m) => m.images)).toHaveLength(16);
+  await expect(
+    resolveReferenceImages(
+      { images: Array(17).fill("https://images.example/ref.png") },
+      fetcher,
+    ),
+  ).rejects.toThrow("16 张");
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("reads and saves an actual generated PNG larger than the previous response and download limits", async () => {
+  const { randomBytes, createHash } = await import("node:crypto");
+  const sharp = (await import("sharp")).default;
+  const { readImageSource } = await import("../desktop/image-files.cjs");
+  const bytes = await sharp(randomBytes(3072 * 3072 * 3), {
+    raw: { width: 3072, height: 3072, channels: 3 },
+  })
+    .png({ compressionLevel: 0 })
+    .toBuffer();
+  expect(bytes.length).toBeGreaterThan(25 * 1024 * 1024);
+  const result = await forwardModel(
+    request("openai", { action: "image", messages: undefined, prompt: "test" }),
+    async () =>
+      new Response(
+        JSON.stringify({ data: [{ b64_json: bytes.toString("base64") }] }),
+      ),
+  );
+  expect(result.ok).toBe(true);
+  const saved = await readImageSource(result.images[0]);
+  expect(createHash("sha256").update(saved.bytes).digest("hex")).toBe(
+    createHash("sha256").update(bytes).digest("hex"),
+  );
+  const size = await sharp(saved.bytes).metadata();
+  expect([size.width, size.height]).toEqual([3072, 3072]);
+}, 20000);
+it("rejects a response declared above 2400 MB before buffering", async () => {
+  const cancel = vi.fn();
+  const result = await forwardModel(
+    request("openai"),
+    async () =>
+      new Response(new ReadableStream({ cancel }), {
+        headers: { "content-length": String(2401 * 1024 * 1024) },
+      }),
+  );
+  expect(result.ok).toBe(false);
+  expect(result.error).toContain("2400 MB");
+  expect(cancel).toHaveBeenCalledOnce();
 });
