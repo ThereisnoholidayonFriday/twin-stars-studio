@@ -2,6 +2,12 @@ const { ipcRenderer, contextBridge } = require("electron");
 contextBridge.exposeInMainWorld(
   "studioDesktop",
   Object.freeze({
+    folder: Object.freeze({
+      choose: (initialPath) =>
+        ipcRenderer.invoke("studio:folder:choose", initialPath),
+      tool: (folderId, input) =>
+        ipcRenderer.invoke("studio:folder:tool", { folderId, input }),
+    }),
     materials: Object.freeze({
       choose: (initialPath) =>
         ipcRenderer.invoke("studio:materials:choose", initialPath),
@@ -61,6 +67,8 @@ if (process.argv.includes("--studio-smoke")) {
       let credentialBridgeAvailable = false;
       let materialBridgeAvailable = false;
       let materialUiPassed = false;
+      let folderReadBridgeAvailable = false;
+      let folderLinkUiPassed = false;
       let materialUiError = "";
       const initialWorkspace = root.textContent.includes("工作空间");
       const initialCanvas = root.textContent.includes("无限画布");
@@ -156,6 +164,26 @@ if (process.argv.includes("--studio-smoke")) {
           image.images?.[0]?.width === 30;
       } catch {}
       try {
+        const choice = await ipcRenderer.invoke("studio:folder:choose");
+        const listing = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "list_files" },
+        });
+        const read = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "read_file", path: "reading.txt" },
+        });
+        const outside = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "read_file", path: "../outside.txt" },
+        });
+        folderReadBridgeAvailable =
+          choice.ok &&
+          listing.entries.length === 2 &&
+          read.text === "fixture material text" &&
+          outside.ok === false;
+      } catch {}
+      try {
         const waitFor = async (selector) => {
           const until = Date.now() + 6000;
           while (Date.now() < until) {
@@ -172,13 +200,21 @@ if (process.argv.includes("--studio-smoke")) {
         (await waitFor('button[title="新建项目"]')).click();
         (await waitFor('.new-project-modal button[type="submit"]')).click();
         const folderButton = await waitFor(
-          'button[aria-label="读取本地文件夹"]',
+          'button[aria-label="关联本地文件夹"]',
         );
         await new Promise((resolve) => setTimeout(resolve, 250));
         (
-          document.querySelector('button[aria-label="读取本地文件夹"]') ||
+          document.querySelector('button[aria-label="关联本地文件夹"]') ||
           folderButton
         ).click();
+        await waitFor('[aria-label="关联文件夹"]');
+        folderLinkUiPassed =
+          !document.querySelector(".material-dialog") &&
+          !document.querySelector(".wb-reference-strip img") &&
+          root.textContent.includes("按需读取");
+        [...document.querySelectorAll("button")]
+          .find((button) => button.textContent === "保存资料副本")
+          .click();
         await waitFor(".material-dialog");
         [...document.querySelectorAll(".material-dialog button")]
           .find((button) => button.textContent === "导入并引用")
@@ -204,6 +240,8 @@ if (process.argv.includes("--studio-smoke")) {
         credentialBridgeAvailable,
         materialBridgeAvailable,
         materialUiPassed,
+        folderReadBridgeAvailable,
+        folderLinkUiPassed,
         materialUiError,
         credentialsRecoveredAfterRestart,
       });

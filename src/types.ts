@@ -120,6 +120,8 @@ export type CanvasNodeData = {
   [key: string]: unknown;
 };
 export type Project = {
+  linkedFolder?: import("./folderAgent").LinkedFolder;
+  folderMemories?: Record<string, import("./folderAgent").FolderMemory>;
   canvasChat?: import("./canvasAssistant").CanvasChatMessage[];
   selectedDirections?: string[];
   designSets?: DesignSet[];

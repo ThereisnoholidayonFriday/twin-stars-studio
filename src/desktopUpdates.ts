@@ -18,10 +18,27 @@ export type DesktopUpdateState = {
   error: string;
 };
 export type DesktopBridge = {
-  materials?: {
+  folder?: {
     choose(
       initialPath?: string,
     ): Promise<{
+      ok: boolean;
+      cancelled?: boolean;
+      error?: string;
+      folder?: { id: string; name: string; path: string };
+    }>;
+    tool(
+      folderId: string,
+      input: Record<string, unknown>,
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      image?: string;
+      [key: string]: unknown;
+    }>;
+  };
+  materials?: {
+    choose(initialPath?: string): Promise<{
       ok: boolean;
       cancelled?: boolean;
       error?: string;

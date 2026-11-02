@@ -54,6 +54,7 @@ import { requestWorkbenchModel, workbenchModelAction } from "../workbenchModel";
 import { mentionAt, insertMention, type MentionQuery } from "../mentions";
 import { importLocalDocuments } from "../localLibrary";
 import MaterialImport, { type MaterialSelection } from "./MaterialImport";
+import { requestFolderAgent } from "../folderAgent";
 import {
   localFolderPath,
   materialContext,
@@ -485,6 +486,35 @@ export default function Workbench({
       if (mountedRef.current) setUploading(false);
     }
   }
+  async function linkFolder(initialPath?: string) {
+    if (uploading || chatAbort.current) return;
+    const bridge = window.studioDesktop?.folder;
+    if (!bridge) {
+      onNotify("请更新桌面安装版后使用文件夹对话。");
+      return;
+    }
+    const activeId = projectRef.current.id;
+    setUploading(true);
+    try {
+      const result = await bridge.choose(initialPath);
+      if (!mountedRef.current || activeId !== projectRef.current.id) return;
+      if (result.ok && result.folder) {
+        patch({ linkedFolder: result.folder, folderMemories: {} });
+        setReferenceIds([]);
+        setDocumentIds([]);
+        setMessage("");
+        addMessage(
+          `已关联文件夹「${result.folder.name}」。直接输入问题，当前 API 模型会按需查看目录、读取相关文件或图片。不会预先导入整批文件。`,
+          "system",
+        );
+      } else if (!result.cancelled)
+        onNotify(result.error || "关联文件夹失败。");
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : "关联失败");
+    } finally {
+      if (mountedRef.current) setUploading(false);
+    }
+  }
   async function upload(files: FileList | File[] | null) {
     if (!files?.length || uploading || chatAbort.current) return;
     const activeId = projectRef.current.id;
@@ -536,7 +566,7 @@ export default function Workbench({
     if (!text || chatAbort.current || uploading) return;
     const folder = localFolderPath(text);
     if (folder) {
-      await chooseMaterials(folder);
+      await linkFolder(folder);
       return;
     }
     try {
@@ -567,6 +597,18 @@ export default function Workbench({
     });
     if (!actors.length) {
       onNotify("请先添加一个可用模型。");
+      return;
+    }
+    if (
+      active.linkedFolder &&
+      actors.some(
+        (actor) =>
+          workbenchModelAction(
+            models.find((model) => model.id === actor.modelId)!,
+          ) === "image",
+      )
+    ) {
+      onNotify("文件夹对话需要文本/看图模型，请切换当前模型。");
       return;
     }
     if (references.length > 128) {
@@ -639,24 +681,53 @@ export default function Workbench({
             })),
           { role: "user", content: text },
         ];
-        const result = await requestWorkbenchModel(
-          model,
-          text,
-          messages,
-          controller.signal,
-          references,
-          referenceDocuments,
-          (progress) => {
-            if (mountedRef.current && projectRef.current.id === active.id)
-              patch({
-                messages: projectRef.current.messages.map((message) =>
-                  message.id === responses[index].id
-                    ? { ...message, text: progress }
-                    : message,
-                ),
-              });
-          },
-        );
+        const reportProgress = (progress: string) => {
+          if (mountedRef.current && projectRef.current.id === active.id)
+            patch({
+              messages: projectRef.current.messages.map((message) =>
+                message.id === responses[index].id
+                  ? { ...message, text: progress }
+                  : message,
+              ),
+            });
+        };
+        const result = active.linkedFolder
+          ? await requestFolderAgent(
+              model,
+              active.linkedFolder,
+              text,
+              controller.signal,
+              projectRef.current.folderMemories?.[model.id],
+              reportProgress,
+              (memory) => {
+                if (mountedRef.current && projectRef.current.id === active.id)
+                  patch({
+                    folderMemories: {
+                      ...projectRef.current.folderMemories,
+                      [model.id]: memory,
+                    },
+                  });
+              },
+              { references, documents: referenceDocuments },
+            )
+          : await requestWorkbenchModel(
+              model,
+              text,
+              messages,
+              controller.signal,
+              references,
+              referenceDocuments,
+              (progress) => {
+                if (mountedRef.current && projectRef.current.id === active.id)
+                  patch({
+                    messages: projectRef.current.messages.map((message) =>
+                      message.id === responses[index].id
+                        ? { ...message, text: progress }
+                        : message,
+                    ),
+                  });
+              },
+            );
         await Promise.all(
           result.assets.map(async (asset) => {
             Object.assign(asset, await imageDimensions(asset.url));
@@ -1240,6 +1311,50 @@ export default function Workbench({
                 ))}
               </div>
             )}
+            {project.linkedFolder && (
+              <div className="wb-material-references" aria-label="关联文件夹">
+                <strong>按需读取 · {project.linkedFolder.name}</strong>
+                <div title={project.linkedFolder.path}>
+                  {project.linkedFolder.path}
+                </div>
+                <button
+                  disabled={chatBusy || uploading}
+                  onClick={() => void linkFolder()}
+                >
+                  更换文件夹
+                </button>
+                <button
+                  disabled={chatBusy || uploading}
+                  onClick={() =>
+                    patch({
+                      linkedFolder: undefined,
+                      folderMemories: undefined,
+                    })
+                  }
+                >
+                  断开
+                </button>
+                <details>
+                  <summary>
+                    本机读取记录 ·{" "}
+                    {Object.values(project.folderMemories || {}).reduce(
+                      (sum, memory) => sum + memory.sources.length,
+                      0,
+                    )}{" "}
+                    项
+                  </summary>
+                  {[
+                    ...new Set(
+                      Object.values(project.folderMemories || {}).flatMap(
+                        (memory) => memory.sources,
+                      ),
+                    ),
+                  ].map((source) => (
+                    <div key={source}>{source}</div>
+                  ))}
+                </details>
+              </div>
+            )}
             {!!project.documents.some((document) =>
               document.content?.trim(),
             ) && (
@@ -1290,9 +1405,9 @@ export default function Workbench({
               <button
                 className="wb-path-import"
                 disabled={uploading || chatBusy}
-                onClick={() => void chooseMaterials(localFolderPath(message)!)}
+                onClick={() => void linkFolder(localFolderPath(message)!)}
               >
-                检测到本地路径 · 选择文件夹并读取资料
+                检测到本地路径 · 关联文件夹并直接对话
               </button>
             )}
             {mention && (
@@ -1424,14 +1539,21 @@ export default function Workbench({
               </button>
               <button
                 className="icon-button"
-                title="读取本地文件夹"
-                aria-label="读取本地文件夹"
+                title="关联本地文件夹，按需对话读取"
+                aria-label="关联本地文件夹"
                 disabled={uploading || chatBusy}
                 onClick={() =>
-                  void chooseMaterials(localFolderPath(message) || undefined)
+                  void linkFolder(localFolderPath(message) || undefined)
                 }
               >
                 <FolderOpen size={17} />
+              </button>
+              <button
+                disabled={uploading || chatBusy}
+                onClick={() => void chooseMaterials()}
+                title="将原文件复制到项目资料库"
+              >
+                保存资料副本
               </button>
               <div className="wb-persona-picker">
                 <button onClick={() => setShowPersonas(!showPersonas)}>
@@ -1490,11 +1612,13 @@ export default function Workbench({
               <span className="wb-composer-demo">
                 {chatBusy
                   ? "模型处理中…"
-                  : composerHasImages
-                    ? "图片生成 · 按服务商计费"
-                    : referenceAssets.length
-                      ? `看图对话 · ${referenceAssets.length} 张引用`
-                      : "文本对话"}
+                  : project.linkedFolder
+                    ? "文件夹对话 · 按需读取"
+                    : composerHasImages
+                      ? "图片生成 · 按服务商计费"
+                      : referenceAssets.length
+                        ? `看图对话 · ${referenceAssets.length} 张引用`
+                        : "文本对话"}
               </span>
               {chatBusy && (
                 <button
@@ -1525,7 +1649,9 @@ export default function Workbench({
               ? referenceAssets.length
                 ? `发送 ${referenceAssets.length} 张引用图及修改要求 · 按服务商计费`
                 : "发送提示词生成图片 · 按服务商计费"
-              : "Enter 发送 · 文件夹读取本地资料 · 多图自动分批"}
+              : project.linkedFolder
+                ? "直接提问 · 模型按需读取文件 · 按服务商计费"
+                : "Enter 发送 · 关联文件夹直接对话"}
             <span>@ 身份或模型</span>
           </p>
         </div>

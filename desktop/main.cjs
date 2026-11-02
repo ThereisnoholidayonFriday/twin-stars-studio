@@ -207,6 +207,42 @@ else {
         }
       }
       const { autoUpdater } = require("electron-updater");
+      const folderReader = require("./folder-reader.cjs").createFolderReader(
+        profilePath,
+      );
+      for (const action of ["choose", "tool"])
+        ipcMain.handle(`studio:folder:${action}`, async (event, value) => {
+          if (
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            !isAppUrl(event.senderFrame.url)
+          )
+            throw new Error("不允许的文件夹请求");
+          try {
+            if (action === "tool")
+              return {
+                ok: true,
+                ...(await folderReader.tool(value?.folderId, value?.input)),
+              };
+            let selected =
+              typeof value === "string" && path.isAbsolute(value)
+                ? value
+                : undefined;
+            if (smoke) selected = path.join(smokeRoot, "material-fixture");
+            if (!selected) {
+              const choice = await dialog.showOpenDialog(mainWindow, {
+                title: "关联对话要读取的文件夹",
+                properties: ["openDirectory"],
+              });
+              if (choice.canceled || !choice.filePaths[0])
+                return { ok: false, cancelled: true };
+              selected = choice.filePaths[0];
+            }
+            return { ok: true, folder: await folderReader.grant(selected) };
+          } catch (error) {
+            return { ok: false, error: error.message || "文件夹读取失败" };
+          }
+        });
       const materials =
         require("./local-materials.cjs").createMaterialLibrary();
       let choosingMaterials = false;
@@ -469,6 +505,8 @@ else {
             !!report.credentialBridgeAvailable &&
             !!report.materialBridgeAvailable &&
             !!report.materialUiPassed &&
+            !!report.folderReadBridgeAvailable &&
+            !!report.folderLinkUiPassed &&
             report.buttons > 10;
           await finishSmoke(
             {
@@ -485,6 +523,8 @@ else {
               credentialBridgeAvailable: !!report.credentialBridgeAvailable,
               materialBridgeAvailable: !!report.materialBridgeAvailable,
               materialUiPassed: !!report.materialUiPassed,
+              folderReadBridgeAvailable: !!report.folderReadBridgeAvailable,
+              folderLinkUiPassed: !!report.folderLinkUiPassed,
               materialUiError: report.materialUiError || "",
               credentialsRecoveredAfterRestart:
                 !!report.credentialsRecoveredAfterRestart,
