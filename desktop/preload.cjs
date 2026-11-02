@@ -2,6 +2,12 @@ const { ipcRenderer, contextBridge } = require("electron");
 contextBridge.exposeInMainWorld(
   "studioDesktop",
   Object.freeze({
+    materials: Object.freeze({
+      choose: (initialPath) =>
+        ipcRenderer.invoke("studio:materials:choose", initialPath),
+      read: (session, id) =>
+        ipcRenderer.invoke("studio:materials:read", { session, id }),
+    }),
     credentials: Object.freeze({
       list: () => ipcRenderer.invoke("studio:credentials:list"),
       save: (value) =>
@@ -53,6 +59,11 @@ if (process.argv.includes("--studio-smoke")) {
       let imageSaveBridgeAvailable = false;
       let imageCacheBridgeAvailable = false;
       let credentialBridgeAvailable = false;
+      let materialBridgeAvailable = false;
+      let materialUiPassed = false;
+      let materialUiError = "";
+      const initialWorkspace = root.textContent.includes("工作空间");
+      const initialCanvas = root.textContent.includes("无限画布");
       let credentialsRecoveredAfterRestart = false;
       try {
         const result = await fetch("/api/studio/hermes", {
@@ -126,17 +137,74 @@ if (process.argv.includes("--studio-smoke")) {
           ) &&
           !loaded.entries.some((item) => item.id === "__smoke_remove__");
       } catch {}
+      try {
+        const chosen = await ipcRenderer.invoke(
+          "studio:materials:choose",
+          "__smoke_fixture__",
+        );
+        const text = await ipcRenderer.invoke("studio:materials:read", {
+          session: chosen.session,
+          id: chosen.files.find((file) => file.name === "reading.txt").id,
+        });
+        const image = await ipcRenderer.invoke("studio:materials:read", {
+          session: chosen.session,
+          id: chosen.files.find((file) => file.name === "reading.png").id,
+        });
+        materialBridgeAvailable =
+          chosen.ok &&
+          text.content === "fixture material text" &&
+          image.images?.[0]?.width === 30;
+      } catch {}
+      try {
+        const waitFor = async (selector) => {
+          const until = Date.now() + 6000;
+          while (Date.now() < until) {
+            const element = document.querySelector(selector);
+            if (element) return element;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          throw new Error(`UI fixture selector missing: ${selector}`);
+        };
+        const workbench = [...document.querySelectorAll("button")].find(
+          (button) => button.textContent.trim() === "设计工作台",
+        );
+        workbench?.click();
+        (await waitFor('button[title="新建项目"]')).click();
+        (await waitFor('.new-project-modal button[type="submit"]')).click();
+        const folderButton = await waitFor(
+          'button[aria-label="读取本地文件夹"]',
+        );
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        (
+          document.querySelector('button[aria-label="读取本地文件夹"]') ||
+          folderButton
+        ).click();
+        await waitFor(".material-dialog");
+        [...document.querySelectorAll(".material-dialog button")]
+          .find((button) => button.textContent === "导入并引用")
+          .click();
+        await waitFor(".wb-reference-strip img");
+        materialUiPassed =
+          !!document.querySelector(".wb-material-references summary") &&
+          root.textContent.includes("2 份原文件保存到本机") &&
+          document.querySelectorAll(".wb-reference-strip img").length === 1;
+      } catch (error) {
+        materialUiError = error.message;
+      }
       ipcRenderer.send("studio:smoke-ready", {
         title: document.title,
         buttons: root.querySelectorAll("button").length,
-        hasWorkspace: root.textContent.includes("工作空间"),
-        hasCanvas: root.textContent.includes("无限画布"),
+        hasWorkspace: initialWorkspace,
+        hasCanvas: initialCanvas,
         indexedDBAvailable: typeof indexedDB !== "undefined",
         hermesBridgeAvailable,
         modelBridgeAvailable,
         imageSaveBridgeAvailable,
         imageCacheBridgeAvailable,
         credentialBridgeAvailable,
+        materialBridgeAvailable,
+        materialUiPassed,
+        materialUiError,
         credentialsRecoveredAfterRestart,
       });
     }

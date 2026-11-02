@@ -25,6 +25,92 @@ const reference = {
   origin: "import" as const,
   createdAt: "2026-10-29",
 };
+it("sends actual selected document text together with images and the question", async () => {
+  const fetcher = mockResult({ ok: true, text: "读取完成", elapsedMs: 20 });
+  await requestWorkbenchModel(
+    { ...model, category: "reasoning" },
+    "分析",
+    [{ role: "user", content: "分析" }],
+    new AbortController().signal,
+    [reference],
+    [
+      {
+        id: "doc",
+        name: "需求.xlsx",
+        content: "红光垫长度 180 cm",
+        type: "",
+        size: 10,
+        status: "parsed",
+      },
+    ],
+  );
+  const body = JSON.parse(
+    (fetcher.mock.calls as unknown as [string, RequestInit][])[0][1]
+      .body as string,
+  );
+  expect(body.messages[0].content).toContain("红光垫长度 180 cm");
+  expect(body.messages[0].content).toContain("需求.xlsx");
+  expect(body.messages[0].images).toEqual([reference.url]);
+});
+it("reads all images in bounded batches then summarizes, without silently dropping images after four", async () => {
+  const fetcher = mockResult({ ok: true, text: "观察记录", elapsedMs: 20 });
+  const assets = Array.from({ length: 9 }, (_, index) => ({
+    ...reference,
+    id: String(index),
+    name: `图${index}`,
+    url: `data:image/png;base64,${index}`,
+  }));
+  const result = await requestWorkbenchModel(
+    { ...model, category: "reasoning" },
+    "逐一分析",
+    [{ role: "user", content: "逐一分析" }],
+    new AbortController().signal,
+    assets,
+  );
+  const requests = (
+    fetcher.mock.calls as unknown as [string, RequestInit][]
+  ).map((call) => JSON.parse(call[1].body as string));
+  expect(requests).toHaveLength(4);
+  expect(
+    requests.flatMap((body) =>
+      body.messages.flatMap(
+        (message: { images?: string[] }) => message.images || [],
+      ),
+    ),
+  ).toEqual(assets.map((asset) => asset.url));
+  expect(result.delivery).toBe("complete");
+  expect(result.text).toContain("9 张图片");
+});
+it("stops a failed batch and retains earlier reading without claiming full completion", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: { ok: true, text: "第一批事实", elapsedMs: 20 },
+        }),
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: { ok: false, error: "provider failed", elapsedMs: 20 },
+        }),
+      ),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  const result = await requestWorkbenchModel(
+    { ...model, category: "reasoning" },
+    "分析",
+    [{ role: "user", content: "分析" }],
+    new AbortController().signal,
+    Array.from({ length: 9 }, () => reference),
+  );
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(result.delivery).toBe("failed");
+  expect(result.text).toContain("尚未完成");
+  expect(result.text).toContain("第一批事实");
+});
 it("sends selected original images for editing and records the new version relationship", async () => {
   const fetcher = mockResult({
     ok: true,

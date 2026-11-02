@@ -3286,6 +3286,8 @@
 .wb-reference-strip {
   display: flex;
   flex-wrap: wrap;
+  max-height: 148px;
+  overflow-y: auto;
   gap: 7px;
   margin-bottom: 10px;
 }

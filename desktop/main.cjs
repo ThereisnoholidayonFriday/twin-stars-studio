@@ -207,6 +207,70 @@ else {
         }
       }
       const { autoUpdater } = require("electron-updater");
+      const materials =
+        require("./local-materials.cjs").createMaterialLibrary();
+      let choosingMaterials = false;
+      for (const action of ["choose", "read"]) {
+        ipcMain.handle(`studio:materials:${action}`, async (event, value) => {
+          if (
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            !isAppUrl(event.senderFrame.url)
+          )
+            throw new Error("不允许的资料读取请求");
+          try {
+            if (action === "read")
+              return {
+                ok: true,
+                ...(await materials.read(value?.session, value?.id)),
+              };
+            if (smoke) {
+              const fixtureRoot = path.join(smokeRoot, "material-fixture");
+              await fs.mkdir(fixtureRoot, { recursive: true });
+              await fs.writeFile(
+                path.join(fixtureRoot, "reading.txt"),
+                "fixture material text",
+              );
+              const sharp = require("sharp");
+              await sharp({
+                create: {
+                  width: 30,
+                  height: 20,
+                  channels: 3,
+                  background: "#abc",
+                },
+              })
+                .png()
+                .toFile(path.join(fixtureRoot, "reading.png"));
+              return { ok: true, ...(await materials.scan(fixtureRoot)) };
+            }
+            if (choosingMaterials)
+              return { ok: false, error: "请先完成当前文件夹选择。" };
+            choosingMaterials = true;
+            try {
+              const selected = await dialog.showOpenDialog(mainWindow, {
+                title: "选择要读取的资料文件夹",
+                properties: ["openDirectory"],
+                ...(typeof value === "string" &&
+                value.length < 4096 &&
+                path.isAbsolute(value)
+                  ? { defaultPath: value }
+                  : {}),
+              });
+              if (selected.canceled || !selected.filePaths[0])
+                return { ok: false, cancelled: true };
+              return {
+                ok: true,
+                ...(await materials.scan(selected.filePaths[0])),
+              };
+            } finally {
+              choosingMaterials = false;
+            }
+          } catch (error) {
+            return { ok: false, error: error.message || "本地资料读取失败。" };
+          }
+        });
+      }
       const { createCredentialStore } = require("./model-credentials.cjs");
       const credentials = createCredentialStore(profilePath, safeStorage);
       for (const action of ["list", "save", "remove"]) {
@@ -403,6 +467,8 @@ else {
             !!report.imageSaveBridgeAvailable &&
             !!report.imageCacheBridgeAvailable &&
             !!report.credentialBridgeAvailable &&
+            !!report.materialBridgeAvailable &&
+            !!report.materialUiPassed &&
             report.buttons > 10;
           await finishSmoke(
             {
@@ -417,6 +483,9 @@ else {
               imageSaveBridgeAvailable: !!report.imageSaveBridgeAvailable,
               imageCacheBridgeAvailable: !!report.imageCacheBridgeAvailable,
               credentialBridgeAvailable: !!report.credentialBridgeAvailable,
+              materialBridgeAvailable: !!report.materialBridgeAvailable,
+              materialUiPassed: !!report.materialUiPassed,
+              materialUiError: report.materialUiError || "",
               credentialsRecoveredAfterRestart:
                 !!report.credentialsRecoveredAfterRestart,
               ...(traySmoke
