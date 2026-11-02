@@ -18,10 +18,9 @@ export type DesktopUpdateState = {
   error: string;
 };
 export type DesktopBridge = {
+  clipboard?: { writeText(text: string): Promise<{ ok: boolean }> };
   folder?: {
-    choose(
-      initialPath?: string,
-    ): Promise<{
+    choose(initialPath?: string): Promise<{
       ok: boolean;
       cancelled?: boolean;
       error?: string;

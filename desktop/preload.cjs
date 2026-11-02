@@ -2,6 +2,10 @@ const { ipcRenderer, contextBridge } = require("electron");
 contextBridge.exposeInMainWorld(
   "studioDesktop",
   Object.freeze({
+    clipboard: Object.freeze({
+      writeText: (text) =>
+        ipcRenderer.invoke("studio:clipboard:write-text", text),
+    }),
     folder: Object.freeze({
       choose: (initialPath) =>
         ipcRenderer.invoke("studio:folder:choose", initialPath),

@@ -10,6 +10,7 @@ const {
   Tray,
   autoUpdater: nativeUpdater,
   shell,
+  clipboard,
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
@@ -207,6 +208,18 @@ else {
         }
       }
       const { autoUpdater } = require("electron-updater");
+      ipcMain.handle("studio:clipboard:write-text", (event, value) => {
+        if (
+          event.sender !== mainWindow.webContents ||
+          event.senderFrame !== mainWindow.webContents.mainFrame ||
+          !isAppUrl(event.senderFrame.url) ||
+          typeof value !== "string" ||
+          value.length > 2000000
+        )
+          throw new Error("不允许的复制请求");
+        clipboard.writeText(value);
+        return { ok: true };
+      });
       const folderReader = require("./folder-reader.cjs").createFolderReader(
         profilePath,
       );

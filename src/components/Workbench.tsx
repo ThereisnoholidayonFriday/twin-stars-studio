@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
+  Copy,
   Download,
   FileText,
   FolderOpen,
@@ -19,6 +20,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Paperclip,
+  Pencil,
   Pause,
   Play,
   Plus,
@@ -179,12 +181,19 @@ export default function Workbench({
   const [uploading, setUploading] = useState(false);
   const [referenceIds, setReferenceIds] = useState<string[]>([]);
   const [documentIds, setDocumentIds] = useState<string[]>([]);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const draftBeforeEdit = useRef<{
+    text: string;
+    images: string[];
+    documents: string[];
+  } | null>(null);
   const [materialSelection, setMaterialSelection] =
     useState<MaterialSelection | null>(null);
   const referenceDocuments = project.documents.filter((document) =>
     documentIds.includes(document.id),
   );
   const [referencePickerOpen, setReferencePickerOpen] = useState(false);
+  const [projectImagesOpen, setProjectImagesOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const referenceAssets = referenceIds.flatMap((id) => {
     const asset = project.assets.find((a) => a.id === id);
@@ -225,8 +234,11 @@ export default function Workbench({
   useEffect(() => {
     setReferenceIds([]);
     setDocumentIds([]);
+    setEditingMessageId(null);
+    draftBeforeEdit.current = null;
     setMaterialSelection(null);
     setReferencePickerOpen(false);
+    setProjectImagesOpen(false);
     setDragging(false);
   }, [project.id]);
 
@@ -558,12 +570,76 @@ export default function Workbench({
     }
   }
 
+  async function copyMessage(entry: Message) {
+    try {
+      if (window.studioDesktop?.clipboard) {
+        const result = await window.studioDesktop.clipboard.writeText(
+          entry.text,
+        );
+        if (!result.ok) throw new Error("复制失败");
+      } else await navigator.clipboard.writeText(entry.text);
+      onNotify("已复制");
+    } catch {
+      onNotify("复制失败，请选中文字后复制。");
+    }
+  }
+
+  function editMessage(entry: Message) {
+    if (chatBusy || uploading) return;
+    if (!draftBeforeEdit.current)
+      draftBeforeEdit.current = {
+        text: message,
+        images: [...referenceIds],
+        documents: [...documentIds],
+      };
+    setEditingMessageId(entry.id);
+    setMessage(entry.text);
+    setReferenceIds(
+      (entry.assetIds || []).filter((id) =>
+        project.assets.some((asset) => asset.id === id),
+      ),
+    );
+    setDocumentIds(
+      project.documents
+        .filter((document) =>
+          entry.attachments?.includes(document.relativePath || document.name),
+        )
+        .map((document) => document.id),
+    );
+    setMention(null);
+    requestAnimationFrame(() => {
+      chatInputRef.current?.focus();
+      chatInputRef.current?.setSelectionRange(
+        entry.text.length,
+        entry.text.length,
+      );
+      chatInputRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    });
+  }
+
+  function cancelMessageEdit() {
+    const draft = draftBeforeEdit.current;
+    if (draft) {
+      setMessage(draft.text);
+      setReferenceIds(draft.images);
+      setDocumentIds(draft.documents);
+    }
+    setEditingMessageId(null);
+    draftBeforeEdit.current = null;
+    setMention(null);
+  }
+
   async function sendMessage() {
     const text = message.trim();
     if (!text || chatAbort.current || uploading) return;
     const folder = localFolderPath(text);
     if (folder) {
       await linkFolder(folder);
+      setEditingMessageId(null);
+      draftBeforeEdit.current = null;
       return;
     }
     try {
@@ -640,6 +716,8 @@ export default function Workbench({
     }));
     patch({ messages: [...active.messages, user, ...responses] });
     setMessage("");
+    setEditingMessageId(null);
+    draftBeforeEdit.current = null;
     setMention(null);
     const controller = new AbortController();
     chatAbort.current = controller;
@@ -1171,14 +1249,56 @@ export default function Workbench({
                     {a}
                   </span>
                 ))}
+                {user && (
+                  <div className="wb-user-message-actions">
+                    <time dateTime={entry.time} title={entry.time}>
+                      {displayMessageTime(entry.time)}
+                    </time>
+                    <button
+                      type="button"
+                      title="复制"
+                      aria-label="复制消息"
+                      onClick={() => void copyMessage(entry)}
+                    >
+                      <Copy size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      title="编辑并重新发送"
+                      aria-label="编辑消息"
+                      disabled={chatBusy || uploading}
+                      onClick={() => editMessage(entry)}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
           {project.assets.length > 0 && (
-            <section className="wb-chat-gallery">
+            <section
+              className="wb-chat-gallery wb-project-gallery"
+              aria-label="项目图片"
+            >
               <header>
-                <Images size={14} />
-                <span>项目图片 · {project.assets.length}</span>
+                <button
+                  type="button"
+                  className="wb-project-gallery-toggle"
+                  aria-expanded={projectImagesOpen}
+                  aria-label={
+                    projectImagesOpen ? "收起项目图片" : "展开项目图片"
+                  }
+                  onClick={() => setProjectImagesOpen((open) => !open)}
+                >
+                  <Images size={14} />
+                  <span>项目图片 · {project.assets.length}</span>
+                  {projectImagesOpen ? (
+                    <ChevronDown size={12} />
+                  ) : (
+                    <ChevronRight size={12} />
+                  )}
+                </button>
                 <button
                   onClick={() => {
                     setTab("review");
@@ -1189,44 +1309,46 @@ export default function Workbench({
                   <ChevronRight size={12} />
                 </button>
               </header>
-              <div>
-                {project.assets.slice(-6).map((asset) => (
-                  <article
-                    key={asset.id}
-                    draggable
-                    onDragStart={(event) =>
-                      event.dataTransfer.setData(
-                        "application/x-twin-asset",
-                        asset.id,
-                      )
-                    }
-                  >
-                    <button onClick={() => onEdit(asset)}>
-                      <img src={asset.url} alt={asset.name} />
-                    </button>
-                    <footer>
-                      <span>{asset.name}</span>
-                      <button
-                        className="wb-reference-button"
-                        disabled={chatBusy || uploading}
-                        onClick={() => referenceImage(asset)}
-                        aria-label={`引用${asset.name}`}
-                        title="引用图片继续对话或修改"
-                      >
-                        <ImagePlus size={13} />
-                        引用
+              {projectImagesOpen && (
+                <div>
+                  {project.assets.slice(-6).map((asset) => (
+                    <article
+                      key={asset.id}
+                      draggable
+                      onDragStart={(event) =>
+                        event.dataTransfer.setData(
+                          "application/x-twin-asset",
+                          asset.id,
+                        )
+                      }
+                    >
+                      <button onClick={() => onEdit(asset)}>
+                        <img src={asset.url} alt={asset.name} />
                       </button>
-                      <button
-                        title="新建画布副本继续修改"
-                        aria-label={`将${asset.name}送入新画布项目`}
-                        onClick={() => onCanvas(asset)}
-                      >
-                        <Grid2X2 size={13} />
-                      </button>
-                    </footer>
-                  </article>
-                ))}
-              </div>
+                      <footer>
+                        <span>{asset.name}</span>
+                        <button
+                          className="wb-reference-button"
+                          disabled={chatBusy || uploading}
+                          onClick={() => referenceImage(asset)}
+                          aria-label={`引用${asset.name}`}
+                          title="引用图片继续对话或修改"
+                        >
+                          <ImagePlus size={13} />
+                          引用
+                        </button>
+                        <button
+                          title="新建画布副本继续修改"
+                          aria-label={`将${asset.name}送入新画布项目`}
+                          onClick={() => onCanvas(asset)}
+                        >
+                          <Grid2X2 size={13} />
+                        </button>
+                      </footer>
+                    </article>
+                  ))}
+                </div>
+              )}
             </section>
           )}
           <div ref={messagesEnd} />
@@ -1476,6 +1598,18 @@ export default function Workbench({
                   </button>
                 ))}
                 {!mentionItems.length && <p>没有匹配的身份或模型</p>}
+              </div>
+            )}
+            {editingMessageId && (
+              <div className="wb-edit-message-banner">
+                <span>编辑后作为新消息发送</span>
+                <button
+                  type="button"
+                  onClick={cancelMessageEdit}
+                  disabled={chatBusy || uploading}
+                >
+                  取消
+                </button>
               </div>
             )}
             <textarea

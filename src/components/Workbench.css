@@ -3040,6 +3040,45 @@
 .wb-conversation .wb-user-message .wb-message-who {
   display: none;
 }
+.wb-user-message-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  color: #999;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.wb-user-message-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 4px;
+  border-radius: 5px;
+  color: #999;
+}
+.wb-user-message-actions button:hover:not(:disabled) {
+  color: #444;
+  background: #eee;
+}
+.wb-user-message-actions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.wb-edit-message-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 8px;
+  font-size: 11px;
+  color: #888;
+}
+.wb-edit-message-banner button {
+  color: #555;
+}
 .wb-conversation .wb-user-message .wb-message-text {
   border-radius: 16px;
   background: #f4f4f4;
@@ -3417,4 +3456,32 @@
   max-height: 140px;
   overflow: auto;
   white-space: pre-wrap;
+}
+
+.wb-project-gallery {
+  margin: 10px 0;
+  padding: 0;
+}
+.wb-project-gallery > header {
+  margin-bottom: 6px;
+}
+.wb-project-gallery > header .wb-project-gallery-toggle {
+  margin-left: 0;
+  gap: 6px;
+  min-height: 28px;
+}
+.wb-project-gallery > div {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.wb-project-gallery article {
+  flex: 0 0 150px;
+}
+.wb-project-gallery img {
+  height: 76px;
+}
+.wb-project-gallery article footer {
+  padding: 5px;
 }
