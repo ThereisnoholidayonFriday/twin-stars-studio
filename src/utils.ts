@@ -587,6 +587,8 @@ export function validateImportedProject(data: unknown): Project {
   return {
     ...p,
     id: uid("project"),
+    // Imported project files cannot authorize automatic paid execution.
+    maxWorkflow: undefined,
     documents,
     ...(brandDocuments ? { brandDocuments } : {}),
     ...(researchDocuments ? { researchDocuments } : {}),

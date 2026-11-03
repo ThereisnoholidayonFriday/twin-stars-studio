@@ -1,4 +1,5 @@
 import { editedSetVersion } from "./designSets";
+import { useMaxWorkflow } from "./useMaxWorkflow";
 import { restoreModelKeys } from "./modelApi";
 import {
   useCallback,
@@ -124,6 +125,7 @@ export default function App() {
 function Studio() {
   const [workbenchPanelProjectId, setWorkbenchPanelProjectId] = useState("");
   const [state, setState] = useState<StudioState | null>(null);
+  useMaxWorkflow(state, setState);
   const [saveStatus, setSaveStatus] = useState("正在加载");
   const [toast, setToast] = useState("");
   const [newTask, setNewTask] = useState<Project["category"] | null>(null);
@@ -1220,7 +1222,7 @@ function NewProject({
 }) {
   const [category, setCategory] = useState(initial);
   const [name, setName] = useState("");
-  const [platform, setPlatform] = useState("天猫");
+  const [platform, setPlatform] = useState("亚马逊");
   const [demo, setDemo] = useState(false);
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
@@ -1303,7 +1305,7 @@ function NewProject({
             <option>淘宝</option>
             <option>京东</option>
             <option>抖音电商</option>
-            <option>Amazon</option>
+            <option value="亚马逊">亚马逊 Amazon</option>
             <option>独立站</option>
             <option>自定义</option>
           </select>

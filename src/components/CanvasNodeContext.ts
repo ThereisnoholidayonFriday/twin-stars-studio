@@ -13,6 +13,7 @@ export const NodeContext = createContext<{
   patch?: (id: string, data: Partial<CanvasNodeData>) => void;
   importForNode?: (id: string, files: File[]) => void;
   chooseReferences?: (id: string) => void;
+  removeReference?: (id: string, referenceId: string) => void;
   translate?: (id: string, language: string) => void;
   detail?: () => void;
   models?: ModelConfig[];

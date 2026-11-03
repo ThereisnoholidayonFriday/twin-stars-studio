@@ -114,6 +114,7 @@ export function createProjectCopy(
   const id = options.idFactory ?? uid;
   const timestamp = options.timestamp ?? now();
   const copy = structuredClone(source);
+  delete copy.maxWorkflow;
   const assetIds = new Map(copy.assets.map((a) => [a.id, id("asset")]));
   copy.assets = copy.assets.map((asset) => ({
     ...asset,

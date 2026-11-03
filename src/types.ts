@@ -121,6 +121,7 @@ export type CanvasNodeData = {
   [key: string]: unknown;
 };
 export type Project = {
+  maxWorkflow?: import("./maxWorkflow").MaxWorkflow;
   linkedFolder?: import("./folderAgent").LinkedFolder;
   folderMemories?: Record<string, import("./folderAgent").FolderMemory>;
   canvasChat?: import("./canvasAssistant").CanvasChatMessage[];

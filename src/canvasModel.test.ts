@@ -37,6 +37,36 @@ const imageInput: CanvasModelInput = {
   model: { ...input.model, category: "image", capabilities: ["image", "edit"] },
 };
 const signal = () => new AbortController().signal;
+it("angle reference sends actual pixels and returns a reusable angle prompt", async () => {
+  const fetcher = mock({
+    ok: true,
+    text: "机位略低于主体，侧前方仰拍，保留顶部可见轮廓。",
+    elapsedMs: 20,
+  });
+  const result = await requestCanvasModel(
+    {
+      ...input,
+      operation: "angle-reference",
+      prompt: "",
+      language: "简体中文",
+    },
+    signal(),
+  );
+  expect(result.ok).toBe(true);
+  expect(result.text).toContain("机位");
+  expect(JSON.stringify(body(fetcher))).toContain(png);
+  expect(
+    canvasModelPrompt({ ...input, operation: "angle-reference" }),
+  ).toContain("不要把透视推测说成精确焦距或角度");
+  expect(
+    (
+      await requestCanvasModel(
+        { ...input, operation: "angle-reference", references: [] },
+        signal(),
+      )
+    ).ok,
+  ).toBe(false);
+});
 afterEach(() => vi.unstubAllGlobals());
 function mock(...results: Record<string, unknown>[]) {
   const fetcher = vi.fn(

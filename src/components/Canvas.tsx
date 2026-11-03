@@ -230,6 +230,66 @@ export function nodeWorldPosition(node: StudioNode, nodes: StudioNode[]) {
   }
   return position;
 }
+
+/** Detach one input; flatten a shared group/batch only on this target's edge. */
+export function removeInputReference(
+  nodes: StudioNode[],
+  edges: Edge[],
+  targetId: string,
+  referenceId: string,
+) {
+  let remaining = edges.filter((edge) => edge.target !== targetId);
+  for (const edge of edges.filter((item) => item.target === targetId)) {
+    const sources = resolveOperationSources(
+      nodes,
+      [...edges.filter((item) => item.target !== targetId), edge],
+      targetId,
+    );
+    const images = expandImageSources(nodes, sources);
+    if (!images.some((image) => image.id === referenceId)) {
+      remaining.push(edge);
+      continue;
+    }
+    const replacements = [
+      ...sources.filter(
+        (source) => source.data.kind !== "group" && !source.data.url,
+      ),
+      ...images,
+    ].filter((source) => source.id !== referenceId);
+    for (const source of replacements)
+      if (
+        !remaining.some(
+          (item) => item.source === source.id && item.target === targetId,
+        )
+      )
+        remaining.push({
+          ...edge,
+          id: `${edge.id}-reference-${source.id}`,
+          source: source.id,
+          sourceHandle: null,
+        });
+  }
+  const next = nodes.map((node) =>
+    node.id !== targetId
+      ? node
+      : {
+          ...node,
+          data: {
+            ...node.data,
+            ...(node.data.primaryReferenceId === referenceId
+              ? { primaryReferenceId: undefined }
+              : {}),
+            ...(referenceId === targetId
+              ? { url: undefined, assetId: undefined }
+              : {}),
+          },
+        },
+  );
+  return {
+    nodes: invalidateResults(next, remaining, [targetId]),
+    edges: remaining,
+  };
+}
 export function groupDescendants(nodes: StudioNode[], roots: Iterable<string>) {
   const found = new Set(roots);
   let changed = true;
@@ -1232,7 +1292,14 @@ function CanvasWorkspace({
       );
       return false;
     }
-    if (!["generate", "prompt-reverse", "prompt-edit"].includes(operationId)) {
+    if (
+      ![
+        "generate",
+        "prompt-reverse",
+        "angle-reference",
+        "prompt-edit",
+      ].includes(operationId)
+    ) {
       throw new Error(
         `${definition.label}的模型执行尚未接入，未发送请求。可在图片生成节点连接参考图并输入改图要求。`,
       );
@@ -1246,7 +1313,7 @@ function CanvasWorkspace({
             m.status !== "demo" &&
             !!m.baseUrl &&
             modelIsImage(m) === imageOutput &&
-            (operationId !== "prompt-reverse" ||
+            (!["prompt-reverse", "angle-reference"].includes(operationId) ||
               m.capabilities.includes("vision")),
         );
     if (!model)
@@ -1454,9 +1521,11 @@ function CanvasWorkspace({
                 ...metadata,
                 kind: "prompt",
                 label:
-                  operationId === "prompt-reverse"
-                    ? "反推提示词"
-                    : "修改后的提示词",
+                  operationId === "angle-reference"
+                    ? "角度提示词"
+                    : operationId === "prompt-reverse"
+                      ? "反推提示词"
+                      : "修改后的提示词",
                 prompt: reply.text,
                 language: node.data.language,
               },
@@ -1609,6 +1678,50 @@ function CanvasWorkspace({
       }
     }
   };
+  useEffect(() => {
+    if (runBusy) return;
+    const timer = setTimeout(() => {
+      if (activeRun.current) return;
+      for (const node of projectRef.current.nodes) {
+        if (
+          inferOperation(node.data) !== "angle-reference" ||
+          node.data.kind !== "generate"
+        )
+          continue;
+        const input = getInputs(node);
+        if (!input.imageNodes.length || input.pendingSources.length) continue;
+        const model = node.data.modelId
+          ? models.find((m) => m.id === node.data.modelId)
+          : selectCanvasModel(models, "angle-reference");
+        if (
+          !model ||
+          model.status === "demo" ||
+          !model.baseUrl ||
+          !model.modelId ||
+          !model.capabilities.includes("vision") ||
+          modelIsImage(model)
+        )
+          continue;
+        const sourceKey = JSON.stringify([
+          model.id,
+          node.data.prompt,
+          node.data.params,
+          node.data.language,
+          input.imageNodes.map((n) => [n.id, n.data.assetId, n.data.url]),
+        ]);
+        let hash = 2166136261;
+        for (let i = 0; i < sourceKey.length; i++)
+          hash = Math.imul(hash ^ sourceKey.charCodeAt(i), 16777619);
+        const key = (hash >>> 0).toString(16);
+        if (node.data.angleReadKey === key) continue;
+        // Record the input before dispatch so failures/restarts do not repeatedly charge.
+        patchById(node.id, { angleReadKey: key });
+        void runNode(node.id);
+        break;
+      }
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [project.nodes, project.edges, project.id, models, runBusy]);
   const saveNodeImage = async (id: string) => {
     const p = projectRef.current;
     const node = p.nodes.find((n) => n.id === id);
@@ -3034,6 +3147,19 @@ function CanvasWorkspace({
               runStates,
               importForNode: (id, files) => void importImages(files, id),
               chooseReferences: openReferences,
+              removeReference: (id, referenceId) => {
+                if (runBusy) return;
+                const p = projectRef.current;
+                history();
+                const patch = removeInputReference(
+                  p.nodes,
+                  p.edges,
+                  id,
+                  referenceId,
+                );
+                projectRef.current = { ...p, ...patch };
+                onChange(patch);
+              },
               translate: (id, language) => createTranslation(id, language),
               detail: onDetail,
             }}
@@ -4176,6 +4302,7 @@ function CanvasWorkspace({
                                 : [
                                       "generate",
                                       "prompt-reverse",
+                                      "angle-reference",
                                       "prompt-edit",
                                     ].includes(op.id)
                                   ? "AI"

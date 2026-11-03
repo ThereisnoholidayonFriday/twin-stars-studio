@@ -67,7 +67,7 @@ export function makeProject(
     category,
     updatedAt: now(),
     cover: "/images/chair.jpg",
-    platform: "天猫",
+    platform: demo ? "天猫" : "亚马逊",
     brand: demo ? "LOOM" : "",
     language: "简体中文",
     grade: "A",

@@ -49,6 +49,7 @@ import "./Workbench.css";
 import LocalFiles from "./LocalFiles";
 import DesignSetsPanel from "./DesignSetsPanel";
 import ResearchPanel from "./ResearchPanel";
+import MaxWorkflowPanel from "./MaxWorkflowPanel";
 import { tickDesignQueue, projectSets } from "../designSets";
 import { projectChatActors } from "../projectChat";
 import { formatLatency, type ChatInput } from "../modelApi";
@@ -250,7 +251,12 @@ export default function Workbench({
   }, [project.messages.length]);
   useEffect(() => {
     const timer = setInterval(() => {
-      const update = tickDesignQueue(projectRef.current);
+      const current = projectRef.current;
+      const update =
+        !current.maxWorkflow &&
+        current.assets.some((asset) => asset.origin === "demo")
+          ? tickDesignQueue(current)
+          : null;
       if (update) patch(update);
     }, 900);
     return () => clearInterval(timer);
@@ -274,7 +280,7 @@ export default function Workbench({
   const go = (stage: Stage) => {
     setTab(stage);
     setRightCollapsed(false);
-    patch({ stage });
+    if (!projectRef.current.maxWorkflow) patch({ stage });
   };
   const currentPersona =
     personas.find((p) => p.id === selectedPersona) ??
@@ -386,6 +392,13 @@ export default function Workbench({
   );
   const requirements = project.requirements;
   const isStageConfirmed = (stage: Stage) => {
+    const flow = project.maxWorkflow;
+    if (flow)
+      return (
+        flow.status === "complete" ||
+        stages.findIndex((s) => s.id === stage) <
+          stages.findIndex((s) => s.id === flow.phase)
+      );
     if (stage === "intake")
       return requirements.length > 0 && requirements.every((r) => r.confirmed);
     if (stage === "directions")
@@ -863,7 +876,7 @@ export default function Workbench({
     });
     setOptionsOpen(false);
     addMessage(
-      "已确认本项目的等级、生成模型、样图方式、移动端及源文件选项。模型连接仍为演示配置，不会产生真实调用或费用。",
+      "已确认本项目的等级、生成模型、样图方式、移动端及源文件选项。自动流程将使用这些设置调用已配置的模型。",
       "system",
     );
     onNotify("项目选项已确认并保存");
@@ -977,7 +990,7 @@ export default function Workbench({
               "请阅读这些资料，按文件说明产品信息、图片设计要求和需要确认的问题。",
             );
             addMessage(
-              `已将 ${documents.length} 份原文件保存到本机，提取 ${assets.length} 张阅读图片。引用已显示在输入框中，点击发送才调用模型。${assets.length > 128 ? "本轮只引用前 128 张图片，其余图片保留在项目图库，请分轮读取。" : ""}${warnings.length ? "\n读取提示：\n" + warnings.join("\n") : ""}`,
+              `已将 ${documents.length} 份原文件保存到本机，提取 ${assets.length} 张阅读图片。引用已显示在输入框中，Max 自动流程会依据这些资料继续执行。${assets.length > 128 ? "本轮只引用前 128 张图片，其余图片保留在项目图库，请分轮读取。" : ""}${warnings.length ? "\n读取提示：\n" + warnings.join("\n") : ""}`,
               "system",
             );
           }}
@@ -1029,6 +1042,7 @@ export default function Workbench({
             </button>
           </div>
         </div>
+        <MaxWorkflowPanel project={project} onChange={patch} compact />
         <div className="wb-project-models">
           <span className="wb-collaboration-label">项目成员</span>
           {(project.participantModelIds || [])
@@ -1861,6 +1875,9 @@ export default function Workbench({
               ))}
             </nav>
             <div className="wb-workspace-scroll">
+              {tab !== "intake" && project.maxWorkflow && (
+                <MaxWorkflowPanel project={project} onChange={patch} />
+              )}
               {tab === "intake" && (
                 <>
                   <LocalFiles
@@ -2123,29 +2140,30 @@ export default function Workbench({
                   </div>
                 </>
               )}
-              {tab === "research" && (
+              {tab === "research" && !project.maxWorkflow && (
                 <ResearchPanel
                   project={project}
                   onChange={patch}
                   onNotify={onNotify}
                 />
               )}
-              {(tab === "directions" ||
-                tab === "samples" ||
-                tab === "production") && (
-                <DesignSetsPanel
-                  project={project}
-                  onChange={patch}
-                  onEdit={onEdit}
-                  onCanvas={onCanvas}
-                  onNotify={onNotify}
-                  section={tab}
-                  onNext={() =>
-                    go(tab === "directions" ? "samples" : "production")
-                  }
-                />
-              )}
-              {tab === "review" && (
+              {!project.maxWorkflow &&
+                (tab === "directions" ||
+                  tab === "samples" ||
+                  tab === "production") && (
+                  <DesignSetsPanel
+                    project={project}
+                    onChange={patch}
+                    onEdit={onEdit}
+                    onCanvas={onCanvas}
+                    onNotify={onNotify}
+                    section={tab}
+                    onNext={() =>
+                      go(tab === "directions" ? "samples" : "production")
+                    }
+                  />
+                )}
+              {tab === "review" && !project.maxWorkflow && (
                 <>
                   <div className="wb-section-head">
                     <div>
@@ -2293,7 +2311,7 @@ export default function Workbench({
             <footer className="wb-workspace-footer">
               <span>
                 <span className="wb-live-dot" />
-                项目自动保存在此浏览器
+                项目自动保存在本机
               </span>
               <span>
                 TW / {project.grade} · V6 MAX
@@ -2377,7 +2395,7 @@ export default function Workbench({
                   <option value="">尚未配置图像模型</option>
                 )}
               </select>
-              <small>当前为配置选择演示，不向模型发送请求。</small>
+              <small>保存后自动流程使用此配置，调用费用按服务商计费。</small>
             </label>
             <label className="field">03 · 代表样图</label>
             <div className="wb-segment-options">

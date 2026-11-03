@@ -2,6 +2,7 @@ import { useContext, useRef, useState } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import {
   ArrowUp,
+  X,
   Download,
   RefreshCw,
   ChevronDown,
@@ -362,15 +363,8 @@ export default function CanvasNodeCard({
                 <div
                   className={`sn-reference-strip ${operation.id === "image-select" || operation.id === "image-collect" ? "sn-image-list" : ""}`}
                 >
-                  {refs
-                    .slice(
-                      0,
-                      operation.id === "image-select" ||
-                        operation.id === "image-collect"
-                        ? refs.length
-                        : 4,
-                    )
-                    .map((ref, index) => (
+                  {refs.map((ref, index) => (
+                    <div className="sn-reference-thumb" key={ref.id}>
                       <button
                         key={ref.id}
                         className="nodrag"
@@ -402,7 +396,21 @@ export default function CanvasNodeCard({
                           </small>
                         )}
                       </button>
-                    ))}
+                      <button
+                        className="sn-remove-ref nodrag nopan"
+                        aria-label={`移除参考图片 ${index + 1}`}
+                        title="移除引用，保留原图"
+                        disabled={actions.busy}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          actions.removeReference?.(id, ref.id);
+                        }}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ))}
                   <button
                     className="sn-add-ref nodrag"
                     aria-label="添加参考图片"
@@ -463,11 +471,13 @@ export default function CanvasNodeCard({
               placeholder={
                 operation.id === "text-join"
                   ? "追加文本（可选）…"
-                  : operation.id === "prompt-reverse"
-                    ? "输入分析重点（可选）…"
-                    : operation.id === "prompt-edit"
-                      ? "输入需要改写的提示词…"
-                      : "描述想要的画面…"
+                  : operation.id === "angle-reference"
+                    ? "补充角度要求（可选）…"
+                    : operation.id === "prompt-reverse"
+                      ? "输入分析重点（可选）…"
+                      : operation.id === "prompt-edit"
+                        ? "输入需要改写的提示词…"
+                        : "描述想要的画面…"
               }
               value={data.prompt || ""}
               onChange={(event) => patch({ prompt: event.target.value })}

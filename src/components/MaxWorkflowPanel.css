@@ -1,0 +1,71 @@
+.max-flow {
+  padding: 16px;
+  font-size: 12px;
+  color: #555;
+}
+.max-flow-compact {
+  padding: 8px 20px;
+  border-bottom: 1px solid #eee;
+}
+.max-flow-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.max-flow-bar span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.max-flow-bar b {
+  color: #333;
+}
+.max-flow-bar small {
+  color: #888;
+}
+.max-flow [role="alert"] {
+  color: #995b32;
+  margin: 8px 0 0;
+}
+.max-flow pre {
+  font: inherit;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.max-flow details {
+  margin: 10px 0;
+}
+.max-flow summary {
+  cursor: pointer;
+}
+.max-flow-note {
+  color: #999;
+  line-height: 1.7;
+}
+.max-directions {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+}
+.max-directions article,
+.max-job {
+  border: 1px solid #e4e4e4;
+  border-radius: 10px;
+  padding: 14px;
+}
+.max-job {
+  display: flex;
+  gap: 14px;
+  margin-top: 12px;
+}
+.max-job > img {
+  width: 100px;
+  height: 100px;
+  object-fit: contain;
+}
+.max-job > div {
+  min-width: 0;
+  flex: 1;
+}
