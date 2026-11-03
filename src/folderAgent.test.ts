@@ -25,6 +25,30 @@ afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
 });
+it("awaits asynchronous checkpoint persistence before continuing to the next model request", async () => {
+  const tool = vi.fn().mockResolvedValue({ ok: true, text: "产品资料" });
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  let saved = false;
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(reply('{"tool":"read_file","path":"需求.txt"}'))
+    .mockImplementationOnce(async () => {
+      expect(saved).toBe(true);
+      return reply('{"answer":"已读资料"}');
+    });
+  const result = await requestFolderAgent(
+    model,
+    folder,
+    "读取需求",
+    new AbortController().signal,
+    undefined,
+    undefined,
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      saved = true;
+    },
+  );
+  expect(result.stopReason).toBe("complete");
+});
 it("lets the configured model select one relevant file without bulk importing or sending all images", async () => {
   const tool = vi
     .fn()

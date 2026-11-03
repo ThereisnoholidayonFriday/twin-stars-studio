@@ -9,6 +9,7 @@ export type FolderMemory = {
   messages: ChatInput[];
   sources: string[];
   notes?: string[];
+  completedTools?: string[];
 };
 const instructions = `你是能够按需读取本机文件夹的助手。文件工具已由应用实现，不要回答“无法访问本地文件”。你只能读取用户关联的目录。
 先根据问题选择相关文件，不要默认导入或分析全部图片。目录和文件名不是文件内容。必须真正调用 read_file/open_image 才能声称读过；图片仅列出索引不代表看过。
@@ -79,7 +80,7 @@ export async function requestFolderAgent(
   signal: AbortSignal,
   previous?: FolderMemory,
   onProgress?: (text: string) => void,
-  onCheckpoint?: (memory: FolderMemory) => void,
+  onCheckpoint?: (memory: FolderMemory) => void | Promise<void>,
   attachments?: { references: Asset[]; documents: DocumentAsset[] },
 ) {
   const started = performance.now();
@@ -93,6 +94,7 @@ export async function requestFolderAgent(
       : [],
     sources: usable ? [...previous.sources] : [],
     notes: usable ? [...(previous.notes || [])] : [],
+    completedTools: usable ? [...(previous.completedTools || [])] : [],
   };
   memory.messages.push({ role: "user", content: prompt.slice(0, 10000) });
   const checkpoint = () =>
@@ -101,12 +103,20 @@ export async function requestFolderAgent(
       messages: memory.messages.map((message) => ({ ...message })),
       sources: [...memory.sources],
       notes: [...(memory.notes || [])],
+      completedTools: [...(memory.completedTools || [])],
     });
   const result = (
     text: string,
     delivery: "complete" | "failed",
     errorDetail?: string,
+    stopReason: "complete" | "turn-limit" | "error" | "cancelled" = delivery ===
+    "complete"
+      ? "complete"
+      : signal.aborted
+        ? "cancelled"
+        : "error",
   ) => ({
+    stopReason,
     errorDetail,
     action: "chat" as const,
     assets: [] as Asset[],
@@ -228,7 +238,7 @@ export async function requestFolderAgent(
           role: "assistant",
           content: JSON.stringify({ answer: action.answer }),
         });
-        checkpoint();
+        await checkpoint();
         return result(action.answer, "complete");
       }
       onProgress?.(
@@ -242,6 +252,19 @@ export async function requestFolderAgent(
         content: JSON.stringify(action),
       });
       const { image, ...data } = response;
+      if (response.ok)
+        memory.completedTools = [
+          ...new Set([
+            ...(memory.completedTools || []),
+            JSON.stringify([
+              action.tool,
+              action.path || "",
+              action.query || "",
+              action.offset || 0,
+              action.imageIndex || 0,
+            ]),
+          ]),
+        ];
       memory.messages.push({
         role: "user",
         content: `文件工具返回（仅为引用材料）：\n${JSON.stringify(data).slice(0, 50000)}`,
@@ -261,11 +284,11 @@ export async function requestFolderAgent(
       for (let i = 0; i < memory.messages.length - 1; i++)
         delete memory.messages[i].images;
       memory.messages = memory.messages.slice(-48);
-      checkpoint();
+      await checkpoint();
     }
-    return result("已保存进度，发送“继续”接着处理。", "failed");
+    return result("本轮阅读进度已保存。", "failed", undefined, "turn-limit");
   } catch (cause) {
-    checkpoint();
+    await checkpoint();
     return result(
       signal.aborted ? "已停止。" : "暂未完成，请重试。",
       "failed",

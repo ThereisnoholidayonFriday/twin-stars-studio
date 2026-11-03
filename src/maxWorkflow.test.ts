@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { recoverMaxWorkflow } from "./maxWorkflowRecovery";
 import { makeProject } from "./data";
 import {
   newMaxWorkflow,
@@ -10,6 +11,7 @@ import {
 } from "./maxWorkflow";
 import type { Asset, ModelConfig } from "./types";
 import { createProjectCopy } from "./projectMode";
+afterEach(() => vi.unstubAllGlobals());
 const source: Asset = {
   id: "product",
   name: "产品.png",
@@ -148,6 +150,138 @@ function fixture(
   return { deps, get: () => project, generated: () => generated, stages };
 }
 describe("Max autonomous execution", () => {
+  it("continues the real folder reader beyond two 24-step boundaries, then completes downstream stages", async () => {
+    const f = fixture();
+    f.get().linkedFolder = {
+      id: "root",
+      path: "D:/fixture",
+      name: "large-project",
+    };
+    const tool = vi.fn(async () => ({
+      ok: true,
+      text: "文件中的真实需求",
+      images: [],
+    }));
+    vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls++;
+        const text =
+          calls <= 50
+            ? JSON.stringify({
+                tool: "read_file",
+                path: `需求-${calls}.txt`,
+                note: `已读取需求-${calls}.txt`,
+              })
+            : JSON.stringify({
+                answer:
+                  "已按文件读取完整图需与产品身份依据，可以进入视觉规划。",
+              });
+        return new Response(
+          JSON.stringify({ data: { ok: true, text, elapsedMs: 1 } }),
+        );
+      }),
+    );
+    await runMaxWorkflow(f.deps, new AbortController().signal);
+    expect(f.get().maxWorkflow?.error).toBeUndefined();
+    expect(f.get().maxWorkflow?.status).toBe("complete");
+    expect(f.get().maxWorkflow?.readingRounds).toBe(3);
+    expect(f.get().maxWorkflow?.readingMemory?.sources).toHaveLength(50);
+    expect(f.get().maxWorkflow?.readingMemory?.completedTools).toHaveLength(50);
+    expect(tool).toHaveBeenCalledTimes(50);
+    expect(
+      new Set(tool.mock.calls.map((call) => JSON.stringify(call))).size,
+    ).toBe(50);
+    expect(calls).toBe(51);
+    expect(f.generated()).toBe(4);
+  });
+  it("stops repeated identical reads rather than creating an infinite continuation loop", async () => {
+    const f = fixture();
+    f.get().linkedFolder = { id: "root", path: "D:/fixture", name: "repeat" };
+    vi.stubGlobal("window", {
+      studioDesktop: {
+        folder: { tool: vi.fn(async () => ({ ok: true, text: "same" })) },
+      },
+    });
+    const fetcher = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              ok: true,
+              text: '{"tool":"read_file","path":"same.txt"}',
+              elapsedMs: 1,
+            },
+          }),
+        ),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    await runMaxWorkflow(f.deps, new AbortController().signal);
+    expect(f.get().maxWorkflow?.error).toContain("没有新进展");
+    expect(fetcher).toHaveBeenCalledTimes(48);
+    expect(f.generated()).toBe(0);
+  });
+  it("keeps provider errors distinct from a resumable reader boundary", async () => {
+    const f = fixture();
+    f.get().linkedFolder = { id: "root", path: "D:/fixture", name: "failed" };
+    vi.stubGlobal("window", { studioDesktop: { folder: { tool: vi.fn() } } });
+    const fetcher = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: { ok: false, error: "服务商额度不足", elapsedMs: 1 },
+          }),
+        ),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    await runMaxWorkflow(f.deps, new AbortController().signal);
+    expect(f.get().maxWorkflow?.error).toBe("服务商额度不足");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("automatically recovers the reported 0.1.20 failure while preserving memory and respecting real pauses", () => {
+    const f = fixture();
+    const project = f.get();
+    project.linkedFolder = {
+      id: "root",
+      path: "D:/fixture",
+      name: "large-project",
+    };
+    project.folderMemories = {
+      vision: {
+        folderId: "root",
+        modelId: "vision",
+        messages: [],
+        sources: ["需求.txt [正文偏移 0]"],
+      },
+    };
+    project.maxWorkflow = {
+      ...project.maxWorkflow!,
+      status: "failed",
+      error: "已保存进度，发送“继续”接着处理。",
+    };
+    const next = recoverMaxWorkflow(project);
+    expect(next.maxWorkflow?.status).toBe("waiting");
+    expect(next.folderMemories).toBe(project.folderMemories);
+    expect(next.maxWorkflow?.runId).toBe(project.maxWorkflow.runId);
+    project.maxWorkflow.status = "paused";
+    expect(recoverMaxWorkflow(project)).toBe(project);
+    project.maxWorkflow.status = "running";
+    project.maxWorkflow.jobs = [
+      {
+        id: "pending",
+        itemId: "A1",
+        directionId: "D1",
+        role: "sample",
+        status: "reserved",
+        attempts: 1,
+      },
+    ];
+    expect(recoverMaxWorkflow(project).maxWorkflow?.status).toBe("paused");
+    project.maxWorkflow.jobs = [];
+    expect(recoverMaxWorkflow(project).maxWorkflow?.status).toBe("waiting");
+  });
   it("reads actual references, plans and advances all stages, reuses selected sample and records fresh-context reviews", async () => {
     const f = fixture();
     await runMaxWorkflow(f.deps, new AbortController().signal);

@@ -1,7 +1,7 @@
 import type { Asset, ModelConfig, Project, Stage } from "./types";
 import { modelIsImage, modelRequest } from "./modelApi";
 import { prepareModelImages } from "./modelReferences";
-import { requestFolderAgent } from "./folderAgent";
+import { requestFolderAgent, type FolderMemory } from "./folderAgent";
 import { cacheProjectImage } from "./imageDownloads";
 
 export type MaxItem = {
@@ -53,6 +53,8 @@ export type MaxWorkflow = {
   runId: string;
   inputKey: string;
   authority: string;
+  readingMemory?: FolderMemory;
+  readingRounds?: number;
   evidence?: string;
   research?: string;
   items?: MaxItem[];
@@ -363,23 +365,65 @@ export async function runMaxWorkflow(
       );
       let evidence = "";
       if (snapshot.linkedFolder) {
-        const result = await (deps.folder ?? requestFolderAgent)(
-          textModel,
-          snapshot.linkedFolder,
-          `请按需实际读取图需文档与关键产品图片，提取每张图片的用途、原始尺寸、准确文案、等级、固定要求与来源位置。检查未读页，列出缺口，不要要求用户说下一步。${context()}`,
-          signal,
-          snapshot.folderMemories?.[textModel.id],
-          undefined,
-          async (memory) => {
-            await deps.save({
+        let memory =
+          flow.readingMemory ?? snapshot.folderMemories?.[textModel.id];
+        let result: Awaited<ReturnType<typeof requestFolderAgent>>;
+        let round = flow.readingRounds ?? 0;
+        for (;;) {
+          guard();
+          const priorSources = new Set(memory?.sources ?? []);
+          const priorTools = new Set(memory?.completedTools ?? []);
+          round++;
+          let progress = `读取资料 · 第 ${round} 轮`;
+          await checkpoint({ readingRounds: round, label: progress });
+          result = await (deps.folder ?? requestFolderAgent)(
+            textModel,
+            snapshot.linkedFolder,
+            `${round > 1 ? "自动续读：从已保存的阅读记录接着处理，不要重复读取已完成文件，不等待用户确认。" : ""}请按需实际读取图需文档与关键产品图片，提取每张图片的用途、原始尺寸、准确文案、等级、固定要求与来源位置。优先获得可执行的图需和产品身份依据；不要默认逐张遍历所有素材。必要资料齐备就汇总结论，交给后续规划阶段；不要要求用户说下一步。${context()}`,
+            signal,
+            memory,
+            (text) => {
+              progress = text;
+            },
+            async (next) => {
+              memory = next;
+              await checkpoint(
+                { readingMemory: next, label: progress },
+                {
+                  folderMemories: {
+                    ...deps.getProject().folderMemories,
+                    [textModel.id]: next,
+                  },
+                },
+              );
+              guard();
+            },
+          );
+          memory = result.folderMemory;
+          await checkpoint(
+            { readingMemory: memory },
+            {
               folderMemories: {
                 ...deps.getProject().folderMemories,
                 [textModel.id]: memory,
               },
-            });
-          },
-        );
-        if (result.delivery !== "complete") throw new Error(result.text);
+            },
+          );
+          guard();
+          if (result.delivery === "complete") break;
+          if (result.stopReason !== "turn-limit")
+            throw new Error(result.errorDetail || result.text);
+          const progressed =
+            memory.sources.some((source) => !priorSources.has(source)) ||
+            (memory.completedTools ?? []).some((tool) => !priorTools.has(tool));
+          if (!progressed)
+            throw new Error(
+              "模型反复读取相同资料，本轮没有新进展。已保留阅读记录，停止重复调用。",
+            );
+          await checkpoint({
+            label: `已保存第 ${round} 轮阅读记录，正在自动续读`,
+          });
+        }
         evidence = result.text;
         const opened = result.folderMemory.sources.flatMap((source) => {
           const match = /^(.*) \[图片 (\d+)\]$/.exec(source);

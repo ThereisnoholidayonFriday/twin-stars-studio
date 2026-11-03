@@ -8,6 +8,7 @@ import {
   runMaxWorkflow,
 } from "./maxWorkflow";
 import { saveWorkspace } from "./storage";
+import { recoverMaxWorkflow } from "./maxWorkflowRecovery";
 
 /** Owned by the application, so navigation/minimizing does not stop the queue. */
 export function useMaxWorkflow(
@@ -27,19 +28,7 @@ export function useMaxWorkflow(
       (current) =>
         current && {
           ...current,
-          projects: current.projects.map((project) =>
-            project.maxWorkflow?.status === "running"
-              ? {
-                  ...project,
-                  maxWorkflow: {
-                    ...project.maxWorkflow,
-                    status: "paused",
-                    label: "上次运行中断，进度已保留",
-                    error: "恢复前请核对未完成生成请求，避免重复扣费。",
-                  },
-                }
-              : project,
-          ),
+          projects: current.projects.map(recoverMaxWorkflow),
         },
     );
   }, [state, setState]);
@@ -50,6 +39,7 @@ export function useMaxWorkflow(
     const flow = project?.maxWorkflow;
     if (
       !project ||
+      recoverMaxWorkflow(project) !== project ||
       !flow?.enabled ||
       flow.status !== "failed" ||
       flow.inputKey === maxInputKey(project) ||
