@@ -58,6 +58,29 @@ export async function modelServiceError(response) {
     category = "parameters";
     message =
       "服务商拒绝请求参数，请检查模型能力、接口协议、图片尺寸与参考图格式";
+    // Map known field names to our own explanations, never print provider
+    // messages, which may echo credentials, prompts or image data.
+    const detail = [
+      data?.error?.param,
+      data?.error?.message,
+      data?.message,
+      code,
+    ]
+      .filter((value) => typeof value === "string")
+      .join(" ")
+      .slice(0, 4096)
+      .toLowerCase();
+    if (/aspect[_ ]?ratio|宽高比|画幅比例/.test(detail))
+      message = "服务商拒绝当前画幅比例，请核对该模型支持的比例";
+    else if (/image[_ ]?size|resolution|\bsize\b|分辨率/.test(detail))
+      message =
+        "服务商拒绝图片尺寸或清晰度，请核对 1K／2K／4K 与模型版本是否匹配";
+    else if (/image\[\]|image_url|base64|mime|\bimage\b|参考图/.test(detail))
+      message =
+        "服务商拒绝参考图片参数，请检查图片服务适配、图片格式与参考图数量";
+    else if (/\bmodel\b|模型/.test(detail))
+      message =
+        "服务商拒绝当前模型，请检查实际模型 ID、接口协议与该账户的模型权限";
   } else if (status === 408 || status === 504) {
     category = "provider_timeout";
     message =

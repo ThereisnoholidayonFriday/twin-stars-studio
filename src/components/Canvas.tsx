@@ -75,7 +75,7 @@ import {
   imageTargetLabel,
   type ImageOutputTarget,
 } from "../imageOutputCheck";
-import { formatLatency, modelIsImage } from "../modelApi";
+import { formatLatency, modelIsImage, usesApilioBanana } from "../modelApi";
 import { saveOriginalImage, cacheProjectImage } from "../imageDownloads";
 import { isLegacyCanvasPreview } from "../canvasLegacy";
 import type { Asset, CanvasNodeData, CanvasProps } from "../types";
@@ -1380,6 +1380,7 @@ function CanvasWorkspace({
           : "2K",
       nativeTier:
         (model.protocol === "gemini" ||
+          usesApilioBanana(model) ||
           model.imageAdapter === "evolink-gemini" ||
           model.imageAdapter === "evolink-gpt") &&
         !["custom", "original", "prompt-pixels"].includes(actualSize.source),

@@ -6,6 +6,7 @@ import {
   formatLatency,
   modelFingerprint,
   modelIsImage,
+  usesApilioBanana,
   modelRequest,
   protocolLabels,
   type ModelResult,
@@ -271,7 +272,14 @@ export function ModelProtocolFields({
               EvoLink · Banana / Gemini 图像
             </option>
             <option value="evolink-gpt">EvoLink · GPT Image</option>
+            <option value="apilio-banana">Apilio · Banana 图像</option>
           </select>
+          {usesApilioBanana(model) && (
+            <small>
+              Apilio 的 Banana 图片请求自动适配比例、清晰度和多张参考图。 Banana
+              2.1 会按所选 1K／2K／4K 使用对应模型版本；其他模型保留原模型 ID。
+            </small>
+          )}
           {model.imageAdapter?.startsWith("evolink-") && (
             <small>
               使用官方 api.evolink.ai 地址及该服务的实际模型

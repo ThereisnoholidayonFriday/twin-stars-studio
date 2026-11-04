@@ -18,6 +18,7 @@ files:
   - server/modelServiceError.mjs
   - server/modelImages.mjs
   - server/evolinkImages.mjs
+  - server/apilioImages.mjs
   - package.json
 extraMetadata:
   main: desktop/main.cjs

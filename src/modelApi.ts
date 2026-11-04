@@ -176,6 +176,21 @@ export function modelIsImage(model: ModelConfig) {
       model.capabilities.some((c) => ["image", "edit", "mask"].includes(c)))
   );
 }
+export function usesApilioBanana(model: ModelConfig) {
+  if (model.imageAdapter === "apilio-banana") return true;
+  try {
+    return (
+      (!model.imageAdapter || model.imageAdapter === "standard") &&
+      (model.protocol || "openai") === "openai" &&
+      new URL(model.baseUrl).hostname === "api.apilio.ai" &&
+      /^(?:gemini-nano-banana|nano-banana|gemini-[\w.-]*image)[\w.-]*$/i.test(
+        model.modelId.trim(),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
 export async function modelRequest(
   model: ModelConfig,
   action: ModelAction,

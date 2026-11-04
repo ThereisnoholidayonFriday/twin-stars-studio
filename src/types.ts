@@ -208,7 +208,8 @@ export type DesignSet = {
   styleConfirmed: boolean;
 };
 export type ModelConfig = {
-  imageAdapter?: "standard" | "evolink-gemini" | "evolink-gpt";
+  imageAdapter?:
+    "standard" | "evolink-gemini" | "evolink-gpt" | "apilio-banana";
   protocol?: "openai" | "responses" | "anthropic" | "gemini";
   /** Legacy saved setting; model calls now wait until completion or explicit stop. */
   timeoutSeconds?: number;

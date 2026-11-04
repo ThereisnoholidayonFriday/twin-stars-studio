@@ -1,5 +1,6 @@
 import { modelServiceError } from "./modelServiceError.mjs";
 import { modelFetch } from "./modelFetch.mjs";
+import { isApilioBanana, apilioBananaPayload } from "./apilioImages.mjs";
 import {
   MODEL_BODY_LIMIT,
   parseImages,
@@ -142,7 +143,7 @@ export function buildModelRequest(input) {
     if (
       image &&
       config.imageAdapter &&
-      !["standard", "evolink-gemini", "evolink-gpt"].includes(
+      !["standard", "evolink-gemini", "evolink-gpt", "apilio-banana"].includes(
         config.imageAdapter,
       )
     )
@@ -247,7 +248,25 @@ export function buildModelRequest(input) {
                   ];
           return { role: m.role, content };
         });
-    if (protocol === "gemini") {
+    if (isApilioBanana(input)) {
+      if (config.imagePath && config.imagePath !== "/images/generations")
+        fail(
+          "Apilio Banana 适配使用 /images/generations，请清空自定义图片生成路径。",
+        );
+      url = route(base, "", "/images/generations");
+      body = apilioBananaPayload(
+        input,
+        references,
+        geminiImageConfig(input) || {
+          aspectRatio: "1:1",
+          imageSize: /-4k$/i.test(model)
+            ? "4K"
+            : /-2k$/i.test(model)
+              ? "2K"
+              : "1K",
+        },
+      );
+    } else if (protocol === "gemini") {
       if (!/^[a-zA-Z0-9._-]+$/.test(model.replace(/^models\//, "")))
         fail("Gemini 模型 ID 格式不正确");
       url = route(
