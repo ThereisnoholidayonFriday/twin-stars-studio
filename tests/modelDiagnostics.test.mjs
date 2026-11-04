@@ -1,6 +1,6 @@
 import { it, expect, vi } from "vitest";
 import { forwardModel, buildModelRequest } from "../server/modelBridge.mjs";
-import { describeModelRequest } from "../server/modelDiagnostics.mjs";
+import { describeModelRequest, describeModelResponse } from "../server/modelDiagnostics.mjs";
 const image =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7L8AAAAASUVORK5CYII=";
 const input = {
@@ -16,6 +16,30 @@ const input = {
     protocol: "openai",
   },
 };
+it("captures HTTP 200 empty responses and business errors without logging bodies", async () => {
+  const result = await forwardModel(input, async () => new Response(JSON.stringify({
+    data: [], message: `no output ${input.prompt} ${input.token}`,
+    revised_prompt: input.prompt, image,
+  }), { headers: { "x-request-id": "empty-200" } }));
+  expect(result.ok).toBe(false);
+  expect(result.httpStatus).toBe(502); // local parsing status is distinct from upstream HTTP.
+  expect(result.providerDetail).toContain("HTTP 200");
+  expect(result.providerDetail).toContain("empty-200");
+  expect(result.providerDetail).toContain("data:array(0)");
+  for (const secret of [input.prompt, input.token, image, image.split(",")[1]])
+    expect(result.providerDetail).not.toContain(secret);
+});
+it("summarizes nested task failures and result shape without storing generated content", () => {
+  const detail = describeModelResponse({code: "success", data: {
+    task_id: "known-task", status: "FAILURE", fail_reason: `quota ${input.token} ${input.prompt}`,
+    data: { data: [{b64_json: image, revised_prompt: input.prompt}] },
+  }}, new Response(), input);
+  expect(detail).toContain("known-task");
+  expect(detail).toContain("FAILURE");
+  expect(detail).toContain("quota");
+  expect(detail).toContain("b64_json:string(");
+  for (const secret of [input.prompt, input.token, image]) expect(detail).not.toContain(secret);
+});
 it("records the final serialized model, parameters and ordered images without credentials or image payloads", () => {
   const request = buildModelRequest(input);
   const info = describeModelRequest(input, request);

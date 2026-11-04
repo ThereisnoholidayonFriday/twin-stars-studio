@@ -38,7 +38,9 @@ describe("Apilio Banana image contract", () => {
   });
   it("sends the screenshot's 21:9 / 2K / three references in the documented JSON fields", () => {
     const result = buildModelRequest(request());
-    expect(result.url).toBe("https://api.apilio.ai/v1/images/generations");
+    expect(result.url).toBe(
+      "https://api.apilio.ai/v1/images/generations?async=true",
+    );
     expect(JSON.parse(result.options.body)).toEqual({
       model: "gemini-nano-banana-2.1-2k",
       prompt: "三张参考图保持原顺序",

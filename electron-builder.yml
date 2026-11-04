@@ -20,6 +20,7 @@ files:
   - server/evolinkImages.mjs
   - server/apilioImages.mjs
   - server/modelDiagnostics.mjs
+  - server/modelImageResult.mjs
   - package.json
 extraMetadata:
   main: desktop/main.cjs

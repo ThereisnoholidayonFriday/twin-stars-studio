@@ -1,7 +1,15 @@
 import { modelServiceError } from "./modelServiceError.mjs";
 import { modelFetch } from "./modelFetch.mjs";
-import { describeModelRequest } from "./modelDiagnostics.mjs";
-import { isApilioBanana, apilioBananaPayload } from "./apilioImages.mjs";
+import {
+  describeModelRequest,
+  describeModelResponse,
+} from "./modelDiagnostics.mjs";
+import {
+  isApilioBanana,
+  apilioBananaPayload,
+  runApilioImage,
+} from "./apilioImages.mjs";
+import { normalizeImageResult } from "./modelImageResult.mjs";
 import {
   MODEL_BODY_LIMIT,
   parseImages,
@@ -254,7 +262,7 @@ export function buildModelRequest(input) {
         fail(
           "Apilio Banana 适配使用 /images/generations，请清空自定义图片生成路径。",
         );
-      url = route(base, "", "/images/generations");
+      url = route(base, "", "/images/generations") + "?async=true";
       body = apilioBananaPayload(
         input,
         references,
@@ -447,52 +455,8 @@ export function normalizeModelResult(data, action, protocol) {
     return { models };
   }
   const parts = data.candidates?.[0]?.content?.parts;
-  if (action === "image") {
-    const images = (
-      protocol === "gemini"
-        ? (parts || [])
-            .filter((p) => !p.thought)
-            .map((p) => p.inlineData || p.inline_data)
-            .filter(Boolean)
-            .map((p) => ({ b64_json: p.data, mime: p.mimeType || p.mime_type }))
-        : data.data || []
-    )
-      .map((item) => {
-        if (item.b64_json && /^[A-Za-z0-9+/\r\n]+={0,2}$/.test(item.b64_json)) {
-          const mime = item.mime || "image/png";
-          if (!["image/png", "image/jpeg", "image/webp"].includes(mime))
-            return null;
-          const bytes = Buffer.from(item.b64_json, "base64");
-          if (!(
-            bytes
-              .subarray(0, 8)
-              .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
-            (bytes[0] === 255 && bytes[1] === 216) ||
-            (bytes.toString("ascii", 0, 4) === "RIFF" &&
-              bytes.toString("ascii", 8, 12) === "WEBP")
-          ))
-            return null;
-          return `data:${mime};base64,${item.b64_json}`;
-        }
-        try {
-          const u = new URL(item.url);
-          if (
-            ["https:", "http:"].includes(u.protocol) &&
-            !u.username &&
-            !u.password
-          )
-            return u.href;
-        } catch {}
-        return null;
-      })
-      .filter(Boolean);
-    if (!images.length)
-      fail(
-        "请求已返回，但没有有效图片。若服务为异步生图接口，请核对任务记录；不要重复提交",
-        502,
-      );
-    return { images };
-  }
+  if (action === "image") return normalizeImageResult(data, protocol);
+
   const text =
     protocol === "anthropic"
       ? textParts(data.content)
@@ -540,6 +504,7 @@ export async function forwardModel(
 ) {
   const start = performance.now();
   let diagnostics;
+  let providerDetail;
   try {
     // Old timeoutSeconds settings deliberately do not impose a model deadline.
     const signal = externalSignal || new AbortController().signal;
@@ -547,6 +512,28 @@ export async function forwardModel(
     input = await resolveReferenceImages(input, fetcher, signal);
     const { url, options } = buildModelRequest(input);
     diagnostics = describeModelRequest(input, { url, options });
+    if (isApilioBanana(input)) {
+      const result = await runApilioImage(
+        input,
+        { url, options },
+        fetcher,
+        signal,
+        readJson,
+        normalizeImageResult,
+        (detail) => {
+          providerDetail = detail;
+        },
+        onProgress,
+      );
+      return {
+        ...result,
+        ...diagnostics,
+        providerDetail,
+        ok: true,
+        elapsedMs: Math.round(performance.now() - start),
+        checkedAt: new Date().toISOString(),
+      };
+    }
     if (isEvolinkImage(input)) {
       const result = await runEvolinkImage(
         input,
@@ -570,7 +557,9 @@ export async function forwardModel(
       if (!upstream.ok) {
         throw await modelServiceError(upstream, input);
       }
-      return { data: await readJson(upstream), status: upstream.status };
+      const data = await readJson(upstream);
+      providerDetail = describeModelResponse(data, upstream, input);
+      return { data, status: upstream.status };
     };
     if (input.action === "image") onProgress?.({ stage: "generating" });
     let { data, status } = await fetchJson(url);
@@ -606,6 +595,7 @@ export async function forwardModel(
     return {
       ...result,
       ...diagnostics,
+      providerDetail,
       ok: true,
       httpStatus: status,
       elapsedMs: Math.round(performance.now() - start),
@@ -617,7 +607,9 @@ export async function forwardModel(
     return {
       ok: false,
       ...diagnostics,
-      ...(error.providerDetail ? { providerDetail: error.providerDetail } : {}),
+      ...(error.providerDetail || providerDetail
+        ? { providerDetail: error.providerDetail || providerDetail }
+        : {}),
       httpStatus: error.status,
       errorCategory: error.category,
       elapsedMs: Math.round(performance.now() - start),

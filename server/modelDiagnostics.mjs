@@ -77,6 +77,9 @@ export function describeModelRequest(input, request) {
   const fields = form ? [...new Set(body.keys())] : Object.keys(body);
   const lines = [
     `请求地址：${request.url}`,
+    ...(new URL(request.url).searchParams.get("async") === "true"
+      ? ["执行方式：异步任务（async=true），一次提交后查询结果"]
+      : []),
     `协议：${input.config.protocol || "openai"} · ${form ? "multipart/form-data" : "application/json"}`,
     `配置模型：${input.config.modelId || "未指定"}`,
     `实际模型：${model}`,
@@ -95,7 +98,7 @@ export function describeModelRequest(input, request) {
     const match = /^data:(image\/[^;]+);base64,(.+)$/s.exec(ref);
     if (match)
       lines.push(
-        `图${index + 1}：${match[1]} · ${Buffer.from(match[2], "base64").length} 字节 · SHA256 ${createHash("sha256").update(Buffer.from(match[2], "base64")).digest("hex").slice(0, 16)}`,
+        `图${index + 1}：${match[1] === "image/unknown" ? "Base64（不含 MIME 前缀）" : match[1]} · ${Buffer.from(match[2], "base64").length} 字节 · SHA256 ${createHash("sha256").update(Buffer.from(match[2], "base64")).digest("hex").slice(0, 16)}`,
       );
   });
   if (prompt)
@@ -113,9 +116,13 @@ export function providerErrorDetail(data, response, input) {
   let message =
     typeof data?.error?.message === "string"
       ? data.error.message
-      : typeof data?.message === "string"
-        ? data.message
-        : "";
+      : typeof data?.error === "string"
+        ? data.error
+        : typeof data?.fail_reason === "string" && data.fail_reason
+          ? data.fail_reason
+          : typeof data?.message === "string"
+            ? data.message
+            : "";
   // Provider messages occasionally echo the full prompt or one of the chat messages.
   for (const text of [
     input.prompt,
@@ -147,10 +154,54 @@ export function providerErrorDetail(data, response, input) {
   );
   return [
     `服务商状态：HTTP ${response.status}`,
-    code && `服务商错误码：${code}`,
+    code && !["success", "0", "200"].includes(code) && `服务商错误码：${code}`,
     param && `被拒绝字段：${param}`,
     requestId && `服务商请求 ID：${requestId}`,
     message && `服务商说明（已脱敏）：${message}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Store structure and lengths, not response image bytes, URLs, prompts or arbitrary values. */
+export function describeModelResponse(data, response, input) {
+  const shape = (value, depth = 0) => {
+    if (value === null) return "null";
+    if (Array.isArray(value))
+      return `array(${value.length})${depth < 4 && value.length ? `[${shape(value[0], depth + 1)}]` : ""}`;
+    if (typeof value === "object") {
+      if (depth >= 5) return "object";
+      return `{${Object.entries(value)
+        .slice(0, 16)
+        .map(
+          ([key, child]) =>
+            `${/^[a-zA-Z0-9_]{1,50}$/.test(key) ? key : "[字段]"}:${shape(child, depth + 1)}`,
+        )
+        .join(",")}}`;
+    }
+    return typeof value === "string" ? `string(${value.length})` : typeof value;
+  };
+  const task =
+    data?.data && !Array.isArray(data.data) && typeof data.data === "object"
+      ? data.data
+      : data;
+  const safeTaskId =
+    typeof task?.task_id === "string" &&
+    /^[a-zA-Z0-9_-]{1,180}$/.test(task.task_id)
+      ? task.task_id
+      : undefined;
+  const status =
+    typeof task?.status === "string" && /^[A-Z_]{1,40}$/.test(task.status)
+      ? task.status
+      : undefined;
+  const detailData = task?.fail_reason
+    ? { ...data, fail_reason: task.fail_reason }
+    : data;
+  return [
+    providerErrorDetail(detailData, response, input),
+    safeTaskId && `服务商任务 ID：${redactDiagnostic(safeTaskId, input)}`,
+    status && `任务状态：${status}`,
+    `返回结构：${shape(data).slice(0, 1400)}`,
   ]
     .filter(Boolean)
     .join("\n");
