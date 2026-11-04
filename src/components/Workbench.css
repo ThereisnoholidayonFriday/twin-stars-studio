@@ -3585,3 +3585,31 @@
 .studio-shell.apple-ui .wb-composer-expanded .wb-quick-prompts {
   display: none;
 }
+.wb-link-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid #e2e6ed;
+  border-radius: 8px;
+  background: #f6f8fb;
+  color: #4e5c70;
+  font-size: 12px;
+}
+.wb-web-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  color: #718096;
+  font-size: 11px;
+}
+.studio-shell.apple-ui .wb-composer .wb-composer-header {
+  justify-content: flex-start;
+  gap: 8px;
+  padding-right: 40px;
+}
+.studio-shell.apple-ui .wb-composer .wb-folder-chip {
+  margin: 0;
+  max-width: min(240px, 45vw);
+}

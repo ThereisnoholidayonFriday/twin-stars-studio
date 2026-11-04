@@ -220,6 +220,17 @@ else {
         clipboard.writeText(value);
         return { ok: true };
       });
+      const webReader = require("./web-reader.cjs").createWebReader({ BrowserWindow, session });
+      for (const action of ["tool", "cancel"])
+        ipcMain.handle(`studio:web:${action}`, async (event, value) => {
+          if (event.sender !== mainWindow.webContents ||
+              event.senderFrame !== mainWindow.webContents.mainFrame ||
+              !isAppUrl(event.senderFrame.url)) throw new Error("不允许的网页请求");
+          try {
+            if (action === "cancel") { webReader.cancel(value); return { ok: true }; }
+            return await webReader.tool(value?.id, value?.input);
+          } catch (error) { return { ok: false, error: error.message || "网页读取失败" }; }
+        });
       const folderReader = require("./folder-reader.cjs").createFolderReader(
         profilePath,
       );

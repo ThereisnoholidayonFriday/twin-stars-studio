@@ -6,6 +6,10 @@ contextBridge.exposeInMainWorld(
       writeText: (text) =>
         ipcRenderer.invoke("studio:clipboard:write-text", text),
     }),
+    web: Object.freeze({
+      tool: (id, input) => ipcRenderer.invoke("studio:web:tool", { id, input }),
+      cancel: (id) => ipcRenderer.invoke("studio:web:cancel", id),
+    }),
     folder: Object.freeze({
       choose: (initialPath) =>
         ipcRenderer.invoke("studio:folder:choose", initialPath),

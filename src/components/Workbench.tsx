@@ -25,6 +25,7 @@ import {
   Download,
   FileText,
   FolderOpen,
+  Globe2,
   ImagePlus,
   Images,
   Grid2X2,
@@ -495,10 +496,8 @@ export default function Workbench({
       if (!mountedRef.current || activeId !== projectRef.current.id) return;
       if (result.ok && result.folder) {
         patch({ linkedFolder: result.folder, folderMemories: {} });
-        setReferenceIds([]);
-        setDocumentIds([]);
-        setMessage("");
-        addMessage(`已关联「${result.folder.name}」`, "system");
+        addMessage(`已关联「${result.folder.name}」，可直接提问，助手会按需读取文件。`, "system");
+        return true;
       } else if (!result.cancelled)
         onNotify(result.error || "关联文件夹失败。");
     } catch (cause) {
@@ -651,7 +650,7 @@ export default function Workbench({
     if (!text || chatAbort.current || uploading) return;
     const folder = localFolderPath(text);
     if (folder) {
-      await linkFolder(folder);
+      if (await linkFolder(folder)) setMessage("");
       setEditingMessageId(null);
       draftBeforeEdit.current = null;
       return;
@@ -810,7 +809,7 @@ export default function Workbench({
             .map((m) => ({
               role: (m.role === "user" ? "user" : "assistant") as
                 "user" | "assistant",
-              content: m.text.slice(0, 12000),
+              content: m.text.slice(0, 12000) + (m.assetIds?.length ? `\n该消息关联的项目图片 ID：${m.assetIds.join("、")}（需实际打开才能查看内容）` : ""),
             })),
           { role: "user", content: taskPrompt },
         ];
@@ -825,7 +824,7 @@ export default function Workbench({
             });
         };
         const result =
-          active.linkedFolder && workbenchModelAction(model) === "chat"
+          (active.linkedFolder || window.studioDesktop?.folder || window.studioDesktop?.web) && workbenchModelAction(model) === "chat"
             ? await requestFolderAgent(
                 model,
                 active.linkedFolder,
@@ -842,7 +841,7 @@ export default function Workbench({
                       },
                     });
                 },
-                { references, documents: referenceDocuments },
+                { references, documents: referenceDocuments, projectAssets: activeAssets(active), history: messages.slice(0, -1), scopeId: active.id, allowWeb: true, identity: `你的项目身份：${actor.name}，职责：${actor.role}。${persona?.tone || ""}` },
               )
             : await requestWorkbenchModel(
                 model,
@@ -1493,6 +1492,13 @@ export default function Workbench({
               </button>
             </div>
             <div className="wb-composer-header">
+              {!project.linkedFolder && (
+                <button type="button" className="wb-link-folder" disabled={chatBusy || uploading}
+                  onClick={() => void linkFolder()} title="选择一次文件夹，助手按需查找、读取文档和图片，无需逐个上传">
+                  <FolderOpen size={14} />关联文件夹
+                </button>
+              )}
+              {window.studioDesktop?.web && <span className="wb-web-ready" title="可自动搜索公开网页、读取链接和查看页面截图"><Globe2 size={13} />联网可用</span>}
               {project.linkedFolder && (
                 <details className="wb-folder-chip" aria-label="关联文件夹">
                   <summary title={project.linkedFolder.path}>
