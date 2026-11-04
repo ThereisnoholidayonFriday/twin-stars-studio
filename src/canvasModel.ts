@@ -8,6 +8,8 @@ import {
 import { modelIsImage, modelRequest } from "./modelApi";
 import { prepareModelImages } from "./modelReferences";
 import type { ModelConfig } from "./types";
+import type { Project } from "./types";
+import { buildProjectContext } from "./projectMemory";
 import type { GenerationProgress } from "./generationProgress";
 
 export function selectCanvasModel(
@@ -29,6 +31,7 @@ export function selectCanvasModel(
 }
 
 export type CanvasModelInput = {
+  project?: Project;
   operation: OperationId;
   model: ModelConfig;
   prompt: string;
@@ -68,6 +71,10 @@ export function canvasModelPrompt(input: CanvasModelInput) {
       : "";
   return [
     task,
+    input.project &&
+    !["prompt-reverse", "angle-reference"].includes(input.operation)
+      ? buildProjectContext(input.project, input.prompt, "image")
+      : "",
     `输出语言：${input.language || "简体中文"}`,
     settings,
     copy,

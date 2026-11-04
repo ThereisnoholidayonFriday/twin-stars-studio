@@ -1,3 +1,4 @@
+import { buildProjectContext } from "./projectMemory";
 import { isActiveItem } from "./lifecycle";
 import type { Asset, ModelConfig, Project, Stage } from "./types";
 import { modelIsImage, modelRequest } from "./modelApi";
@@ -94,6 +95,7 @@ export function maxInputKey(project: Project) {
     project.brandDocuments,
     project.researchDocuments,
     project.brandRules,
+    project.memory,
     project.brandGuidance,
     project.platform,
     project.language,
@@ -309,9 +311,10 @@ export async function runMaxWorkflow(
       brand: snapshot.brand,
       brandRules: snapshot.brandRules,
       brandGuidance: snapshot.brandGuidance,
-      userRequests: snapshot.messages
-        .filter((m) => m.role === "user")
-        .map((m) => m.text),
+      projectContext: buildProjectContext(
+        snapshot,
+        "产品要求 设计规范 品牌 方案",
+      ),
       existingRequirements: snapshot.requirements,
       evidence: flow.evidence,
       research: flow.research,

@@ -25,38 +25,121 @@ afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
 });
+it("uses the shared project context and fresh history instead of replaying stale model-specific conversation", async () => {
+  vi.stubGlobal("window", { studioDesktop: {} });
+  vi.mocked(modelRequest).mockResolvedValue(reply('{"answer":"按新要求继续"}'));
+  await requestFolderAgent(
+    model,
+    undefined,
+    "继续",
+    new AbortController().signal,
+    {
+      folderId: "p",
+      modelId: model.id,
+      messages: [{ role: "user", content: "旧的已删除要求" }],
+      sources: [],
+      notes: ["已读产品资料"],
+    },
+    undefined,
+    undefined,
+    {
+      references: [],
+      documents: [],
+      scopeId: "p",
+      history: [],
+      projectContext: "其他成员已确认：保留产品结构",
+    },
+  );
+  const sent = JSON.stringify(
+    vi.mocked(modelRequest).mock.calls[0][2]?.messages,
+  );
+  expect(sent).toContain("其他成员已确认：保留产品结构");
+  expect(sent).toContain("已读产品资料");
+  expect(sent).not.toContain("旧的已删除要求");
+});
 it("provides web tools without requiring a linked folder and preserves conversation context", async () => {
-  const tool = vi.fn().mockResolvedValue({ ok: true, url: "https://example.com/", text: "网页实读内容" });
-  vi.stubGlobal("window", { studioDesktop: { web: { tool, cancel: vi.fn() } } });
+  const tool = vi
+    .fn()
+    .mockResolvedValue({
+      ok: true,
+      url: "https://example.com/",
+      text: "网页实读内容",
+    });
+  vi.stubGlobal("window", {
+    studioDesktop: { web: { tool, cancel: vi.fn() } },
+  });
   vi.mocked(modelRequest)
-    .mockResolvedValueOnce(reply('{"tool":"read_webpage","url":"https://example.com/"}'))
+    .mockResolvedValueOnce(
+      reply('{"tool":"read_webpage","url":"https://example.com/"}'),
+    )
     .mockResolvedValueOnce(reply('{"answer":"根据网页实读内容分析。"}'));
-  const result = await requestFolderAgent(model, undefined, "读取这个网页", new AbortController().signal,
-    undefined, undefined, undefined, { references: [], documents: [], allowWeb: true, scopeId: "p1", history: [{ role: "user", content: "之前的设计要求" }] });
+  const result = await requestFolderAgent(
+    model,
+    undefined,
+    "读取这个网页",
+    new AbortController().signal,
+    undefined,
+    undefined,
+    undefined,
+    {
+      references: [],
+      documents: [],
+      allowWeb: true,
+      scopeId: "p1",
+      history: [{ role: "user", content: "之前的设计要求" }],
+    },
+  );
   expect(result.delivery).toBe("complete");
   expect(result.folderMemory.folderId).toBe("p1");
   expect(result.folderMemory.sources.join()).toContain("https://example.com/");
-  expect(JSON.stringify(vi.mocked(modelRequest).mock.calls[0])).toContain("之前的设计要求");
+  expect(JSON.stringify(vi.mocked(modelRequest).mock.calls[0])).toContain(
+    "之前的设计要求",
+  );
   expect(tool).toHaveBeenCalledOnce();
-  expect(JSON.stringify(vi.mocked(modelRequest).mock.calls[1])).toContain("网页实读内容");
+  expect(JSON.stringify(vi.mocked(modelRequest).mock.calls[1])).toContain(
+    "网页实读内容",
+  );
 });
 it("does not execute unavailable file tools and explains the folder selection entry", async () => {
   vi.stubGlobal("window", { studioDesktop: {} });
   vi.mocked(modelRequest)
     .mockResolvedValueOnce(reply('{"tool":"read_file","path":"secret.txt"}'))
-    .mockResolvedValueOnce(reply('{"answer":"请点击关联文件夹，选中资料目录。"}'));
-  const result = await requestFolderAgent(model, undefined, "看本机资料", new AbortController().signal);
+    .mockResolvedValueOnce(
+      reply('{"answer":"请点击关联文件夹，选中资料目录。"}'),
+    );
+  const result = await requestFolderAgent(
+    model,
+    undefined,
+    "看本机资料",
+    new AbortController().signal,
+  );
   expect(result.text).toContain("关联文件夹");
   expect(result.folderMemory.sources).toEqual([]);
-  expect(JSON.stringify(vi.mocked(modelRequest).mock.calls[1])).toContain("尚未关联文件夹");
+  expect(JSON.stringify(vi.mocked(modelRequest).mock.calls[1])).toContain(
+    "尚未关联文件夹",
+  );
 });
 it("cancels an in-flight web read without submitting a follow-up model call", async () => {
   const controller = new AbortController();
   const cancel = vi.fn().mockResolvedValue({ ok: true });
-  const tool = vi.fn(async () => { controller.abort(); return { ok: false, error: "已停止" }; });
+  const tool = vi.fn(async () => {
+    controller.abort();
+    return { ok: false, error: "已停止" };
+  });
   vi.stubGlobal("window", { studioDesktop: { web: { tool, cancel } } });
-  vi.mocked(modelRequest).mockResolvedValueOnce(reply('{"tool":"read_webpage","url":"https://example.com"}'));
-  const result = await requestFolderAgent(model, undefined, "看网页", controller.signal, undefined, undefined, undefined, { references: [], documents: [], allowWeb: true });
+  vi.mocked(modelRequest).mockResolvedValueOnce(
+    reply('{"tool":"read_webpage","url":"https://example.com"}'),
+  );
+  const result = await requestFolderAgent(
+    model,
+    undefined,
+    "看网页",
+    controller.signal,
+    undefined,
+    undefined,
+    undefined,
+    { references: [], documents: [], allowWeb: true },
+  );
   expect(result.stopReason).toBe("cancelled");
   expect(cancel).toHaveBeenCalledOnce();
   expect(modelRequest).toHaveBeenCalledOnce();
@@ -64,13 +147,29 @@ it("cancels an in-flight web read without submitting a follow-up model call", as
 it("reopens a historical project image without another upload", async () => {
   vi.stubGlobal("window", { studioDesktop: {} });
   vi.mocked(modelRequest)
-    .mockResolvedValueOnce(reply('{"tool":"open_project_image","id":"previous-image"}'))
+    .mockResolvedValueOnce(
+      reply('{"tool":"open_project_image","id":"previous-image"}'),
+    )
     .mockResolvedValueOnce(reply('{"answer":"已重新查看项目图片。"}'));
-  const asset = { id: "previous-image", name: "之前的产品图", url: "data:image/png;base64,fixture" } as Asset;
-  const result = await requestFolderAgent(model, undefined, "再看看之前的图", new AbortController().signal,
-    undefined, undefined, undefined, { references: [], documents: [], projectAssets: [asset] });
+  const asset = {
+    id: "previous-image",
+    name: "之前的产品图",
+    url: "data:image/png;base64,fixture",
+  } as Asset;
+  const result = await requestFolderAgent(
+    model,
+    undefined,
+    "再看看之前的图",
+    new AbortController().signal,
+    undefined,
+    undefined,
+    undefined,
+    { references: [], documents: [], projectAssets: [asset] },
+  );
   expect(result.delivery).toBe("complete");
-  expect(vi.mocked(modelRequest).mock.calls[1][2]?.messages?.at(-1)?.images).toEqual([asset.url]);
+  expect(
+    vi.mocked(modelRequest).mock.calls[1][2]?.messages?.at(-1)?.images,
+  ).toEqual([asset.url]);
   expect(result.folderMemory.sources.join()).toContain("previous-image");
 });
 it("awaits asynchronous checkpoint persistence before continuing to the next model request", async () => {

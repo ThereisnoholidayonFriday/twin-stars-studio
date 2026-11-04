@@ -142,6 +142,7 @@ export type CanvasNodeData = {
   [key: string]: unknown;
 };
 export type Project = {
+  memory?: import("./projectMemory").ProjectMemory;
   workbenchImageSettings?: import("./workbenchImageSettings").WorkbenchImageSettings;
   autoRunPaused?: boolean;
   archivedAt?: string;

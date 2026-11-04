@@ -1,3 +1,4 @@
+import { validProjectMemory } from "./projectMemory";
 import type { Asset, DocumentAsset, Project, StudioState } from "./types";
 export const uid = (prefix = "id") => `${prefix}-${crypto.randomUUID()}`;
 export const now = () => new Date().toISOString();
@@ -402,8 +403,9 @@ export function validateImportedProject(data: unknown): Project {
     }
   }
   const nodeIds = new Set(p.nodes.map((n) => n.id));
+  if (p.memory !== undefined && !validProjectMemory(p.memory)) fail();
   if (p.canvasChat !== undefined) {
-    if (!Array.isArray(p.canvasChat) || p.canvasChat.length > 100) fail();
+    if (!Array.isArray(p.canvasChat) || p.canvasChat.length > 10000) fail();
     uniqueIds(p.canvasChat);
     for (const message of p.canvasChat) {
       if (

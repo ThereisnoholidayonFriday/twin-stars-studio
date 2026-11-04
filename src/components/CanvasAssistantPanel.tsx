@@ -1,4 +1,5 @@
 import { memberTaskIssue } from "../projectMembers";
+import { rememberMessage } from "../projectMemory";
 import { useProjectActivity } from "../projectActivity";
 import { useConfirm } from "./LifecycleControls";
 import { useEffect, useRef, useState } from "react";
@@ -12,6 +13,7 @@ import {
   Copy,
   Trash2,
   RotateCcw,
+  BookmarkPlus,
 } from "lucide-react";
 import type { ModelConfig, Project } from "../types";
 import { modelIsImage } from "../modelApi";
@@ -36,6 +38,7 @@ type Props = {
   onBusyChange?: (busy: boolean) => void;
   onMessage: (message: CanvasChatMessage) => void;
   onHistoryChange: (messages: CanvasChatMessage[]) => void;
+  onProjectChange: (patch: Partial<Project>) => void;
   onApply: (
     reply: CanvasReply,
     snapshot: CanvasChatSnapshot,
@@ -62,14 +65,16 @@ export default function CanvasAssistantPanel(props: Props) {
   const bottom = useRef<HTMLDivElement>(null);
   const confirm = useConfirm();
   const [showDeleted, setShowDeleted] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(60);
   useProjectActivity(project.id, busy);
   useEffect(() => {
     props.onBusyChange?.(busy);
   }, [busy, props.onBusyChange]);
   const history = canvasChatMessages(project.canvasChat);
-  const messages = history.filter((m) =>
+  const matchingMessages = history.filter((m) =>
     showDeleted ? !!m.deletedAt : !m.deletedAt,
   );
+  const messages = matchingMessages.slice(-visibleCount);
   const manageMessages = async (id?: string) => {
     if (!id && controller.current) return;
     if (
@@ -162,6 +167,7 @@ export default function CanvasAssistantPanel(props: Props) {
         history.filter((m) => !m.deletedAt),
         editing,
         abort.signal,
+        project,
       );
       abort.signal.throwIfAborted();
       const applied = editing
@@ -246,6 +252,11 @@ export default function CanvasAssistantPanel(props: Props) {
             </small>
           </div>
         )}
+        {matchingMessages.length > visibleCount && (
+          <button onClick={() => setVisibleCount((count) => count + 60)}>
+            加载更早消息（还有 {matchingMessages.length - visibleCount} 条）
+          </button>
+        )}
         {messages.map((m) => (
           <article key={m.id} className={m.role}>
             <small>{m.role === "user" ? "你" : "画布助手"}</small>
@@ -274,6 +285,29 @@ export default function CanvasAssistantPanel(props: Props) {
                   }}
                 >
                   <Copy size={14} />
+                </button>
+              )}
+              {!showDeleted && (
+                <button
+                  title="记住这条"
+                  aria-label="记住这条"
+                  disabled={busy || props.running}
+                  onClick={() => {
+                    try {
+                      props.onProjectChange({
+                        memory: rememberMessage(
+                          props.getProject(),
+                          "canvas",
+                          m.id,
+                        ),
+                        folderMemories: undefined,
+                      });
+                    } catch (error) {
+                      setError((error as Error).message);
+                    }
+                  }}
+                >
+                  <BookmarkPlus size={14} />
                 </button>
               )}
               <button

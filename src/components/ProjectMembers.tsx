@@ -1,6 +1,7 @@
 import { useSessionBusy } from "../projectActivity";
 import { useState } from "react";
-import { Plus, X, Settings2 } from "lucide-react";
+import { Plus, X, Settings2, BookOpen } from "lucide-react";
+import ProjectMemoryDialog from "./ProjectMemoryDialog";
 import type { ModelConfig, Project } from "../types";
 import { projectMemberIds } from "../projectMembers";
 import "./ProjectMembers.css";
@@ -19,6 +20,7 @@ export default function ProjectMembers({
   onSettings: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const workbenchBusy = useSessionBusy(`workbench:${project.id}`);
   const canvasBusy = useSessionBusy(`canvas:${project.id}`);
   disabled =
@@ -106,6 +108,21 @@ export default function ProjectMembers({
           </div>
         )}
       </div>
+      <button
+        className="project-memory-button"
+        disabled={disabled}
+        onClick={() => setMemoryOpen(true)}
+      >
+        <BookOpen size={14} />
+        项目记忆
+      </button>
+      {memoryOpen && (
+        <ProjectMemoryDialog
+          project={project}
+          onChange={onChange}
+          onClose={() => setMemoryOpen(false)}
+        />
+      )}
     </div>
   );
 }

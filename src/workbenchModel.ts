@@ -13,6 +13,8 @@ import {
 } from "./workbenchImageSettings";
 import type { Asset, DocumentAsset, ModelConfig } from "./types";
 import { materialContext } from "./materialContext";
+import { buildProjectContext, imageReferenceContext } from "./projectMemory";
+import type { Project } from "./types";
 import type { GenerationProgress } from "./generationProgress";
 
 // The same routing drives both the composer hint and the actual request.
@@ -30,12 +32,17 @@ export async function requestWorkbenchModel(
   onProgress?: (text: string) => void,
   onImageProgress?: (progress: GenerationProgress) => void,
   generation?: WorkbenchImageSettings,
+  project?: Project,
 ) {
   const action = workbenchModelAction(model);
   const started = performance.now();
   const observations: string[] = [];
   try {
     const context = materialContext(documents);
+    const projectContext = project
+      ? buildProjectContext(project, prompt, action)
+      : "";
+    const imageContext = projectContext + imageReferenceContext(references);
     if (references.length > 128)
       throw new Error("本轮最多读取 128 张图片，请分轮分析。");
     if (action === "chat" && references.length > 4) {
@@ -58,7 +65,7 @@ export async function requestWorkbenchModel(
             },
             {
               role: "user",
-              content: `用户要求：${prompt.slice(0, 10000)}${context}\n\n本批图片依次为：${batch.map((asset) => asset.name).join("；")}`,
+              content: `${projectContext}\n\n用户要求：${prompt}${context}\n\n本批图片依次为：${batch.map((asset) => asset.name).join("；")}`,
               images,
             },
           ],
@@ -85,7 +92,7 @@ export async function requestWorkbenchModel(
             role: "user" as const,
             content,
           })),
-          { role: "user", content: prompt.slice(0, 10000) + context },
+          { role: "user", content: prompt + context },
         ],
       });
       if (!reply.ok || !reply.text?.trim())
@@ -104,7 +111,7 @@ export async function requestWorkbenchModel(
         ? {
             ...message,
             content:
-              message.content.slice(0, 10000) +
+              message.content +
               context +
               (references.length
                 ? `\n引用图片依次为：${references.map((asset) => asset.name).join("；")}`
@@ -127,6 +134,9 @@ export async function requestWorkbenchModel(
         ...(action === "image"
           ? {
               prompt:
+                (imageContext
+                  ? imageContext + "\n\n本次用户要求（优先于历史）：\n"
+                  : "") +
                 prompt +
                 context +
                 (settings

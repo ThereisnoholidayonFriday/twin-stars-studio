@@ -128,6 +128,11 @@ export function createProjectCopy(
   delete copy.archivedAt;
   delete copy.deletedAt;
   delete copy.autoRunPaused;
+  // A deliberate copy carries explicit requirements, never another project's conversation/tool state.
+  if (copy.memory)
+    copy.memory.entries = copy.memory.entries.filter((e) => !e.source);
+  delete copy.folderMemories;
+  delete copy.canvasChat;
   const assetIds = new Map(copy.assets.map((a) => [a.id, id("asset")]));
   copy.assets = copy.assets.map((asset) => ({
     ...asset,

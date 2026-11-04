@@ -1405,6 +1405,7 @@ function CanvasWorkspace({
     }
     const reply = await requestCanvasModel(
       {
+        project: p,
         operation: operationId,
         model,
         prompt,
@@ -3811,11 +3812,19 @@ function CanvasWorkspace({
               running={runBusy}
               getProject={() => projectRef.current}
               onClose={() => setAssistantOpen(false)}
+              onProjectChange={(patch) => {
+                projectRef.current = { ...projectRef.current, ...patch };
+                onChange(patch);
+              }}
               onRun={(id) => void runNode(id)}
               onHistoryChange={(canvasChat) => {
                 const p = projectRef.current;
-                projectRef.current = { ...p, canvasChat };
-                onChange({ canvasChat });
+                projectRef.current = {
+                  ...p,
+                  canvasChat,
+                  folderMemories: undefined,
+                };
+                onChange({ canvasChat, folderMemories: undefined });
               }}
               onMessage={(message) => {
                 const p = projectRef.current;
@@ -3823,7 +3832,7 @@ function CanvasWorkspace({
                 const canvasChat = [
                   ...canvasChatMessages(p.canvasChat),
                   message,
-                ].slice(-100);
+                ];
                 projectRef.current = { ...p, canvasChat };
                 onChange({ canvasChat });
               }}

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { makeProject } from "./data";
 import {
   canvasModelPrompt,
   requestCanvasModel,
@@ -37,6 +38,25 @@ const imageInput: CanvasModelInput = {
   model: { ...input.model, category: "image", capabilities: ["image", "edit"] },
 };
 const signal = () => new AbortController().signal;
+it("uses project memory for generation but keeps image observation independent of remembered style", async () => {
+  const project = makeProject("shared memory");
+  project.memory = {
+    version: 1,
+    enabled: true,
+    entries: [
+      { id: "m", text: "不添加品牌水印", updatedAt: new Date().toISOString() },
+    ],
+  };
+  expect(canvasModelPrompt({ ...imageInput, project })).toContain(
+    "不添加品牌水印",
+  );
+  expect(
+    canvasModelPrompt({ ...input, project, operation: "prompt-reverse" }),
+  ).not.toContain("不添加品牌水印");
+  const fetcher = mock({ ok: true, images: [png], elapsedMs: 1 });
+  await requestCanvasModel({ ...imageInput, count: 1, project }, signal());
+  expect(JSON.stringify(body(fetcher))).toContain("不添加品牌水印");
+});
 it("angle reference sends actual pixels and returns a reusable angle prompt", async () => {
   const fetcher = mock({
     ok: true,
