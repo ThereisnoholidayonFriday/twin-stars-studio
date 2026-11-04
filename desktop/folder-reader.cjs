@@ -2,8 +2,9 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { watch } = require("node:fs");
-const { parseMaterial } = require("./local-materials.cjs");
-const TEXT = /\.(txt|md|csv|json|ya?ml|xlsx|docx|pptx|otf|ttf)$/i;
+const { parseMaterial, imagePreview } = require("./local-materials.cjs");
+const { createDocumentReader } = require("./document-reader.cjs");
+const TEXT = /\.(txt|md|csv|json|ya?ml|xlsx|docx|pptx|otf|ttf|pdf)$/i;
 const IMAGE = /\.(png|jpe?g|webp|tiff?|bmp|gif)$/i;
 const ignored = (name) =>
   name.startsWith(".") ||
@@ -12,6 +13,8 @@ const ignored = (name) =>
 const fingerprint = (s) => `${s.mtimeMs}:${s.ctimeMs}:${s.size}`;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function createFolderReader(profile) {
+  const documents = createDocumentReader(profile);
+  let closed = false;
   const grantsFile = path.join(profile, "folder-access.json");
   let grants,
     loading,
@@ -48,6 +51,7 @@ function createFolderReader(profile) {
   }
   async function selected(id, scope) {
     const g = (await load()).find((g) => g.id === id);
+    if (closed) throw new Error("资料后台已停止");
     if (!g || (scope && g.scope && g.scope !== scope))
       throw new Error("此文件夹尚未关联，请重新选择文件夹。");
     return g;
@@ -91,7 +95,7 @@ function createFolderReader(profile) {
       throw new Error("不能访问关联文件夹之外的文件。");
     return { target, selected: g };
   }
-  async function parsed(id, relative, scope) {
+  async function parsed(id, relative, scope, jobCheck) {
     const { target } = await resolve(id, relative, scope),
       stat = await fs.stat(target);
     if (!stat.isFile()) throw new Error("该路径不是文件，请先列出目录。");
@@ -103,12 +107,30 @@ function createFolderReader(profile) {
       key = id + "|" + target + "|" + version;
     let data = cache.get(key);
     if (!data) {
-      data = await parseMaterial(
-        await fs.readFile(target),
-        path.basename(target),
-      );
-      if (cache.size >= 2) cache.delete(cache.keys().next().value);
-      cache.set(key, data);
+      const bytes = await fs.readFile(target);
+      const check = async () => {
+        await selected(id, scope);
+        if (closed) throw new Error("资料后台已停止");
+        await jobCheck?.();
+      };
+      data = /\.pdf$/i.test(target)
+        ? await documents.index(bytes, {
+            id,
+            key: relative + ":" + version,
+            check,
+          })
+        : await parseMaterial(bytes, path.basename(target), {
+            fullText: true,
+            lazyImages: true,
+          });
+      await check();
+      const weight =
+        data.content.length * 2 +
+        data.images.reduce((n, i) => n + (i.bytes?.length || 0), 0);
+      if (weight <= 32 * 1024 * 1024) {
+        if (cache.size >= 2) cache.delete(cache.keys().next().value);
+        cache.set(key, data);
+      }
     }
     await selected(id, scope);
     const latest = await resolve(id, relative, scope);
@@ -130,13 +152,13 @@ function createFolderReader(profile) {
         if (e.code !== "ENOENT") {
         }
       }
-      if (data?.schema !== 1)
+      if (data?.schema !== 2)
         data = {
-          schema: 1,
+          schema: 2,
           entries: [],
           revision: "",
           updatedAt: "",
-          paused: false,
+          paused: !!data?.paused,
           state: "idle",
           error: "",
         };
@@ -245,9 +267,16 @@ function createFolderReader(profile) {
                 warnings: [],
               };
               if (TEXT.test(rel)) {
-                const parsedFile = await parsed(id, rel);
-                entry.text = parsedFile.content;
-                entry.warnings = parsedFile.warnings;
+                const parsedFile = await parsed(id, rel, undefined, check);
+                entry.text = parsedFile.content.slice(0, 2000000);
+                entry.locations = parsedFile.locations.filter(
+                  (l) => l.offset < 2000000,
+                );
+                entry.warnings = [...parsedFile.warnings];
+                if (parsedFile.content.length > 2000000)
+                  entry.warnings.push(
+                    "本文件正文索引覆盖前 200 万字符，其余内容可分段读取。",
+                  );
                 entry.imageCount = parsedFile.images.length;
               } else if (!IMAGE.test(rel)) entry.error = "暂不支持解析此格式";
             }
@@ -320,6 +349,50 @@ function createFolderReader(profile) {
       error: data.error,
     };
   }
+  async function indexOcr(id, relative, version, result, check) {
+    await jobs.get(id)?.promise;
+    await check();
+    const data = await index(id);
+    let entry = data.entries.find(
+      (e) => e.path === relative && e.version === version,
+    );
+    if (!entry) {
+      entry = {
+        path: relative,
+        version,
+        kind: IMAGE.test(relative) ? "image" : "document",
+        text: "",
+        warnings: [],
+        locations: [],
+      };
+      data.entries = data.entries.filter((e) => e.path !== relative);
+      data.entries.push(entry);
+    }
+    const key = result.page
+      ? `page:${result.page}`
+      : `image:${result.imageIndex}`;
+    if (!(entry.ocrKeys || []).includes(key)) {
+      const offset = entry.text.length;
+      entry.text += `\n[${result.location}]\n${result.text}\n`;
+      (entry.locations ||= []).push({
+        offset,
+        end: entry.text.length,
+        label: result.location,
+        page: result.page,
+        ocr: true,
+        imageIndex: result.imageIndex,
+      });
+      (entry.ocrKeys ||= []).push(key);
+      entry.warnings = [
+        ...entry.warnings.filter((w) => !w.includes("打开对应页后")),
+        "含本机 OCR 内容，关键数字请核对原页。",
+      ];
+    }
+    await check();
+    await persist(id, data);
+    for (const key of cache.keys())
+      if (key.startsWith(id + "|")) cache.delete(key);
+  }
   async function manage(id, input = {}) {
     const g = await selected(id, input.scope);
     if (input.action === "claim")
@@ -336,6 +409,7 @@ function createFolderReader(profile) {
       for (const key of cache.keys())
         if (key.startsWith(id + "|")) cache.delete(key);
       await fs.rm(indexPath(id), { force: true });
+      await documents.revoke(id);
       return { revoked: true };
     }
     const data = await index(id);
@@ -389,13 +463,11 @@ function createFolderReader(profile) {
       await selected(id, scope);
       return {
         path: relative,
-        entries: entries
-          .slice(offset, offset + 100)
-          .map((e) => ({
-            name: e.name,
-            path: path.join(relative, e.name),
-            type: e.isDirectory() ? "directory" : "file",
-          })),
+        entries: entries.slice(offset, offset + 100).map((e) => ({
+          name: e.name,
+          path: path.join(relative, e.name),
+          type: e.isDirectory() ? "directory" : "file",
+        })),
         nextOffset: offset + 100 < entries.length ? offset + 100 : null,
         total: entries.length,
       };
@@ -433,11 +505,19 @@ function createFolderReader(profile) {
           const { target } = await resolve(id, entry.path, scope);
           valid = fingerprint(await fs.stat(target)) === entry.version;
         } catch {}
+        const location = entry.locations?.find(
+          (l) =>
+            l.offset <= Math.max(0, position) && l.end > Math.max(0, position),
+        );
         hits.push({
           path: entry.path,
           kind: entry.kind,
           version: entry.version,
           offset: Math.max(0, position - 100),
+          location: location?.label,
+          page: /\.pdf$/i.test(entry.path) ? location?.page : undefined,
+          imageIndex: location?.imageIndex,
+          ocr: location?.ocr,
           snippet: valid
             ? entry.text.slice(
                 Math.max(0, position - 100),
@@ -459,7 +539,85 @@ function createFolderReader(profile) {
       };
     }
     if (input.tool === "read_file" || input.tool === "open_image") {
+      const { target } = await resolve(id, relative, scope),
+        stat = await fs.stat(target),
+        version = fingerprint(stat);
+      const check = async () => {
+        const current = await resolve(id, relative, scope);
+        if (
+          closed ||
+          current.target !== target ||
+          fingerprint(await fs.stat(target)) !== version
+        )
+          throw new Error("文件在读取时发生变化，请重新读取。");
+      };
+      if (!stat.isFile() || stat.size > 50 * 1024 * 1024)
+        throw new Error("只支持 50 MB 以内的文件。");
+      if (/\.pdf$/i.test(relative)) {
+        const result = await documents.page(await fs.readFile(target), {
+          id,
+          key: relative + ":" + version,
+          page:
+            input.page ??
+            (input.tool === "open_image" ? (input.imageIndex ?? 0) + 1 : 1),
+          preview: input.tool === "open_image",
+          forceOcr: input.ocr === true,
+          check,
+        });
+        if (result.ocr) await indexOcr(id, relative, version, result, check);
+        const pageOffset = input.page ? offset : 0;
+        return {
+          ...result,
+          path: relative,
+          version,
+          offset: pageOffset,
+          ...(typeof result.text === "string"
+            ? {
+                text: result.text.slice(pageOffset, pageOffset + 12000),
+                totalCharacters: result.text.length,
+                nextOffset:
+                  pageOffset + 12000 < result.text.length
+                    ? pageOffset + 12000
+                    : null,
+              }
+            : {}),
+          ...(input.tool === "open_image"
+            ? { imageIndex: result.page - 1 }
+            : {}),
+          note: "PDF 按页读取；nextPage 表示下一页，OCR 仅为识别结果，排版和图表请 open_image 查看原页。",
+        };
+      }
       const data = await parsed(id, relative, scope);
+      if (input.tool === "read_file" && input.ocr === true) {
+        const i = input.imageIndex ?? 0;
+        if (!Number.isInteger(i) || !data.images[i])
+          throw new Error("此文件没有对应图片，请先读取图片清单。");
+        const result = await documents.image(data.images[i].bytes, {
+          id,
+          key: relative + ":" + version + ":image:" + i,
+          check,
+        });
+        const location = `图片 ${i + 1}${data.images[i].location ? ` · ${data.images[i].location}` : ""} · OCR`;
+        await indexOcr(
+          id,
+          relative,
+          version,
+          { ...result, location, imageIndex: i },
+          check,
+        );
+        return {
+          ...result,
+          path: relative,
+          version,
+          location,
+          imageIndex: i,
+          offset,
+          text: result.text.slice(offset, offset + 12000),
+          nextOffset:
+            offset + 12000 < result.text.length ? offset + 12000 : null,
+          warnings: ["OCR 可能存在错字；关键数字请查看图片核对。"],
+        };
+      }
       if (input.tool === "read_file")
         return {
           path: relative,
@@ -469,24 +627,59 @@ function createFolderReader(profile) {
           totalCharacters: data.content.length,
           nextOffset:
             offset + 12000 < data.content.length ? offset + 12000 : null,
-          images: data.images.map((i, index) => ({
-            index,
-            name: i.name,
-            width: i.width,
-            height: i.height,
-          })),
+          location: data.locations.find(
+            (l) => l.offset <= offset && l.end > offset,
+          )?.label,
+          locations: data.locations
+            .filter((l) => l.end > offset && l.offset < offset + 12000)
+            .slice(0, 100),
+          imageCount: data.images.length,
+          imageOffset:
+            Number.isInteger(input.imageOffset) && input.imageOffset >= 0
+              ? input.imageOffset
+              : 0,
+          nextImageOffset:
+            (input.imageOffset || 0) + 40 < data.images.length
+              ? (input.imageOffset || 0) + 40
+              : null,
+          images: data.images
+            .slice(
+              Number.isInteger(input.imageOffset) && input.imageOffset >= 0
+                ? input.imageOffset
+                : 0,
+              (Number.isInteger(input.imageOffset) && input.imageOffset >= 0
+                ? input.imageOffset
+                : 0) + 40,
+            )
+            .map((i, index) => ({
+              index:
+                index +
+                (Number.isInteger(input.imageOffset) && input.imageOffset >= 0
+                  ? input.imageOffset
+                  : 0),
+              name: i.name,
+              location: i.location,
+              width: i.width,
+              height: i.height,
+            })),
           warnings: data.warnings,
           note: "图片仅列出索引；open_image 才会发送实际图片。",
         };
       const i = input.imageIndex ?? 0;
       if (!Number.isInteger(i) || i < 0 || i >= data.images.length)
         throw new Error("图片索引不存在，请先 read_file 查看图片清单。");
-      const image = data.images[i];
+      const image = await imagePreview(
+        data.images[i].bytes,
+        data.images[i].name,
+        input.thumbnail === true ? 320 : 2048,
+      );
+      await check();
       return {
         path: relative,
         version: data.version,
         imageIndex: i,
         name: image.name,
+        location: data.images[i].location || `图片 ${i + 1}`,
         width: image.width,
         height: image.height,
         image: image.source,
@@ -498,9 +691,11 @@ function createFolderReader(profile) {
     );
   }
   async function close() {
+    closed = true;
     for (const id of watchers.keys()) stopWatch(id);
     for (const job of jobs.values()) job.cancelled = true;
     await Promise.all([...jobs.values()].map((j) => j.promise));
+    await documents.close();
   }
   return { grant, tool, manage, close };
 }

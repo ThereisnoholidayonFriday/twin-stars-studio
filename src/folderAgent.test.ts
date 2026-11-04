@@ -229,25 +229,23 @@ it("lets the configured model select one relevant file without bulk importing or
   );
 });
 it("preserves successful tool results after timeout so continue can answer without re-reading", async () => {
-  const tool = vi
-    .fn()
-    .mockImplementation(async (_id, input) =>
-      input.tool === "validate_sources"
-        ? {
-            ok: true,
-            sources: input.sources.map((source: object) => ({
-              ...source,
-              valid: true,
-            })),
-          }
-        : {
-            ok: true,
-            path: "需求.txt",
-            version: "v1",
-            text: "批次编号RZ-010",
-            images: [],
-          },
-    );
+  const tool = vi.fn().mockImplementation(async (_id, input) =>
+    input.tool === "validate_sources"
+      ? {
+          ok: true,
+          sources: input.sources.map((source: object) => ({
+            ...source,
+            valid: true,
+          })),
+        }
+      : {
+          ok: true,
+          path: "需求.txt",
+          version: "v1",
+          text: "批次编号RZ-010",
+          images: [],
+        },
+  );
   vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
   vi.mocked(modelRequest)
     .mockResolvedValueOnce(reply('{"tool":"read_file","path":"需求.txt"}'))
@@ -419,16 +417,14 @@ it("does not retry a timeout automatically or execute multiple suggested actions
 });
 it("routes tools only to the project's selected folders and attaches live source records", async () => {
   const second = { id: "second", name: "品牌", path: "D:/品牌" };
-  const tool = vi
-    .fn()
-    .mockImplementation(async (id, input) =>
-      input.tool === "validate_sources"
-        ? {
-            ok: true,
-            sources: input.sources.map((s: object) => ({ ...s, valid: true })),
-          }
-        : { ok: true, path: "brand.txt", version: "v2", text: "品牌蓝色" },
-    );
+  const tool = vi.fn().mockImplementation(async (id, input) =>
+    input.tool === "validate_sources"
+      ? {
+          ok: true,
+          sources: input.sources.map((s: object) => ({ ...s, valid: true })),
+        }
+      : { ok: true, path: "brand.txt", version: "v2", text: "品牌蓝色" },
+  );
   vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
   vi.mocked(modelRequest)
     .mockResolvedValueOnce(
@@ -460,16 +456,14 @@ it("routes tools only to the project's selected folders and attaches live source
 });
 it("discards stale notes and stops accepting an answer after a directory is revoked", async () => {
   let valid = false;
-  const tool = vi
-    .fn()
-    .mockImplementation(async (_id, input) =>
-      input.tool === "validate_sources"
-        ? {
-            ok: true,
-            sources: input.sources.map((s: object) => ({ ...s, valid })),
-          }
-        : { ok: true, path: "a.txt", version: "v2", text: "最新蓝色" },
-    );
+  const tool = vi.fn().mockImplementation(async (_id, input) =>
+    input.tool === "validate_sources"
+      ? {
+          ok: true,
+          sources: input.sources.map((s: object) => ({ ...s, valid })),
+        }
+      : { ok: true, path: "a.txt", version: "v2", text: "最新蓝色" },
+  );
   vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
   vi.mocked(modelRequest).mockResolvedValueOnce(
     reply('{"answer":"重新核对资料"}'),
@@ -516,4 +510,46 @@ it("discards stale notes and stops accepting an answer after a directory is revo
   expect(r.delivery).toBe("failed");
   expect(r.folderMemory.notes).toEqual([]);
   expect(r.sourceRecords).toEqual([]);
+});
+
+it("preserves distinct PDF pages and OCR locations in reading memory", async () => {
+  const tool = vi
+    .fn()
+    .mockImplementation(async (_id, input) =>
+      input.tool === "validate_sources"
+        ? {
+            ok: true,
+            sources: input.sources.map((s: object) => ({ ...s, valid: true })),
+          }
+        : {
+            ok: true,
+            path: "spec.pdf",
+            version: "v1",
+            page: input.page,
+            offset: 0,
+            text: "42 cm",
+            ocr: true,
+            location: "PDF 第 " + input.page + " 页 · OCR",
+          },
+    );
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(
+      reply('{"tool":"read_file","path":"spec.pdf","page":1}'),
+    )
+    .mockResolvedValueOnce(
+      reply('{"tool":"read_file","path":"spec.pdf","page":2}'),
+    )
+    .mockResolvedValueOnce(reply('{"answer":"尺寸42厘米，来源第2页"}'));
+  const r = await requestFolderAgent(
+    model,
+    folder,
+    "读取两页",
+    new AbortController().signal,
+  );
+  expect(r.sourceRecords?.map((s) => s.page)).toEqual([1, 2]);
+  expect(r.sourceRecords?.[1]).toMatchObject({
+    ocr: true,
+    location: "PDF 第 2 页 · OCR",
+  });
 });

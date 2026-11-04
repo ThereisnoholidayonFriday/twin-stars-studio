@@ -137,15 +137,42 @@ function mediaLocations(entries) {
       }
     }
   }
-  for (const part of Object.keys(entries).filter((name) =>
-    /^ppt\/slides\/slide\d+\.xml$/.test(name),
-  )) {
-    const page = part.match(/slide(\d+)\.xml$/)[1],
+  for (const [index, part] of slideParts(entries).entries()) {
+    const page = index + 1,
       rels = relationships(entries, part);
     for (const id of texts(parseXml(entries[part]), "@_r:embed"))
       add(rels[id], `幻灯片 ${page}`);
   }
+  const wordRels = relationships(entries, "word/document.xml");
+  wordParagraphs(entries).forEach((paragraph, index) => {
+    for (const id of texts(paragraph, "@_r:embed"))
+      add(wordRels[id], `段落 ${index + 1}`);
+  });
   return labels;
+}
+function slideParts(entries) {
+  const rels = relationships(entries, "ppt/presentation.xml");
+  const ordered = array(
+    parseXml(entries["ppt/presentation.xml"])?.["p:presentation"]?.[
+      "p:sldIdLst"
+    ]?.["p:sldId"],
+  )
+    .map((s) => rels[s["@_r:id"]])
+    .filter((p) => p && entries[p]);
+  return ordered.length
+    ? ordered
+    : Object.keys(entries)
+        .filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))
+        .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+}
+function wordParagraphs(entries) {
+  // Preserve document order, including paragraphs inside table cells.
+  const source = strFromU8(entries["word/document.xml"] || new Uint8Array());
+  if (/<!DOCTYPE|<!ENTITY/i.test(source))
+    throw new Error("不支持含外部实体的文档。");
+  return [...source.matchAll(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g)].map((m) =>
+    parseXml(Buffer.from(m[0])),
+  );
 }
 function officeText(entries, extension) {
   const parse = (name) => {
@@ -191,15 +218,51 @@ function officeText(entries, extension) {
       .join("\n\n");
   }
   if (extension === ".pptx")
-    return Object.keys(entries)
-      .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
-      .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+    return slideParts(entries)
       .map(
         (name, index) =>
           `幻灯片 ${index + 1}\n${texts(parse(name), "a:t").join("\n")}`,
       )
       .join("\n\n");
-  return texts(parse("word/document.xml"), "w:p").join("\n");
+  return wordParagraphs(entries)
+    .map((p) => texts(p, "w:t").join(""))
+    .join("\n");
+}
+function textLocations(content, extension) {
+  let offset = 0,
+    section = "",
+    paragraph = 0,
+    lineNumber = 0;
+  return content.split("\n").flatMap((line) => {
+    const start = offset;
+    offset += line.length + 1;
+    lineNumber++;
+    if (!line.trim() || line.startsWith("[读取说明")) return [];
+    if (/^(工作表 |幻灯片 )/.test(line)) section = line;
+    const cells =
+      extension === ".xlsx"
+        ? [...line.matchAll(/(?:^| \| )([A-Z]+\d+): /g)]
+        : [];
+    if (cells.length)
+      return cells.map((m, i) => ({
+        offset: start + m.index,
+        end: start + (cells[i + 1]?.index ?? line.length),
+        label: `${section} · ${m[1]}`,
+      }));
+    return [
+      {
+        offset: start,
+        end: start + line.length,
+        label:
+          extension === ".docx"
+            ? `段落 ${++paragraph}`
+            : section || `第 ${lineNumber} 行`,
+        ...(section.startsWith("幻灯片 ")
+          ? { page: Number(section.slice(4)) }
+          : {}),
+      },
+    ];
+  });
 }
 function fontText(bytes, name) {
   // Read the OpenType name table; never install or execute the font.
@@ -234,7 +297,7 @@ function fontText(bytes, name) {
   }
   return `字体文件：${name}\n字体名称/字重：${[...found].join("；")}\n仅提取字体元数据，不代表已安装字体或获得商用授权。`;
 }
-async function imagePreview(bytes, name) {
+async function imagePreview(bytes, name, size = 2048) {
   const pipeline = sharp(bytes, {
     limitInputPixels: 80_000_000,
     pages: 1,
@@ -243,7 +306,7 @@ async function imagePreview(bytes, name) {
   const meta = await pipeline.metadata();
   const result = await pipeline
     .rotate()
-    .resize(2048, 2048, { fit: "inside", withoutEnlargement: true })
+    .resize(size, size, { fit: "inside", withoutEnlargement: true })
     .flatten({ background: "#ffffff" })
     .jpeg({ quality: 88 })
     .toBuffer({ resolveWithObject: true });
@@ -256,13 +319,20 @@ async function imagePreview(bytes, name) {
     originalHeight: meta.height,
   };
 }
-async function parseMaterial(bytes, name) {
+async function parseMaterial(bytes, name, options = {}) {
   const warnings = [],
     images = [];
   let content = "";
-  if (IMAGE.test(name)) images.push(await imagePreview(bytes, name));
-  else if (TEXT.test(name)) {
-    if (bytes.length > 2 * 1024 * 1024)
+  if (IMAGE.test(name)) {
+    if (options.lazyImages) {
+      const meta = await sharp(bytes, {
+        limitInputPixels: 80000000,
+        pages: 1,
+      }).metadata();
+      images.push({ name, bytes, width: meta.width, height: meta.height });
+    } else images.push(await imagePreview(bytes, name));
+  } else if (TEXT.test(name)) {
+    if (!options.fullText && bytes.length > 2 * 1024 * 1024)
       throw new Error("文本超过 2 MB，请拆分后导入。");
     content =
       bytes[0] === 0xff && bytes[1] === 0xfe
@@ -274,27 +344,39 @@ async function parseMaterial(bytes, name) {
     content = officeText(entries, path.extname(name).toLowerCase());
     const locations = mediaLocations(entries);
     const media = Object.keys(entries).filter((key) => /\/media\//.test(key));
-    for (const entry of media.slice(0, 100)) {
+    for (const entry of media.slice(0, options.lazyImages ? 2000 : 100)) {
       try {
+        const label = `${name} / ${entry}${locations.has(entry) ? `（${[...new Set(locations.get(entry))].join("；")}）` : ""}`;
         images.push(
-          await imagePreview(
-            Buffer.from(entries[entry]),
-            `${name} / ${entry}${locations.has(entry) ? `（${[...new Set(locations.get(entry))].join("；")}）` : ""}`,
-          ),
+          options.lazyImages
+            ? {
+                name: label,
+                bytes: Buffer.from(entries[entry]),
+                location: [...new Set(locations.get(entry) || [])].join("；"),
+              }
+            : await imagePreview(Buffer.from(entries[entry]), label),
         );
       } catch {
         warnings.push(`${entry} 内嵌图片无法解码。`);
       }
     }
-    if (media.length > 100) warnings.push("仅提取前 100 张内嵌图片。");
+    const limit = options.lazyImages ? 2000 : 100;
+    if (media.length > limit) warnings.push(`仅提取前 ${limit} 张内嵌图片。`);
     content +=
       "\n[读取说明：已提取正文/单元格缓存值及可解码的内嵌图片；未渲染版式、图表、形状或重新计算公式。内嵌图片名称中的定位信息表示其锚点或页面；没有定位信息时不能推断其与某单元格/页面的对应关系。]";
   } else throw new Error("暂不支持解析此格式。");
-  if (content.length > 40000) {
+  if (!options.fullText && content.length > 40000) {
     content = content.slice(0, 40000);
     warnings.push("正文超过 40000 字符，仅提取前部，请拆分文件读取其余内容。");
   }
-  return { content, images, warnings };
+  return {
+    content,
+    images,
+    warnings,
+    locations: options.fullText
+      ? textLocations(content, path.extname(name).toLowerCase())
+      : [],
+  };
 }
 function createMaterialLibrary() {
   const sessions = new Map();

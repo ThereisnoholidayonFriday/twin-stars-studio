@@ -23,12 +23,14 @@ export type FolderMemory = {
   completedTools?: string[];
   sourceRecords?: ResourceSource[];
 };
-const instructions = `你是项目资料助手。应用提供真实工具；按本次能力清单调用，不要笼统声称“没有联网或文件能力”。文件只能读取用户关联的目录；未关联时请引导点击输入框上的“关联文件夹”，不要求逐个上传。
+const instructions = `你是项目资料助手。应用提供真实工具；按本次能力清单调用，不要笼统声称“没有联网或文件能力”。文件只能读取用户关联的目录；未关联时请引导点击项目成员栏的“项目资料”，不要求逐个上传。
 先根据问题选择相关文件，不要默认导入或分析全部图片。目录和文件名不是文件内容。必须真正调用 read_file/open_image 才能声称读过；图片仅列出索引不代表看过。
 每次只返回一个 JSON 对象：
 {"tool":"list_files","path":"","offset":0} 列目录，每页100条，path是相对路径，nextOffset不为空时可翻页。
 {"tool":"search_files","folderId":"目录ID","query":"需求","offset":0} 按文件名/相对路径搜索。
 {"tool":"search_content","folderId":"目录ID","query":"包装尺寸","offset":0} 搜索正文、表格及文件名，返回有来源的片段，不代表读完全文。多个目录必须分别搜索。
+PDF 使用 {"tool":"read_file","path":"资料.pdf","page":1,"offset":0} 按页读取，nextPage 提示后续页面；没有文字的扫描页自动本机 OCR。open_image 的 page 指定原页，查看排版/图表。含少量文字但正文仍为扫描图片时可设置 ocr:true 强制识别。不要因页面存在页眉文字就声称读完扫描内容。
+图片和 Office 内嵌图片可通过 {"tool":"read_file","path":"资料.xlsx","imageIndex":0,"ocr":true} 获取本机 OCR 文字。OCR 可能有错字，关键数字应查看原图核对。图片清单用 imageOffset 翻页，不等于已看图。来源返回 location/page，请在回答中标明页码、段落或单元格。
 所有文件工具均可指定 folderId；多个目录时必须明确指定清单中的目录ID。
 {"tool":"read_file","path":"图需/需求.xlsx","offset":0} 读取正文和单元格、PPT文字、字体元数据，并列出图片索引；nextOffset提示剩余正文。
 {"tool":"open_image","path":"图需/需求.xlsx","imageIndex":0} 实际查看某张内嵌图片；直接图片文件通常index=0。一次只看一张，按问题选取必要图片。
@@ -172,7 +174,7 @@ export async function requestFolderAgent(
     memory.sourceRecords = [
       ...new Map(
         [...(memory.sourceRecords || []), ...verified].map((s) => [
-          JSON.stringify([s.folderId, s.path, s.offset, s.imageIndex]),
+          JSON.stringify([s.folderId, s.path, s.page, s.offset, s.imageIndex]),
           s,
         ]),
       ).values(),
@@ -480,7 +482,21 @@ export async function requestFolderAgent(
                 folderName: target.name,
                 path: item.path,
                 version: item.version,
-                offset: typeof item.offset === "number" ? item.offset : 0,
+                offset:
+                  typeof item.page === "number"
+                    ? action.tool === "search_content"
+                      ? 0
+                      : typeof item.offset === "number"
+                        ? item.offset
+                        : 0
+                    : typeof item.offset === "number"
+                      ? item.offset
+                      : 0,
+                ...(typeof item.page === "number" ? { page: item.page } : {}),
+                ...(typeof item.location === "string"
+                  ? { location: item.location }
+                  : {}),
+                ...(item.ocr === true ? { ocr: true } : {}),
                 ...(typeof item.imageIndex === "number"
                   ? { imageIndex: item.imageIndex }
                   : {}),
@@ -490,7 +506,13 @@ export async function requestFolderAgent(
           memory.sourceRecords = [
             ...new Map(
               [...(memory.sourceRecords || []), ...currentSources].map((s) => [
-                JSON.stringify([s.folderId, s.path, s.offset, s.imageIndex]),
+                JSON.stringify([
+                  s.folderId,
+                  s.path,
+                  s.page,
+                  s.offset,
+                  s.imageIndex,
+                ]),
                 s,
               ]),
             ).values(),
@@ -513,6 +535,9 @@ export async function requestFolderAgent(
               action.query || "",
               action.offset || 0,
               action.imageIndex || 0,
+              action.page || 0,
+              action.ocr || false,
+              action.imageOffset || 0,
             ]),
           ]),
         ];

@@ -230,7 +230,11 @@ export function validateImportedProject(data: unknown): Project {
           str(s.version, 200) &&
           str(s.readAt, 100) &&
           (s.offset === undefined || finite(s.offset, 0, 10000000)) &&
-          (s.imageIndex === undefined || finite(s.imageIndex, 0, 10000)),
+          (s.imageIndex === undefined || finite(s.imageIndex, 0, 10000)) &&
+          (s.page === undefined ||
+            (Number.isInteger(s.page) && finite(s.page, 1, 100000))) &&
+          (s.location === undefined || str(s.location, 1000)) &&
+          (s.ocr === undefined || typeof s.ocr === "boolean"),
       ));
   const uniqueIds = (items: unknown[]) => {
     const ids = new Set<string>();

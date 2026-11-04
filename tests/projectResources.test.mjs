@@ -9,7 +9,12 @@ const readers = [],
 afterEach(async () => {
   for (const r of readers.splice(0)) await r.close();
   for (const root of roots.splice(0))
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
 });
 async function fixture(worker = false) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-index-"));
@@ -112,7 +117,7 @@ it("skips symlink escapes and shows unsupported-file failures without inventing 
     path.join(dir, "escape"),
     "junction",
   );
-  await fs.writeFile(path.join(dir, "scan.pdf"), "scan");
+  await fs.writeFile(path.join(dir, "legacy.doc"), "scan");
   const g = await reader.grant(dir, "p");
   const r = await reader.tool(
     g.id,

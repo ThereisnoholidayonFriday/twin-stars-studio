@@ -341,6 +341,10 @@ else {
               })
                 .png()
                 .toFile(path.join(fixtureRoot, "reading.png"));
+              await fs.writeFile(
+                path.join(fixtureRoot, "document.pdf"),
+                require("./document-fixture.cjs").pdfFixture({ scan: true }),
+              );
               return { ok: true, ...(await materials.scan(fixtureRoot)) };
             }
             if (choosingMaterials)
@@ -569,6 +573,7 @@ else {
             !!report.materialBridgeAvailable &&
             !!report.materialUiPassed &&
             !!report.folderReadBridgeAvailable &&
+            !!report.documentReadBridgeAvailable &&
             !!report.folderLinkUiPassed &&
             report.buttons > 10;
           await finishSmoke(
@@ -587,6 +592,7 @@ else {
               materialBridgeAvailable: !!report.materialBridgeAvailable,
               materialUiPassed: !!report.materialUiPassed,
               folderReadBridgeAvailable: !!report.folderReadBridgeAvailable,
+              documentReadBridgeAvailable: !!report.documentReadBridgeAvailable,
               folderLinkUiPassed: !!report.folderLinkUiPassed,
               materialUiError: report.materialUiError || "",
               credentialsRecoveredAfterRestart:

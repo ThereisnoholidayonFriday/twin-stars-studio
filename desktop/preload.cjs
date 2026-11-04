@@ -78,6 +78,7 @@ if (process.argv.includes("--studio-smoke")) {
       let materialBridgeAvailable = false;
       let materialUiPassed = false;
       let folderReadBridgeAvailable = false;
+      let documentReadBridgeAvailable = false;
       let folderLinkUiPassed = false;
       let materialUiError = "";
       const initialWorkspace = root.textContent.includes("工作空间");
@@ -187,12 +188,51 @@ if (process.argv.includes("--studio-smoke")) {
           folderId: choice.folder.id,
           input: { tool: "read_file", path: "../outside.txt" },
         });
-        const search = await ipcRenderer.invoke("studio:folder:tool", {folderId:choice.folder.id,input:{tool:"search_content",query:"fixture material text"}});
-        const revoked = await ipcRenderer.invoke("studio:folder:manage", {folderId:choice.folder.id,input:{action:"revoke"}});
-        const denied = await ipcRenderer.invoke("studio:folder:tool", {folderId:choice.folder.id,input:{tool:"list_files"}});
+        const search = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "search_content", query: "fixture material text" },
+        });
+        const pdf = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "read_file", path: "document.pdf", page: 1 },
+        });
+        const scan = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "read_file", path: "document.pdf", page: 2 },
+        });
+        const rendered = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "open_image", path: "document.pdf", page: 2 },
+        });
+        documentReadBridgeAvailable =
+          pdf.ok &&
+          pdf.text.includes("specification") &&
+          scan.ok &&
+          scan.ocr &&
+          scan.text.includes("42") &&
+          rendered.ok &&
+          rendered.image.startsWith("data:image/png;");
+        if (!documentReadBridgeAvailable)
+          materialUiError = JSON.stringify({
+            pdf: pdf.error,
+            scan: scan.error,
+            rendered: rendered.error,
+          });
+        const revoked = await ipcRenderer.invoke("studio:folder:manage", {
+          folderId: choice.folder.id,
+          input: { action: "revoke" },
+        });
+        const denied = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "list_files" },
+        });
         folderReadBridgeAvailable =
-          choice.ok && search.ok && search.matches.some(item=>item.path==="reading.txt") && revoked.ok && !denied.ok &&
-          listing.entries.length === 2 &&
+          choice.ok &&
+          search.ok &&
+          search.matches.some((item) => item.path === "reading.txt") &&
+          revoked.ok &&
+          !denied.ok &&
+          listing.entries.length === 3 &&
           read.text === "fixture material text" &&
           outside.ok === false;
       } catch {}
@@ -221,9 +261,14 @@ if (process.argv.includes("--studio-smoke")) {
           document.querySelector('button[aria-label="关联本地文件夹"]') ||
           folderButton
         ).click();
-        (await waitFor('.project-resources-button')).click();
-        await waitFor('.resource-folder');
-        folderLinkUiPassed = !document.querySelector('.material-dialog') && !document.querySelector('.wb-reference-strip img') && document.querySelector('.resource-folder').textContent.includes('material-fixture');
+        (await waitFor(".project-resources-button")).click();
+        await waitFor(".resource-folder");
+        folderLinkUiPassed =
+          !document.querySelector(".material-dialog") &&
+          !document.querySelector(".wb-reference-strip img") &&
+          document
+            .querySelector(".resource-folder")
+            .textContent.includes("material-fixture");
         document.querySelector('[aria-label="关闭项目资料"]').click();
         document.querySelector(".wb-attachment-menu > summary").click();
         [...document.querySelectorAll(".wb-attachment-options button")]
@@ -255,6 +300,7 @@ if (process.argv.includes("--studio-smoke")) {
         materialBridgeAvailable,
         materialUiPassed,
         folderReadBridgeAvailable,
+        documentReadBridgeAvailable,
         folderLinkUiPassed,
         materialUiError,
         credentialsRecoveredAfterRestart,

@@ -21,6 +21,10 @@ type Hit = {
   version: string;
   snippet?: string;
   offset?: number;
+  page?: number;
+  location?: string;
+  imageIndex?: number;
+  ocr?: boolean;
   kind?: string;
   stale?: boolean;
   error?: string;
@@ -47,9 +51,11 @@ export function ResourceSources({
             onClick={() => setSource(s)}
           >
             {s.folderName} / {s.path}
-            {s.imageIndex !== undefined
-              ? ` · 图片 ${s.imageIndex + 1}`
-              : ` · 正文 ${s.offset || 0}`}
+            {s.location
+              ? ` · ${s.location}`
+              : s.imageIndex !== undefined
+                ? ` · 图片 ${s.imageIndex + 1}`
+                : ` · 正文 ${s.offset || 0}`}
             <small>
               {!allowed.some((f) => f.id === s.folderId)
                 ? "已解除关联"
@@ -68,6 +74,57 @@ export function ResourceSources({
     </>
   );
 }
+function ResourceThumbnail({
+  project,
+  source,
+  index,
+  name,
+  onOpen,
+}: {
+  project: Project;
+  source: ResourceSource;
+  index: number;
+  name: string;
+  onOpen: () => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null),
+    [url, setUrl] = useState("");
+  useEffect(() => {
+    let active = true;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      observer.disconnect();
+      void window.studioDesktop?.folder
+        ?.tool(
+          source.folderId,
+          {
+            tool: "open_image",
+            path: source.path,
+            imageIndex: index,
+            thumbnail: true,
+          },
+          project.id,
+        )
+        .then((r) => {
+          if (active && r.ok && typeof r.image === "string") setUrl(r.image);
+        })
+        .catch(() => {});
+    });
+    if (ref.current) observer.observe(ref.current);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [source.folderId, source.path, index, project.id]);
+  return (
+    <button ref={ref} onClick={onOpen} title={name}>
+      {url ? <img src={url} alt={name} /> : <span>图片 {index + 1}</span>}
+      <small>
+        图 {index + 1} · {name.split("（")[1]?.replace("）", "") || "查看原图"}
+      </small>
+    </button>
+  );
+}
 function ResourcePreview({
   project,
   source,
@@ -77,14 +134,16 @@ function ResourcePreview({
   source: ResourceSource;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null),
+    request = useRef(0);
   const [data, setData] = useState<Record<string, unknown>>({}),
+    [catalog, setCatalog] = useState<Record<string, unknown>>({}),
     [error, setError] = useState(""),
-    [loading, setLoading] = useState(false);
-  const load = async (
-    offset = source.offset || 0,
-    imageIndex = source.imageIndex,
-  ) => {
+    [loading, setLoading] = useState(false),
+    [pageInput, setPageInput] = useState(String(source.page || 1));
+  const pdf = /\.pdf$/i.test(source.path);
+  const load = async (options: Record<string, unknown> = {}) => {
+    const token = ++request.current;
     setLoading(true);
     setError("");
     try {
@@ -92,30 +151,44 @@ function ResourcePreview({
         throw new Error("目录已解除关联。");
       const result = await window.studioDesktop?.folder?.tool(
         source.folderId,
-        {
-          tool: imageIndex === undefined ? "read_file" : "open_image",
-          path: source.path,
-          offset,
-          imageIndex,
-        },
+        { tool: "read_file", path: source.path, ...options },
         project.id,
       );
       if (!result?.ok) throw new Error(result?.error || "本机读取工具不可用。");
+      if (token !== request.current) return;
       setData(result);
+      if (Array.isArray(result.images)) setCatalog(result);
+      if (typeof result.page === "number") setPageInput(String(result.page));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "读取失败");
+      if (token === request.current)
+        setError(e instanceof Error ? e.message : "读取失败");
     } finally {
-      setLoading(false);
+      if (token === request.current) setLoading(false);
     }
   };
   useEffect(() => {
     dialog.current?.showModal();
-    void load();
+    void load({
+      offset: pdf ? 0 : source.offset || 0,
+      page: source.page,
+      imageIndex: source.imageIndex,
+      ...(source.imageIndex !== undefined ? { tool: "open_image" } : {}),
+    });
+    return () => {
+      request.current++;
+    };
   }, []);
+  const page = Number(data.page || source.page || 1),
+    count = Number(data.pageCount || 0);
+  const images = Array.isArray(catalog.images)
+    ? (catalog.images as { index: number; name: string; location?: string }[])
+    : [];
+  const [galleryPage, setGalleryPage] = useState(0);
   return createPortal(
     <dialog
       ref={dialog}
       className="resource-dialog resource-preview"
+      aria-label="资料预览"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -131,12 +204,95 @@ function ResourcePreview({
           <X size={18} />
         </button>
       </header>
-      <section>
+      <section aria-busy={loading}>
+        <div className="resource-actions resource-reader-toolbar">
+          {pdf && (
+            <>
+              <button
+                disabled={loading || page <= 1}
+                onClick={() => void load({ page: page - 1 })}
+              >
+                上一页
+              </button>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void load({ page: Number(pageInput) });
+                }}
+              >
+                <label>
+                  页码{" "}
+                  <input
+                    aria-label="PDF 页码"
+                    type="number"
+                    min={1}
+                    max={count || undefined}
+                    value={pageInput}
+                    onChange={(e) => setPageInput(e.target.value)}
+                  />
+                </label>
+                <span> / {count || "—"}</span>
+                <button disabled={loading}>跳转</button>
+              </form>
+              <button
+                disabled={loading || page >= count}
+                onClick={() => void load({ page: page + 1 })}
+              >
+                下一页
+              </button>
+              <button
+                disabled={loading}
+                onClick={() =>
+                  void load({
+                    page,
+                    tool:
+                      typeof data.image === "string"
+                        ? "read_file"
+                        : "open_image",
+                  })
+                }
+              >
+                {typeof data.image === "string" ? "读取文字" : "查看原页"}
+              </button>
+              <button
+                disabled={loading}
+                onClick={() => void load({ page, ocr: true })}
+              >
+                识别本页文字
+              </button>
+            </>
+          )}
+          {!pdf && typeof data.image === "string" && (
+            <>
+              <button disabled={loading} onClick={() => void load()}>
+                返回正文与图片
+              </button>
+              <button
+                disabled={loading}
+                onClick={() =>
+                  void load({ imageIndex: data.imageIndex, ocr: true })
+                }
+              >
+                识别图片文字
+              </button>
+            </>
+          )}
+        </div>
         {error && <p role="alert">{error}</p>}
-        {loading && <p role="status">正在读取…</p>}
+        {loading && <p role="status">正在读取与识别，内容较多时请稍候…</p>}
         {!!data.version && source.version !== data.version && (
           <p className="resource-warning">
             文件已更新。下方显示最新内容，原回答使用的是旧版本。
+          </p>
+        )}
+        {typeof data.location === "string" && (
+          <p className="resource-location">
+            {data.location}
+            {data.ocr === true ? " · 本机识别" : ""}
+            {data.cached === true ? " · 已缓存" : ""}
+            {typeof data.confidence === "number"
+              ? " · 识别置信度 " + Math.round(data.confidence) + "%"
+              : ""}
           </p>
         )}
         {Array.isArray(data.warnings) &&
@@ -145,30 +301,125 @@ function ResourcePreview({
               {String(w)}
             </p>
           ))}
-        {typeof data.text === "string" && <pre>{data.text}</pre>}
+        {!pdf && Array.isArray(data.locations) && data.locations.length > 0 && (
+          <details className="resource-locations">
+            <summary>本段位置 · {data.locations.length}</summary>
+            <div className="resource-actions">
+              {(data.locations as { offset: number; label: string }[]).map(
+                (l, i) => (
+                  <button
+                    key={i}
+                    disabled={loading}
+                    onClick={() => void load({ offset: l.offset })}
+                  >
+                    {l.label}
+                  </button>
+                ),
+              )}
+            </div>
+          </details>
+        )}
+        {typeof data.text === "string" && (
+          <pre>{data.text || "当前未提取到文字，可查看图片或原页。"}</pre>
+        )}
         {typeof data.image === "string" && (
-          <img src={data.image} alt={source.path} />
+          <img
+            className="resource-original"
+            src={data.image}
+            alt={source.path}
+          />
         )}
         <div className="resource-actions">
-          {Array.isArray(data.images) &&
-            data.images.map((image, i) => (
-              <button
-                disabled={loading}
-                key={i}
-                onClick={() => void load(0, i)}
-              >
-                查看图片 {i + 1} · {image.name}
-              </button>
-            ))}
+          {typeof data.offset === "number" && data.offset > 0 && (
+            <button
+              disabled={loading}
+              onClick={() =>
+                void load({
+                  offset: Math.max(0, Number(data.offset) - 12000),
+                  ...(pdf ? { page } : {}),
+                  ...(data.ocr === true
+                    ? { ocr: true, imageIndex: data.imageIndex }
+                    : {}),
+                })
+              }
+            >
+              上一段正文
+            </button>
+          )}
           {typeof data.nextOffset === "number" && (
             <button
               disabled={loading}
-              onClick={() => void load(Number(data.nextOffset), undefined)}
+              onClick={() =>
+                void load({
+                  offset: data.nextOffset,
+                  ...(pdf ? { page } : {}),
+                  ...(data.ocr === true
+                    ? { ocr: true, imageIndex: data.imageIndex }
+                    : {}),
+                })
+              }
             >
               继续读取正文
             </button>
           )}
         </div>
+        {!pdf && images.length > 0 && (
+          <>
+            <h3>文档图片 · {Number(catalog.imageCount) || images.length}</h3>
+            <div className="resource-image-grid">
+              {images.slice(galleryPage, galleryPage + 8).map((image) => (
+                <ResourceThumbnail
+                  key={image.index}
+                  project={project}
+                  source={source}
+                  index={image.index}
+                  name={image.name}
+                  onOpen={() =>
+                    void load({ tool: "open_image", imageIndex: image.index })
+                  }
+                />
+              ))}
+            </div>
+            <div className="resource-actions">
+              <button
+                disabled={
+                  loading || (galleryPage === 0 && !catalog.imageOffset)
+                }
+                onClick={() => {
+                  if (galleryPage > 0) setGalleryPage(galleryPage - 8);
+                  else {
+                    setGalleryPage(32);
+                    void load({
+                      imageOffset: Math.max(
+                        0,
+                        Number(catalog.imageOffset) - 40,
+                      ),
+                    });
+                  }
+                }}
+              >
+                上一组图片
+              </button>
+              <button
+                disabled={
+                  loading ||
+                  (galleryPage + 8 >= images.length &&
+                    typeof catalog.nextImageOffset !== "number")
+                }
+                onClick={() => {
+                  if (galleryPage + 8 < images.length)
+                    setGalleryPage(galleryPage + 8);
+                  else {
+                    setGalleryPage(0);
+                    void load({ imageOffset: catalog.nextImageOffset });
+                  }
+                }}
+              >
+                下一组图片
+              </button>
+            </div>
+          </>
+        )}
       </section>
     </dialog>,
     document.body,
@@ -372,7 +623,8 @@ function ResourceLibrary({
           project.id,
         );
         if (!r?.ok) throw new Error(r?.error || "搜索失败");
-        if (r.index && alive.current && token===request.current) setStatuses(v=>({...v,[f.id]:r.index as Status}));
+        if (r.index && alive.current && token === request.current)
+          setStatuses((v) => ({ ...v, [f.id]: r.index as Status }));
         if (Array.isArray(r.matches))
           result.push(...r.matches.map((h) => ({ ...h, folderId: f.id })));
         next[f.id] = typeof r.nextOffset === "number" ? r.nextOffset : null;
@@ -539,7 +791,11 @@ function ResourceLibrary({
                     folderName: f.name,
                     path: h.path,
                     version: h.version,
-                    offset: h.offset,
+                    offset: h.page ? 0 : h.offset,
+                    page: h.page,
+                    location: h.location,
+                    imageIndex: h.imageIndex,
+                    ocr: h.ocr,
                     readAt: new Date().toISOString(),
                   });
               }}
@@ -547,6 +803,7 @@ function ResourceLibrary({
               <strong>{h.path}</strong>
               <small>
                 {folders.find((f) => f.id === h.folderId)?.name}
+                {h.location ? ` · ${h.location}` : ""}
                 {h.stale ? " · 已变化，请重新读取" : ""}
               </small>
               <p>{h.error || h.snippet || "查看文件内容与图片"}</p>
@@ -563,8 +820,8 @@ function ResourceLibrary({
         )}
         <p className="resource-footnote">
           目前支持
-          TXT、Markdown、CSV、JSON、YAML、Word（DOCX）、Excel（XLSX）、PPT（PPTX）及图片。扫描件
-          OCR 将在后续版本提供；无法解析的文件会显示原因。
+          PDF、TXT、Markdown、CSV、JSON、YAML、Word（DOCX）、Excel（XLSX）、PPT（PPTX）及图片。扫描页打开后自动进行中英文
+          OCR；图片文字可按需识别。识别在本机完成，识别后的内容可搜索。
         </p>
       </section>
       {preview && (

@@ -7,6 +7,9 @@ export type ResourceSource = {
   version: string;
   offset?: number;
   imageIndex?: number;
+  page?: number;
+  location?: string;
+  ocr?: boolean;
   readAt: string;
 };
 export function projectFolders(
