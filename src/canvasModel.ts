@@ -93,6 +93,8 @@ export async function requestCanvasModel(
   let text = "";
   let error = "";
   let taskId = "";
+  let callDetails = "";
+  let requestPrompt: string | undefined;
   const image = ["generate", "migrate"].includes(input.operation);
   const count = image ? (input.count ?? 1) : 1;
   try {
@@ -187,6 +189,10 @@ export async function requestCanvasModel(
             }),
       });
       taskId = result.taskId || "";
+      callDetails = [result.requestDetails, result.providerDetail]
+        .filter(Boolean)
+        .join("\n\n");
+      requestPrompt = result.requestPrompt;
       if (!result.ok)
         throw new Error(
           `${result.error || "接口调用失败"}${taskId ? `（任务 ID：${taskId}）` : ""}`,
@@ -222,5 +228,7 @@ export async function requestCanvasModel(
     error,
     elapsedMs: Math.round(performance.now() - started),
     taskId,
+    callDetails,
+    requestPrompt,
   };
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ModelConfig } from "../types";
 import RequestElapsed from "./RequestElapsed";
+import ModelCallDetails from "./ModelCallDetails";
 import { useProjectActivity } from "../projectActivity";
 import {
   formatLatency,
@@ -44,6 +45,12 @@ export function ModelTestResult({ result }: { result: ModelResult }) {
         测试时间 {new Date(result.checkedAt).toLocaleTimeString("zh-CN")}
       </small>
       {result.text && <pre>{result.text}</pre>}
+      <ModelCallDetails
+        details={[result.requestDetails, result.providerDetail]
+          .filter(Boolean)
+          .join("\n\n")}
+        prompt={result.requestPrompt}
+      />
       {result.partialText && (
         <details>
           <summary>查看已返回的部分回答（未完成）</summary>

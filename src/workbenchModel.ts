@@ -206,6 +206,10 @@ export async function requestWorkbenchModel(
       assets,
       delivery: complete ? ("complete" as const) : ("failed" as const),
       latencyMs: result.elapsedMs,
+      callDetails: [result.requestDetails, result.providerDetail]
+        .filter(Boolean)
+        .join("\n\n"),
+      requestPrompt: result.requestPrompt,
       text: complete
         ? action === "image"
           ? `已${references.length ? "按引用图片修改并生成" : "生成"} ${assets.length} 张图片，已加入项目图库。可继续输入修改要求。${cacheWarning}`

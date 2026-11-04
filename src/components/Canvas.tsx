@@ -1619,6 +1619,8 @@ function CanvasWorkspace({
                 data: {
                   ...n.data,
                   executionMessage: message,
+                  callDetails: reply.callDetails,
+                  requestPrompt: reply.requestPrompt,
                   executionFailed: incomplete || stale,
                   latencyMs: reply.elapsedMs,
                 },

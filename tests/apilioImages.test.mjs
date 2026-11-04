@@ -19,6 +19,23 @@ const request = (extra = {}, config = {}) => ({
   ...extra,
 });
 describe("Apilio Banana image contract", () => {
+  it("preserves actionable configuration errors through the transport", async () => {
+    const fetcher = vi.fn();
+    const result = await forwardModel(
+      request(
+        {},
+        {
+          imageAdapter: "apilio-banana",
+          protocol: "gemini",
+        },
+      ),
+      fetcher,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.httpStatus).toBe(400);
+    expect(result.error).toContain("OpenAI 兼容协议");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
   it("sends the screenshot's 21:9 / 2K / three references in the documented JSON fields", () => {
     const result = buildModelRequest(request());
     expect(result.url).toBe("https://api.apilio.ai/v1/images/generations");

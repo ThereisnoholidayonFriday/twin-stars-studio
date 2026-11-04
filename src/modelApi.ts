@@ -59,6 +59,9 @@ export const protocolLabels = {
 };
 export type ModelAction = "models" | "test" | "chat" | "image";
 export type ModelResult = {
+  requestDetails?: string;
+  requestPrompt?: string;
+  providerDetail?: string;
   ok: boolean;
   error?: string;
   httpStatus?: number;

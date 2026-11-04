@@ -1,4 +1,5 @@
 import { memo, useContext, useRef, useState } from "react";
+import ModelCallDetails from "./ModelCallDetails";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import {
   ArrowUp,
@@ -346,6 +347,16 @@ function CanvasNodeCard({
         >
           {data.executionMessage}
         </div>
+      )}
+      {runState !== "running" && typeof data.callDetails === "string" && (
+        <ModelCallDetails
+          details={data.callDetails}
+          prompt={
+            typeof data.requestPrompt === "string"
+              ? data.requestPrompt
+              : undefined
+          }
+        />
       )}
       {prompt && !!data.generatedByModelId && data.status && (
         <div className="sn-execution-message" role="status">

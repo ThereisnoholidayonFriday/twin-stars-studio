@@ -1,5 +1,7 @@
 const bananaModel =
   /^(?:gemini-nano-banana|nano-banana|gemini-[\w.-]*image)(?:[\w.-]*)$/i;
+const configurationError = (message) =>
+  Object.assign(new Error(message), { status: 400, category: "configuration" });
 
 export function isApilioBanana(input) {
   if (input?.action !== "image") return false;
@@ -16,9 +18,11 @@ export function isApilioBanana(input) {
 /** Apilio's documented Dall-e-compatible Banana JSON contract. No paid retries. */
 export function apilioBananaPayload(input, references, imageConfig) {
   if (new URL(input.config.baseUrl).hostname !== "api.apilio.ai")
-    throw new Error("Apilio 图片适配请使用 https://api.apilio.ai 地址。");
+    throw configurationError(
+      "Apilio 图片适配请使用 https://api.apilio.ai 地址。",
+    );
   if ((input.config.protocol || "openai") !== "openai")
-    throw new Error("Apilio 图片适配需选择 OpenAI 兼容协议。");
+    throw configurationError("Apilio 图片适配需选择 OpenAI 兼容协议。");
   let model = input.config.modelId.trim();
   // These three IDs are listed in Apilio's model hub. Keep the same model
   // family, selecting its resolution variant from the user's generation settings.

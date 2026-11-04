@@ -70,6 +70,8 @@ export type Task = {
   error?: string;
 };
 export type Message = {
+  callDetails?: string;
+  requestPrompt?: string;
   deletedAt?: string;
   errorDetail?: string;
   action?: "chat" | "image";

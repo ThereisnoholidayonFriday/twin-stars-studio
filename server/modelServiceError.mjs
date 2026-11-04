@@ -1,5 +1,6 @@
-/** Read a bounded provider error; never expose echoed prompts, keys or arbitrary HTML. */
-export async function modelServiceError(response) {
+import { providerErrorDetail } from "./modelDiagnostics.mjs";
+/** Read a bounded provider error; do not expose keys or arbitrary HTML. */
+export async function modelServiceError(response, input) {
   let text = "";
   const reader = response.body?.getReader();
   if (reader) {
@@ -92,5 +93,6 @@ export async function modelServiceError(response) {
   return Object.assign(new Error(`HTTP ${status} · ${message}`), {
     status,
     category,
+    providerDetail: providerErrorDetail(data, response, input),
   });
 }

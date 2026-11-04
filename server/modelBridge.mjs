@@ -1,5 +1,6 @@
 import { modelServiceError } from "./modelServiceError.mjs";
 import { modelFetch } from "./modelFetch.mjs";
+import { describeModelRequest } from "./modelDiagnostics.mjs";
 import { isApilioBanana, apilioBananaPayload } from "./apilioImages.mjs";
 import {
   MODEL_BODY_LIMIT,
@@ -538,12 +539,14 @@ export async function forwardModel(
   onProgress,
 ) {
   const start = performance.now();
+  let diagnostics;
   try {
     // Old timeoutSeconds settings deliberately do not impose a model deadline.
     const signal = externalSignal || new AbortController().signal;
     if (input?.action === "image") onProgress?.({ stage: "preparing" });
     input = await resolveReferenceImages(input, fetcher, signal);
     const { url, options } = buildModelRequest(input);
+    diagnostics = describeModelRequest(input, { url, options });
     if (isEvolinkImage(input)) {
       const result = await runEvolinkImage(
         input,
@@ -565,7 +568,7 @@ export async function forwardModel(
     const fetchJson = async (target) => {
       const upstream = await fetcher(target, { ...options, signal });
       if (!upstream.ok) {
-        throw await modelServiceError(upstream);
+        throw await modelServiceError(upstream, input);
       }
       return { data: await readJson(upstream), status: upstream.status };
     };
@@ -602,6 +605,7 @@ export async function forwardModel(
     if (input.action === "image") onProgress?.({ stage: "receiving" });
     return {
       ...result,
+      ...diagnostics,
       ok: true,
       httpStatus: status,
       elapsedMs: Math.round(performance.now() - start),
@@ -612,6 +616,8 @@ export async function forwardModel(
       error.name === "AbortError" || error.name === "TimeoutError";
     return {
       ok: false,
+      ...diagnostics,
+      ...(error.providerDetail ? { providerDetail: error.providerDetail } : {}),
       httpStatus: error.status,
       errorCategory: error.category,
       elapsedMs: Math.round(performance.now() - start),
