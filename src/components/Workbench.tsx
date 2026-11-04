@@ -25,7 +25,6 @@ import {
   Download,
   FileText,
   FolderOpen,
-  Globe2,
   ImagePlus,
   Images,
   Grid2X2,
@@ -1122,7 +1121,6 @@ export default function Workbench({
             </button>
           </div>
         </div>
-        <MaxWorkflowPanel project={project} onChange={patch} compact />
         <ProjectMembers
           project={project}
           models={models}
@@ -1133,13 +1131,14 @@ export default function Workbench({
           onSettings={onSettings}
         />
         <div className="management-actions" style={{ padding: "8px 24px" }}>
-          <button
-            className="button secondary"
-            onClick={() => setShowDeletedMessages((value) => !value)}
-          >
-            {showDeletedMessages ? "返回对话" : "已删除消息"} ·{" "}
-            {project.messages.filter((m) => m.deletedAt).length}
-          </button>
+          {showDeletedMessages && (
+            <button
+              className="button secondary"
+              onClick={() => setShowDeletedMessages(false)}
+            >
+              返回对话
+            </button>
+          )}
           {!showDeletedMessages && (
             <button
               className="button secondary"
@@ -1532,15 +1531,6 @@ export default function Workbench({
                   <FolderOpen size={14} />
                   关联文件夹
                 </button>
-              )}
-              {window.studioDesktop?.web && (
-                <span
-                  className="wb-web-ready"
-                  title="可自动搜索公开网页、读取链接和查看页面截图"
-                >
-                  <Globe2 size={13} />
-                  联网可用
-                </span>
               )}
               {project.linkedFolder && (
                 <details className="wb-folder-chip" aria-label="关联文件夹">
@@ -1975,6 +1965,22 @@ export default function Workbench({
               ))}
             </nav>
             <div className="wb-workspace-scroll">
+              {project.messages.some((message) => message.deletedAt) && (
+                <button
+                  className="button secondary wb-restore-messages"
+                  onClick={() => {
+                    setShowDeletedMessages(true);
+                    setRightCollapsed(true);
+                  }}
+                >
+                  <RotateCcw size={13} />
+                  恢复已删除消息 ·{" "}
+                  {
+                    project.messages.filter((message) => message.deletedAt)
+                      .length
+                  }
+                </button>
+              )}
               {tab !== "intake" && project.maxWorkflow && (
                 <MaxWorkflowPanel project={project} onChange={patch} />
               )}

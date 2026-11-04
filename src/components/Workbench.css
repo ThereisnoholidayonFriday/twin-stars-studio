@@ -3596,13 +3596,8 @@
   color: #4e5c70;
   font-size: 12px;
 }
-.wb-web-ready {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 9px;
-  color: #718096;
-  font-size: 11px;
+.wb-restore-messages {
+  margin-bottom: 16px;
 }
 .studio-shell.apple-ui .wb-composer .wb-composer-header {
   justify-content: flex-start;

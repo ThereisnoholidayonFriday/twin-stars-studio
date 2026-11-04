@@ -57,6 +57,7 @@ import {
   MessageSquare,
   MoreHorizontal,
   Palette,
+  Pencil,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -854,6 +855,14 @@ function Studio() {
                   <Folder size={16} />
                   <span>{p.name}</span>
                 </button>
+                <button
+                  className="icon-button project-rename-shortcut"
+                  title={`重命名 ${p.name}`}
+                  aria-label={`重命名项目 ${p.name}`}
+                  onClick={() => setRenameProjectId(p.id)}
+                >
+                  <Pencil size={14} />
+                </button>
                 <LifecycleActions
                   item={p}
                   name={`最近项目 ${p.name}`}
@@ -912,19 +921,28 @@ function Studio() {
                   <PanelLeftClose size={18} />
                 )}
               </button>
-              <span className="breadcrumb">
-                {state.view === "home"
-                  ? "工作空间"
-                  : state.view === "settings"
-                    ? "设置中心"
-                    : state.view === "brand"
-                      ? "品牌规范"
-                      : state.view === "assets"
-                        ? "项目素材"
-                        : project?.name || projectModeNames[mode]}
-              </span>
-              {state.view !== "home" && state.view !== "settings" && (
-                <ChevronDown size={13} className="muted" />
+              {project && ["workbench", "canvas"].includes(state.view) ? (
+                <button
+                  className="project-title-rename"
+                  title="重命名项目"
+                  aria-label="重命名当前项目"
+                  onClick={() => setRenameProjectId(project.id)}
+                >
+                  <span className="breadcrumb">{project.name}</span>
+                  <Pencil size={14} />
+                </button>
+              ) : (
+                <span className="breadcrumb">
+                  {state.view === "home"
+                    ? "工作空间"
+                    : state.view === "settings"
+                      ? "设置中心"
+                      : state.view === "brand"
+                        ? "品牌规范"
+                        : state.view === "assets"
+                          ? "项目素材"
+                          : project?.name || projectModeNames[mode]}
+                </span>
               )}
             </div>
             <div className="mode-switch">
