@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ModelConfig } from "../types";
+import RequestElapsed from "./RequestElapsed";
+import { useProjectActivity } from "../projectActivity";
 import {
   formatLatency,
   modelFingerprint,
@@ -41,6 +43,12 @@ export function ModelTestResult({ result }: { result: ModelResult }) {
         测试时间 {new Date(result.checkedAt).toLocaleTimeString("zh-CN")}
       </small>
       {result.text && <pre>{result.text}</pre>}
+      {result.partialText && (
+        <details>
+          <summary>查看已返回的部分回答（未完成）</summary>
+          <pre>{result.partialText}</pre>
+        </details>
+      )}
       {result.images?.map((src, i) => (
         <img
           key={i}
@@ -67,6 +75,8 @@ export default function ModelConnection({
     [result, setResult] = useState<ModelResult | null>(null),
     [models, setModels] = useState<{ id: string; name: string }[]>([]),
     [search, setSearch] = useState("");
+  const [startedAt, setStartedAt] = useState(0);
+  useProjectActivity(`model-test:${model.id}`, busy);
   const abort = useRef<AbortController | null>(null),
     revision = useRef(0);
   const fingerprint = modelFingerprint(model, token);
@@ -89,6 +99,7 @@ export default function ModelConnection({
     const current = ++revision.current;
     abort.current = new AbortController();
     setBusy(true);
+    setStartedAt(Date.now());
     setResult(null);
     const next = await modelRequest(model, action, {
       token,
@@ -111,7 +122,7 @@ export default function ModelConnection({
           disabled={busy}
           onClick={() => run("models")}
         >
-          获取模型列表
+          获取可用模型
         </button>
         <button
           type="button"
@@ -119,7 +130,7 @@ export default function ModelConnection({
           disabled={busy}
           onClick={() => run(image ? "image" : "test")}
         >
-          {image ? "生成测试图片（1 张）" : "测试模型连接"}
+          {image ? "测试生图 · 1 张" : "测试连接"}
         </button>
         {busy && (
           <button
@@ -141,6 +152,7 @@ export default function ModelConnection({
           </button>
         )}
       </div>
+      {busy && <RequestElapsed startedAt={startedAt} />}
       <p className="settings-muted-small">
         {busy
           ? "正在请求模型服务…"
@@ -223,8 +235,11 @@ export function ModelProtocolFields({
             onChange({
               ...model,
               protocol: e.target.value as ModelConfig["protocol"],
+              imageAdapter:
+                e.target.value === "openai" ? model.imageAdapter : "standard",
               chatPath: "",
               imagePath: "",
+              imageEditPath: "",
             })
           }
         >
@@ -235,31 +250,62 @@ export function ModelProtocolFields({
           ))}
         </select>
       </label>
+      {modelIsImage(model) && (
+        <label>
+          图片服务适配
+          <select
+            aria-label="图片服务适配"
+            value={model.imageAdapter || "standard"}
+            onChange={(e) =>
+              onChange({
+                ...model,
+                imageAdapter: e.target.value as ModelConfig["imageAdapter"],
+                ...(e.target.value !== "standard"
+                  ? { protocol: "openai", timeoutSeconds: 300 }
+                  : {}),
+              })
+            }
+          >
+            <option value="standard">标准协议（使用上方协议）</option>
+            <option value="evolink-gemini">
+              EvoLink · Banana / Gemini 图像
+            </option>
+            <option value="evolink-gpt">EvoLink · GPT Image</option>
+          </select>
+          {model.imageAdapter?.startsWith("evolink-") && (
+            <small>
+              使用官方 api.evolink.ai 地址及该服务的实际模型
+              ID。本地参考图会上传到 EvoLink
+              临时存储；提交一次任务后轮询结果，不自动重提生图请求。
+            </small>
+          )}
+        </label>
+      )}
       <div className="settings-form-grid">
         <label>
-          请求超时（秒）
-          <input
-            type="number"
-            min={3}
-            max={300}
-            value={model.timeoutSeconds ?? 60}
-            onChange={(e) =>
-              onChange({ ...model, timeoutSeconds: Number(e.target.value) })
-            }
-          />
+          请求等待
+          <input value="不限时，支持手动停止" readOnly />
+          <small>
+            持续显示已用时间；切换页面不中断调用。服务商仍可能自行返回超时。
+          </small>
         </label>
-        <label>
-          最大输出 tokens
-          <input
-            type="number"
-            min={16}
-            max={32768}
-            value={model.maxOutputTokens ?? 2048}
-            onChange={(e) =>
-              onChange({ ...model, maxOutputTokens: Number(e.target.value) })
-            }
-          />
-        </label>
+        {!modelIsImage(model) && (
+          <label>
+            回答长度上限 <span>tokens</span>
+            <input
+              type="number"
+              min={16}
+              max={32768}
+              value={model.maxOutputTokens ?? 8192}
+              onChange={(e) =>
+                onChange({ ...model, maxOutputTokens: Number(e.target.value) })
+              }
+            />
+            <small>
+              默认 8192。长回答可适当调高；实际范围与费用取决于服务商。
+            </small>
+          </label>
+        )}
       </div>
       <details className="model-advanced">
         <summary>高级接口路径（相对于 Base URL）</summary>
@@ -289,6 +335,18 @@ export function ModelProtocolFields({
             onChange={(e) => onChange({ ...model, imagePath: e.target.value })}
           />
         </label>
+        {protocol === "openai" && (
+          <label>
+            图片编辑路径
+            <input
+              value={model.imageEditPath || ""}
+              placeholder="/images/edits"
+              onChange={(e) =>
+                onChange({ ...model, imageEditPath: e.target.value })
+              }
+            />
+          </label>
+        )}
         <small>
           留空使用默认值。可填写 https://服务地址/v1
           或完整请求地址；自定义路径不要重复 /v1。

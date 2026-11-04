@@ -4,14 +4,14 @@
   gap: 6px;
   white-space: nowrap;
   font-size: 11px;
-  color: #ddd;
+  color: var(--canvas-text);
   padding: 5px 6px;
   border-radius: 6px;
   background: transparent;
 }
 .cf-output-trigger:hover,
 .cf-icon:hover {
-  background: #3b3b3b;
+  background: var(--canvas-surface);
 }
 .cf-output-panel {
   position: fixed;
@@ -19,9 +19,9 @@
   box-sizing: border-box;
   z-index: 1200;
   padding: 15px;
-  background: #292929;
-  color: #ddd;
-  border: 1px solid #4a4a4a;
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+  border: 1px solid var(--canvas-line);
   border-radius: 12px;
   box-shadow: 0 12px 42px #0005;
   font:
@@ -30,7 +30,7 @@
     sans-serif;
   max-height: calc(100vh - 32px);
   overflow: auto;
-  color-scheme: dark;
+  color-scheme: light;
 }
 .cf-output-panel button {
   font: inherit;
@@ -51,11 +51,11 @@
 .cf-text-panel header button {
   padding: 3px;
   display: flex;
-  color: #aaa;
+  color: var(--canvas-muted);
 }
 .cf-label {
   font-size: 10px;
-  color: #999;
+  color: var(--canvas-muted);
   margin: 13px 0 8px;
 }
 .cf-ratio-grid {
@@ -64,7 +64,7 @@
   gap: 6px;
 }
 .cf-ratio-grid button {
-  border: 1px solid #454545;
+  border: 1px solid var(--canvas-line);
   padding: 9px 4px;
   border-radius: 6px;
   display: flex;
@@ -78,15 +78,15 @@
   max-width: 15px;
   max-height: 14px;
   width: 14px;
-  border: 1px solid #999;
+  border: 1px solid var(--canvas-line);
 }
 .cf-output-panel .active {
-  background: #444;
-  border-color: #929292;
-  color: #fff;
+  background: var(--canvas-surface);
+  border-color: var(--canvas-line);
+  color: var(--canvas-text);
 }
 .cf-output-panel button:hover {
-  background: #3a3a3a;
+  background: var(--canvas-surface);
 }
 .cf-custom-toggle {
   display: flex;
@@ -109,7 +109,7 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
-  color: #aaa;
+  color: var(--canvas-muted);
   font-size: 10px;
 }
 .cf-custom-fields input,
@@ -117,9 +117,9 @@
   min-width: 0;
   width: 100%;
   height: 32px !important;
-  border: 1px solid #505050 !important;
-  background: #202020 !important;
-  color: #eee !important;
+  border: 1px solid var(--canvas-line) !important;
+  background: var(--canvas-surface) !important;
+  color: var(--canvas-text) !important;
   border-radius: 6px;
   padding: 7px !important;
   box-sizing: border-box;
@@ -129,13 +129,13 @@
 .cf-custom-fields > span,
 .cf-custom-fields > small {
   padding-bottom: 9px;
-  color: #888;
+  color: var(--canvas-muted);
 }
 .cf-segment {
   display: flex;
   padding: 3px;
   border-radius: 7px;
-  background: #202020;
+  background: var(--canvas-surface);
   gap: 3px;
 }
 .cf-segment button {
@@ -151,7 +151,7 @@
 .cf-icon {
   padding: 6px;
   border-radius: 6px;
-  color: #aaa;
+  color: var(--canvas-muted);
   display: flex;
 }
 .cf-text-panel {
@@ -161,12 +161,12 @@
   bottom: calc(100% + 10px);
   width: 232px;
   padding: 14px;
-  border: 1px solid #505050;
-  background: #292929;
+  border: 1px solid var(--canvas-line);
+  background: var(--canvas-surface);
   border-radius: 10px;
   box-shadow: 0 10px 30px #0005;
   font-size: 11px;
-  color: #ccc;
+  color: var(--canvas-text);
   text-align: left;
 }
 .cf-text-panel label {
@@ -178,9 +178,9 @@
 }
 .cf-text-panel select,
 .cf-param select {
-  background: #303030 !important;
-  color: #ddd !important;
-  border: 1px solid #484848 !important;
+  background: var(--canvas-surface) !important;
+  color: var(--canvas-text) !important;
+  border: 1px solid var(--canvas-line) !important;
   border-radius: 6px;
   padding: 6px 8px !important;
   min-width: 0;
@@ -191,8 +191,8 @@
   padding: 9px !important;
   width: 100%;
   border-radius: 6px;
-  background: #e7e7e7 !important;
-  color: #222 !important;
+  background: var(--canvas-muted-surface) !important;
+  color: var(--canvas-text) !important;
   font-size: 11px !important;
 }
 .cf-translate:disabled {
@@ -210,7 +210,7 @@
   justify-content: space-between;
   gap: 12px;
   font-size: 10px;
-  color: #aaa;
+  color: var(--canvas-muted);
   min-width: 0;
 }
 .cf-param > span {
@@ -222,7 +222,7 @@
   font-size: 10px;
 }
 .cf-param input[type="checkbox"] {
-  accent-color: #ddd;
+  accent-color: var(--canvas-text);
   width: 14px !important;
   height: 14px !important;
 }
@@ -241,7 +241,7 @@
   width: 75px !important;
   min-width: 40px;
   height: 14px !important;
-  accent-color: #ccc;
+  accent-color: var(--canvas-text);
   padding: 0 !important;
   border: 0 !important;
   box-shadow: none !important;
@@ -250,35 +250,172 @@
   width: 30px;
   text-align: right;
   font-size: 10px;
-  color: #bbb;
+  color: var(--canvas-muted);
 }
 .cf-model-picker {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   min-width: 0;
-  max-width: 170px;
-  color: #ccc;
-  padding: 3px;
-  border-radius: 5px;
+  max-width: 240px;
+  color: var(--canvas-text);
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.cf-model-picker span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.cf-model-picker svg {
+  flex-shrink: 0;
 }
 .cf-model-picker:hover {
-  background: #373737;
+  background: var(--canvas-surface);
 }
-.cf-model-picker select {
-  appearance: none;
-  border: 0 !important;
-  background: transparent !important;
-  color: #ccc !important;
-  font-size: 10px;
-  padding: 4px !important;
-  box-shadow: none !important;
+.cf-model-picker:focus-visible {
+  outline: 2px solid var(--canvas-line);
+  outline-offset: 2px;
+}
+.cf-model-panel {
+  position: fixed;
+  z-index: 1400;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 12px;
+  border: 1px solid var(--canvas-line);
+  border-radius: 12px;
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+  box-shadow: 0 12px 42px #0008;
+  font:
+    13px/1.5 "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  color-scheme: light;
+}
+.cf-model-panel header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  flex-shrink: 0;
+}
+.cf-model-panel header strong {
+  display: block;
+  font-size: 14px;
+}
+.cf-model-panel header small {
+  display: block;
+  margin-top: 3px;
+  color: var(--canvas-muted);
+}
+.cf-model-panel button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cf-model-panel header button {
+  background: transparent;
+  border: 0;
+  padding: 4px;
+  border-radius: 5px;
+}
+.cf-model-panel button:focus-visible {
+  outline: 2px solid var(--canvas-line);
+  outline-offset: -2px;
+}
+.cf-model-search {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--canvas-line);
+  border-radius: 7px;
+  flex-shrink: 0;
+}
+.cf-model-search input {
   width: 100%;
   min-width: 0;
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: var(--canvas-text);
   outline: none;
-  text-overflow: ellipsis;
 }
-.cf-model-picker option {
-  background: #2d2d2d;
-  color: #ddd;
+.cf-model-search:focus-within {
+  border-color: var(--canvas-line);
+}
+.cf-model-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.cf-model-list h4 {
+  margin: 10px 5px 5px;
+  color: var(--canvas-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.cf-model-option {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+}
+.cf-model-option:hover:not(:disabled),
+.cf-model-option.is-selected {
+  background: var(--canvas-surface);
+}
+.cf-model-option:disabled {
+  cursor: default;
+  color: var(--canvas-muted);
+}
+.cf-model-option > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.cf-model-description {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+.cf-model-description strong,
+.cf-model-description code,
+.cf-model-description small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cf-model-description strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.cf-model-description code {
+  color: var(--canvas-text);
+  font-size: 11px;
+}
+.cf-model-description small {
+  color: var(--canvas-muted);
+  font-size: 11px;
+}
+.cf-model-empty {
+  padding: 14px 8px;
+  color: var(--canvas-muted);
 }

@@ -1,7 +1,10 @@
-import { useContext, useRef, useState } from "react";
+import { memo, useContext, useRef, useState } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import {
   ArrowUp,
+  X,
+  Download,
+  RefreshCw,
   ChevronDown,
   ChevronRight,
   Group,
@@ -41,7 +44,7 @@ import {
 } from "./CanvasFields";
 import "./CanvasNodeCard.css";
 import { NodeContext } from "./CanvasNodeContext";
-export default function CanvasNodeCard({
+function CanvasNodeCard({
   id,
   data,
   selected,
@@ -140,7 +143,12 @@ export default function CanvasNodeCard({
           title="IN · 拖到空白添加上游"
         />
         {data.url ? (
-          <img src={data.url} alt={data.label} draggable={false} />
+          <img
+            src={data.url}
+            alt={data.label}
+            draggable={false}
+            decoding="async"
+          />
         ) : (
           <button
             className="sn-empty-picture nodrag"
@@ -150,6 +158,85 @@ export default function CanvasNodeCard({
             <ImagePlus size={32} />
             <span>上传图片</span>
           </button>
+        )}
+        {data.url && (
+          <div
+            className="studio-picture-footer nodrag nopan"
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            {!!data.legacyPreview && (
+              <p className="studio-picture-legacy" role="status">
+                旧版演示预览 · 非模型生成
+                <br />
+                白边和演示文字已写入旧图片
+              </p>
+            )}
+            {data.kind === "result" && !data.legacyPreview && (
+              <div className="studio-picture-result-meta">
+                <span>
+                  {data.producerRunning
+                    ? "上次结果 · 正在生成新一批"
+                    : data.outputWarning
+                      ? "返回结果不符"
+                      : data.stale
+                        ? "历史结果 · 不计入本次生成"
+                        : "生成结果"}
+                </span>
+                {!!data.requestedCount && (
+                  <span>
+                    本批 {String(data.outputIndex)}/{String(data.returnedCount)}{" "}
+                    · 要求 {String(data.requestedCount)} 张
+                  </span>
+                )}
+                {!!data.requestedOutput && (
+                  <span>目标 {String(data.requestedOutput)}</span>
+                )}
+                {!!data.outputWarning && (
+                  <span
+                    className="studio-picture-output-warning nowheel"
+                    role="status"
+                  >
+                    {String(data.outputWarning)}
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="studio-picture-save-row">
+              <span>
+                {data.width && data.height
+                  ? `${data.width} × ${data.height} px`
+                  : "原始图片"}
+              </span>
+              <button
+                type="button"
+                aria-label={`保存原图：${data.label}`}
+                title="保存原始图片文件，不截取画布、不缩放或压缩"
+                disabled={actions.savingImages?.includes(id)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  actions.saveImage?.(id);
+                }}
+              >
+                <Download size={13} />
+                {actions.savingImages?.includes(id) ? "保存中…" : "保存原图"}
+              </button>
+            </div>
+            {!!data.legacyPreview && (
+              <button
+                type="button"
+                className="studio-picture-regenerate"
+                disabled={actions.busy}
+                title="使用原生成节点和原始参考图调用模型，费用以服务商计费为准"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  actions.regenerate?.(id);
+                }}
+              >
+                <RefreshCw size={13} />
+                从原图重新生成
+              </button>
+            )}
+          </div>
         )}
         {data.url && selected && data.showActions !== false && (
           <div
@@ -231,7 +318,7 @@ export default function CanvasNodeCard({
                 ? "已完成"
                 : runState === "stopped"
                   ? "已停止"
-                  : "待处理"}
+                  : "失败"}
           </span>
         )}
         {!prompt &&
@@ -252,6 +339,19 @@ export default function CanvasNodeCard({
             </button>
           )}
       </header>
+      {runState !== "running" && typeof data.executionMessage === "string" && (
+        <div
+          className={`sn-execution-message ${data.executionFailed ? "is-error" : ""}`}
+          role={data.executionFailed ? "alert" : "status"}
+        >
+          {data.executionMessage}
+        </div>
+      )}
+      {prompt && !!data.generatedByModelId && data.status && (
+        <div className="sn-execution-message" role="status">
+          {data.status}
+        </div>
+      )}
       {prompt ? (
         <textarea
           className="sn-prompt sn-text-only nodrag nowheel"
@@ -268,15 +368,8 @@ export default function CanvasNodeCard({
                 <div
                   className={`sn-reference-strip ${operation.id === "image-select" || operation.id === "image-collect" ? "sn-image-list" : ""}`}
                 >
-                  {refs
-                    .slice(
-                      0,
-                      operation.id === "image-select" ||
-                        operation.id === "image-collect"
-                        ? refs.length
-                        : 4,
-                    )
-                    .map((ref, index) => (
+                  {refs.map((ref, index) => (
+                    <div className="sn-reference-thumb" key={ref.id}>
                       <button
                         key={ref.id}
                         className="nodrag"
@@ -308,7 +401,21 @@ export default function CanvasNodeCard({
                           </small>
                         )}
                       </button>
-                    ))}
+                      <button
+                        className="sn-remove-ref nodrag nopan"
+                        aria-label={`移除参考图片 ${index + 1}`}
+                        title="移除引用，保留原图"
+                        disabled={actions.busy}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          actions.removeReference?.(id, ref.id);
+                        }}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ))}
                   <button
                     className="sn-add-ref nodrag"
                     aria-label="添加参考图片"
@@ -369,11 +476,13 @@ export default function CanvasNodeCard({
               placeholder={
                 operation.id === "text-join"
                   ? "追加文本（可选）…"
-                  : operation.id === "prompt-reverse"
-                    ? "输入分析重点（可选）…"
-                    : operation.id === "prompt-edit"
-                      ? "输入需要改写的提示词…"
-                      : "描述想要的画面…"
+                  : operation.id === "angle-reference"
+                    ? "补充角度要求（可选）…"
+                    : operation.id === "prompt-reverse"
+                      ? "输入分析重点（可选）…"
+                      : operation.id === "prompt-edit"
+                        ? "输入需要改写的提示词…"
+                        : "描述想要的画面…"
               }
               value={data.prompt || ""}
               onChange={(event) => patch({ prompt: event.target.value })}
@@ -496,3 +605,5 @@ export default function CanvasNodeCard({
     </div>
   );
 }
+
+export default memo(CanvasNodeCard);

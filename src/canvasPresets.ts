@@ -1,8 +1,8 @@
 import type { ModelConfig } from "./types";
+import { selectCanvasModel } from "./canvasModel";
 import {
   createOperationParams,
   getOperation,
-  supportsOperationModel,
   type OperationId,
 } from "./canvasOperations";
 import type { GraphFragment } from "./canvasGraph";
@@ -84,9 +84,7 @@ export function createPreset(
         },
         resolution: "2K",
         outputSizeMode: "auto",
-        modelId: models.find((model) =>
-          supportsOperationModel(operation, model.capabilities),
-        )?.id,
+        modelId: selectCanvasModel(models, operation)?.id,
       },
     });
     edges.push({

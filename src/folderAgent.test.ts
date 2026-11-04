@@ -1,0 +1,256 @@
+import { it, expect, vi, afterEach } from "vitest";
+import { requestFolderAgent, parseFolderAction } from "./folderAgent";
+import { modelRequest } from "./modelApi";
+import type { ModelConfig } from "./types";
+vi.mock("./modelApi", () => ({
+  modelRequest: vi.fn(),
+  modelIsImage: (model: ModelConfig) => model.category === "image",
+}));
+const model = {
+  id: "m",
+  name: "配置的 API",
+  category: "reasoning",
+  baseUrl: "https://example.invalid",
+  modelId: "configured",
+  capabilities: ["text", "vision"],
+} as ModelConfig;
+const folder = { id: "authorized", name: "产品项目", path: "D:/产品项目" };
+const reply = (text: string) => ({
+  ok: true,
+  text,
+  elapsedMs: 1,
+  checkedAt: "",
+});
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+it("awaits asynchronous checkpoint persistence before continuing to the next model request", async () => {
+  const tool = vi.fn().mockResolvedValue({ ok: true, text: "产品资料" });
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  let saved = false;
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(reply('{"tool":"read_file","path":"需求.txt"}'))
+    .mockImplementationOnce(async () => {
+      expect(saved).toBe(true);
+      return reply('{"answer":"已读资料"}');
+    });
+  const result = await requestFolderAgent(
+    model,
+    folder,
+    "读取需求",
+    new AbortController().signal,
+    undefined,
+    undefined,
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      saved = true;
+    },
+  );
+  expect(result.stopReason).toBe("complete");
+});
+it("lets the configured model select one relevant file without bulk importing or sending all images", async () => {
+  const tool = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: true, entries: [{ path: "需求.txt" }] })
+    .mockResolvedValueOnce({ ok: true, text: "色号蓝色", images: [] });
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(reply('{"tool":"list_files"}'))
+    .mockResolvedValueOnce(reply('{"tool":"read_file","path":"需求.txt"}'))
+    .mockResolvedValueOnce(reply('{"answer":"依据需求.txt，色号蓝色。"}'));
+  const result = await requestFolderAgent(
+    model,
+    folder,
+    "产品什么颜色？",
+    new AbortController().signal,
+  );
+  expect(result.delivery).toBe("complete");
+  expect(result.text).toContain("色号蓝色");
+  expect(tool).toHaveBeenCalledTimes(2);
+  expect(result.folderMemory.sources).toEqual(["需求.txt [正文偏移 0]"]);
+  expect(
+    vi
+      .mocked(modelRequest)
+      .mock.calls.every((call) => call[0].timeoutSeconds === 300),
+  ).toBe(true);
+  expect(
+    vi
+      .mocked(modelRequest)
+      .mock.calls[0][2]?.messages?.some((message) => message.images),
+  ).toBe(false);
+  expect(JSON.stringify(vi.mocked(modelRequest).mock.calls[2])).toContain(
+    "色号蓝色",
+  );
+});
+it("preserves successful tool results after timeout so continue can answer without re-reading", async () => {
+  const tool = vi
+    .fn()
+    .mockResolvedValue({ ok: true, text: "批次编号RZ-010", images: [] });
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(reply('{"tool":"read_file","path":"需求.txt"}'))
+    .mockResolvedValueOnce({
+      ok: false,
+      error: "请求超时",
+      elapsedMs: 300000,
+      checkedAt: "",
+    });
+  const failed = await requestFolderAgent(
+    model,
+    folder,
+    "读取编号",
+    new AbortController().signal,
+  );
+  expect(failed.delivery).toBe("failed");
+  expect(failed.folderMemory.sources).toHaveLength(1);
+  vi.mocked(modelRequest).mockResolvedValueOnce(
+    reply('{"answer":"编号 RZ-010，来自需求.txt。"}'),
+  );
+  const resumed = await requestFolderAgent(
+    model,
+    folder,
+    "继续",
+    new AbortController().signal,
+    failed.folderMemory,
+  );
+  expect(resumed.delivery).toBe("complete");
+  expect(tool).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(vi.mocked(modelRequest).mock.calls.at(-1))).toContain(
+    "批次编号RZ-010",
+  );
+});
+it("sends only the opened image and rejects commands outside the allowlist", async () => {
+  const tool = vi.fn().mockResolvedValue({
+    ok: true,
+    image: "data:image/jpeg;base64,fixture",
+    name: "图1",
+  });
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(
+      reply('{"tool":"open_image","path":"图.png","imageIndex":0}'),
+    )
+    .mockResolvedValueOnce(reply('{"answer":"图中有产品"}'));
+  await requestFolderAgent(
+    model,
+    folder,
+    "看图片",
+    new AbortController().signal,
+  );
+  expect(
+    vi.mocked(modelRequest).mock.calls[1][2]?.messages?.at(-1)?.images,
+  ).toEqual(["data:image/jpeg;base64,fixture"]);
+  expect(() => parseFolderAction('{"tool":"exec","command":"delete"}')).toThrow(
+    "不支持",
+  );
+});
+
+it("accepts prose-wrapped JSON and a normal final answer after actually reading", async () => {
+  expect(
+    parseFolderAction(
+      '先读文件。\n```json\n{"tool":"read_file","path":"a{1}.txt"}\n```',
+    ),
+  ).toMatchObject({ tool: "read_file", path: "a{1}.txt" });
+  const tool = vi.fn().mockResolvedValue({ ok: true, text: "编号 RZ-010" });
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(
+      reply('我先读取：{"tool":"read_file","path":"需求.txt"}'),
+    )
+    .mockResolvedValueOnce(reply("根据需求.txt，编号为 RZ-010。"));
+  const result = await requestFolderAgent(
+    model,
+    folder,
+    "编号？",
+    new AbortController().signal,
+  );
+  expect(result.delivery).toBe("complete");
+  expect(result.text).toContain("RZ-010");
+  expect(tool).toHaveBeenCalledOnce();
+});
+it("repairs malformed tool output without executing it", async () => {
+  const tool = vi.fn().mockResolvedValue({ ok: true, text: "蓝色" });
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(reply('{"tool":"read_file","path":'))
+    .mockResolvedValueOnce(reply('{"tool":"read_file","path":"需求.txt"}'))
+    .mockResolvedValueOnce(reply("需求.txt：蓝色"));
+  const result = await requestFolderAgent(
+    model,
+    folder,
+    "颜色？",
+    new AbortController().signal,
+  );
+  expect(result.delivery).toBe("complete");
+  expect(tool).toHaveBeenCalledOnce();
+});
+it("retries confirmed output exhaustion once and keeps the already read context", async () => {
+  const tool = vi.fn().mockResolvedValue({ ok: true, text: "蓝色" });
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(reply('{"tool":"read_file","path":"需求.txt"}'))
+    .mockResolvedValueOnce({
+      ok: false,
+      error: "额度耗尽",
+      outputTruncated: true,
+      elapsedMs: 1,
+      checkedAt: "",
+    })
+    .mockResolvedValueOnce(reply("需求.txt：蓝色"));
+  const result = await requestFolderAgent(
+    model,
+    folder,
+    "颜色？",
+    new AbortController().signal,
+  );
+  expect(result.delivery).toBe("complete");
+  expect(tool).toHaveBeenCalledOnce();
+  const calls = vi.mocked(modelRequest).mock.calls;
+  expect(calls[2][0].maxOutputTokens).toBeGreaterThan(
+    calls[1][0].maxOutputTokens!,
+  );
+  expect(JSON.stringify(calls[2][2])).toContain("蓝色");
+});
+it("bounds recovery attempts and keeps diagnostics out of the displayed message", async () => {
+  const tool = vi.fn();
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  vi.mocked(modelRequest).mockResolvedValue({
+    ok: false,
+    error: "模型输出额度已耗尽",
+    outputTruncated: true,
+    elapsedMs: 1,
+    checkedAt: "",
+  });
+  const result = await requestFolderAgent(
+    model,
+    folder,
+    "读取",
+    new AbortController().signal,
+  );
+  expect(result.delivery).toBe("failed");
+  expect(result.text).toBe("暂未完成，请重试。");
+  expect(result.errorDetail).toContain("额度已耗尽");
+  expect(modelRequest).toHaveBeenCalledTimes(2);
+  expect(tool).not.toHaveBeenCalled();
+});
+it("does not retry a timeout automatically or execute multiple suggested actions", async () => {
+  expect(() =>
+    parseFolderAction('{"tool":"list_files"} {"tool":"read_file","path":"a"}'),
+  ).toThrow();
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool: vi.fn() } } });
+  vi.mocked(modelRequest).mockResolvedValue({
+    ok: false,
+    error: "请求超时",
+    elapsedMs: 1,
+    checkedAt: "",
+  });
+  const result = await requestFolderAgent(
+    model,
+    folder,
+    "读取",
+    new AbortController().signal,
+  );
+  expect(result.delivery).toBe("failed");
+  expect(modelRequest).toHaveBeenCalledOnce();
+});

@@ -120,6 +120,9 @@ export function pasteFragment(
       dragging: false,
       data: {
         ...structuredClone(node.data),
+        sidebarSourceId: node.data.sidebarSourceId
+          ? ids.get(node.data.sidebarSourceId)
+          : undefined,
         primaryReferenceId:
           ids.get(String(node.data.primaryReferenceId)) || undefined,
         ...(Array.isArray(node.data.inputImageIds)
@@ -167,7 +170,13 @@ export function placeOutputNodes(
     const height =
       Number(node.measured?.height) ||
       (picture
-        ? (268 * (node.data.height || 1024)) / (node.data.width || 1024)
+        ? (268 * (node.data.height || 1024)) / (node.data.width || 1024) +
+          (node.data.requestedOutput
+            ? 140
+            : node.data.kind === "result"
+              ? 78
+              : 48) +
+          (node.data.outputWarning ? 96 : 0)
         : 260);
     return { ...point, width, height };
   };

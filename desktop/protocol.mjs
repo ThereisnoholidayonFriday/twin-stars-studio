@@ -1,7 +1,9 @@
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { forwardHermes } from "../server/hermesBridge.mjs";
+import { MODEL_BODY_LIMIT } from "../server/modelImages.mjs";
 import { forwardModel } from "../server/modelBridge.mjs";
+import { modelProgressStream } from "../server/modelProgress.mjs";
 
 export const APP_URL = "twin-stars://studio/";
 export const APP_ORIGIN = "twin-stars://studio";
@@ -119,7 +121,7 @@ export function desktopHandler(
             const { done, value } = await reader.read();
             if (done) break;
             bytes += value.byteLength;
-            if (bytes > (isModel ? 1024 * 1024 : 32768)) {
+            if (bytes > (isModel ? MODEL_BODY_LIMIT : 32768)) {
               await reader.cancel();
               return json({ error: "请求内容过大" }, 413);
             }
@@ -134,6 +136,16 @@ export function desktopHandler(
         } catch {
           return json({ error: "请求格式不正确" }, 400);
         }
+        if (
+          isModel &&
+          input.streamProgress === true &&
+          input.action === "image"
+        )
+          return response(
+            modelProgressStream(input, callModel, request.signal),
+            200,
+            "application/x-ndjson; charset=utf-8",
+          );
         return json({
           data: isModel
             ? await callModel(input, undefined, request.signal)

@@ -1,4 +1,5 @@
 import type { StudioState } from "./types";
+import { createLatestWriter } from "./latestWriter";
 // Keep browser QA isolated from the designer's live preview workspace.
 const qaId =
   typeof location !== "undefined"
@@ -29,7 +30,7 @@ export async function loadWorkspace(): Promise<StudioState | null> {
     tx.oncomplete = () => db.close();
   });
 }
-export async function saveWorkspace(state: StudioState) {
+export const saveWorkspace = createLatestWriter(async (state: StudioState) => {
   const db = await database();
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction("workspace", "readwrite");
@@ -42,8 +43,12 @@ export async function saveWorkspace(state: StudioState) {
       db.close();
       reject(tx.error);
     };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error || new Error("本地保存事务已中止"));
+    };
   });
-}
+});
 export async function backupWorkspaceForRecovery() {
   const db = await database();
   return new Promise<void>((resolve, reject) => {

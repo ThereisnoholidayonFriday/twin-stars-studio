@@ -1,0 +1,112 @@
+.project-members {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 24px;
+  border-bottom: 1px solid #eceef2;
+  background: #fff;
+  font-size: 12px;
+  color: #727782;
+  position: relative;
+  z-index: 15;
+}
+.project-members button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 6px;
+  font: inherit;
+}
+.project-members button:hover {
+  background: #edf3fc;
+  color: #0674ed;
+}
+.project-members button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.project-members button:focus-visible {
+  outline: 2px solid #087cff;
+  outline-offset: 2px;
+}
+.project-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 8px;
+  padding: 3px 7px;
+  background: #f3f5f8;
+  color: #333c4d;
+}
+.project-members-picker {
+  position: relative;
+}
+.project-members-picker > button {
+  color: #0674ed;
+}
+.project-members-menu {
+  position: absolute;
+  top: 32px;
+  left: 0;
+  width: 290px;
+  max-height: 390px;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 14px;
+  padding: 12px;
+  box-shadow: 0 12px 35px #1e2f4a1a;
+  z-index: 40;
+}
+.project-members-menu header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #202632;
+}
+.project-members-menu p {
+  line-height: 1.6;
+  margin: 8px 0;
+}
+.project-members-menu label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 5px;
+  border-bottom: 1px solid #f0f1f4;
+  cursor: pointer;
+}
+.project-members-menu label span {
+  display: grid;
+  gap: 3px;
+}
+.project-members-menu label strong {
+  color: #303845;
+  font-weight: 500;
+}
+.project-members-menu small {
+  font-size: 11px;
+}
+.project-members-menu input {
+  accent-color: #087cff;
+}
+.canvas-project-session {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.canvas-project-session > .canvas-workspace {
+  flex: 1;
+  min-height: 0;
+}
+.wb-composer-header:empty {
+  display: none;
+}

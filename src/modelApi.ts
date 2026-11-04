@@ -1,4 +1,55 @@
+import { acquireModelSlot } from "./modelRequestQueue";
 import type { ModelConfig } from "./types";
+import {
+  parseGenerationProgress,
+  type GenerationProgress,
+} from "./generationProgress";
+
+export async function readModelResponse(
+  response: Response,
+  onProgress?: (progress: GenerationProgress) => void,
+) {
+  if (!response.headers.get("content-type")?.includes("application/x-ndjson"))
+    return response.json();
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("模型进度连接已中断。");
+  const decoder = new TextDecoder();
+  let pending = "",
+    result: ModelResult | undefined;
+  const parse = (line: string) => {
+    if (!line.trim()) return;
+    const frame = JSON.parse(line);
+    if (frame.type === "progress") {
+      const progress = parseGenerationProgress(frame.progress);
+      if (progress) onProgress?.(progress);
+    } else if (frame.type === "result") result = frame.data;
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      pending += done
+        ? decoder.decode()
+        : decoder.decode(value, { stream: true });
+      let end;
+      while ((end = pending.indexOf("\n")) >= 0) {
+        parse(pending.slice(0, end));
+        pending = pending.slice(end + 1);
+      }
+      if (done) {
+        parse(pending);
+        break;
+      }
+    }
+    if (!result)
+      throw new Error(
+        "模型连接已中断，未收到最终结果；请核对服务商记录后再重试。",
+      );
+    return { data: result };
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
 
 export const protocolLabels = {
   openai: "OpenAI 兼容 · Chat Completions",
@@ -11,19 +62,70 @@ export type ModelResult = {
   ok: boolean;
   error?: string;
   httpStatus?: number;
+  errorCategory?: string;
   elapsedMs: number;
   checkedAt: string;
   text?: string;
   images?: string[];
   models?: { id: string; name: string }[];
   outputTokens?: number;
+  outputTruncated?: boolean;
+  partialText?: string;
+  taskId?: string;
 };
 export type ChatInput = {
   role: "system" | "user" | "assistant";
   content: string;
+  images?: string[];
 };
-// Credentials live only in this page's memory, never in workspace exports or browser storage.
+// Renderer cache is restored from the desktop's encrypted vault, never project exports.
 const keys = new Map<string, { baseUrl: string; key: string }>();
+const credentialBridge = () =>
+  typeof window !== "undefined" ? window.studioDesktop?.credentials : undefined;
+export const hasLocalKeyStorage = () => !!credentialBridge();
+let restore: Promise<void> | undefined;
+export function restoreModelKeys(): Promise<void> {
+  const bridge = credentialBridge();
+  if (!bridge) return Promise.resolve();
+  if (!restore)
+    restore = bridge
+      .list()
+      .then((result) => {
+        if (!result.ok || !Array.isArray(result.entries))
+          throw new Error(result.error || "本机密钥读取失败。");
+        for (const entry of result.entries)
+          keys.set(entry.id, { baseUrl: entry.baseUrl, key: entry.key });
+      })
+      .catch((error) => {
+        restore = undefined;
+        throw error;
+      });
+  return restore;
+}
+export async function saveModelKey(model: ModelConfig, key: string) {
+  await restoreModelKeys();
+  const bridge = credentialBridge();
+  if (bridge) {
+    const result = key.trim()
+      ? await bridge.save({
+          id: model.id,
+          baseUrl: model.baseUrl.trim(),
+          key: key.trim(),
+        })
+      : await bridge.remove(model.id);
+    if (!result.ok) throw new Error(result.error || "密钥保存失败。");
+  }
+  setModelKey(model, key);
+}
+export async function removeSavedModelKey(id: string) {
+  await restoreModelKeys();
+  const bridge = credentialBridge();
+  if (bridge) {
+    const result = await bridge.remove(id);
+    if (!result.ok) throw new Error(result.error || "密钥清除失败。");
+  }
+  clearModelKey(id);
+}
 const tests = new Map<string, { fingerprint: string; result: ModelResult }>();
 export function rememberModelTest(
   model: ModelConfig,
@@ -56,11 +158,12 @@ export function modelFingerprint(model: ModelConfig, token: string) {
     model.baseUrl.trim(),
     model.modelId.trim(),
     model.protocol || "openai",
-    model.timeoutSeconds ?? 60,
-    model.maxOutputTokens ?? 2048,
+    model.maxOutputTokens ?? 8192,
     model.modelsPath,
     model.chatPath,
     model.imagePath,
+    model.imageEditPath,
+    model.imageAdapter,
     token.trim(),
     modelIsImage(model),
     [...model.capabilities].sort(),
@@ -80,14 +183,25 @@ export async function modelRequest(
     token?: string;
     messages?: ChatInput[];
     prompt?: string;
+    size?: string;
+    imageResolution?: "1K" | "2K" | "4K";
+    images?: string[];
     signal?: AbortSignal;
+    onProgress?: (progress: GenerationProgress) => void;
   } = {},
 ): Promise<ModelResult> {
   const start = performance.now();
+  let release: (() => void) | undefined;
   try {
-    const timeout = AbortSignal.timeout(
-      ((model.timeoutSeconds || 60) + 5) * 1000,
+    if (options.token === undefined) await restoreModelKeys();
+    if (action === "image") options.onProgress?.({ stage: "queued" });
+    release = await acquireModelSlot(
+      `${model.id}:${model.baseUrl}:${model.modelId}`,
+      model.concurrency,
+      options.signal,
     );
+    options.signal?.throwIfAborted();
+    if (action === "image") options.onProgress?.({ stage: "generating" });
     const response = await fetch("/api/studio/model", {
       method: "POST",
       headers: {
@@ -96,18 +210,22 @@ export async function modelRequest(
       },
       cache: "no-store",
       credentials: "same-origin",
-      signal: options.signal
-        ? AbortSignal.any([options.signal, timeout])
-        : timeout,
+      signal: options.signal,
       body: JSON.stringify({
         config: model,
         action,
+        ...(action === "image" && options.onProgress
+          ? { streamProgress: true }
+          : {}),
         token: options.token ?? getModelKey(model),
         messages: options.messages,
         prompt: options.prompt,
+        size: options.size,
+        imageResolution: options.imageResolution,
+        images: options.images,
       }),
     });
-    const payload = await response.json();
+    const payload = await readModelResponse(response, options.onProgress);
     if (!response.ok || !payload.data || typeof payload.data.ok !== "boolean")
       throw new Error(
         payload.error || "本机模型服务未返回有效结果，请重启软件或预览服务",
@@ -121,11 +239,15 @@ export async function modelRequest(
       error:
         error instanceof Error &&
         ["AbortError", "TimeoutError"].includes(error.name)
-          ? "请求已取消或超时；服务端可能仍在处理"
+          ? options.signal?.aborted
+            ? "请求已停止；服务端可能仍在处理"
+            : "连接已中断或服务商超时；请核对服务商记录后再重试"
           : error instanceof Error && error.message !== "Failed to fetch"
             ? error.message
             : "无法连接本机模型服务，请重启软件或预览服务",
     };
+  } finally {
+    release?.();
   }
 }
 export const formatLatency = (ms: number) =>

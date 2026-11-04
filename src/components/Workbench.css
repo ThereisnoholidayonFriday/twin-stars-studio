@@ -308,7 +308,7 @@
 .wb-composer-wrap {
   padding: 0 20px 13px;
   flex-shrink: 0;
-  background: #ffffff;
+  background: transparent;
 }
 .wb-quick-prompts {
   display: flex;
@@ -342,7 +342,7 @@
   outline: 0;
   border: 0;
   width: 100%;
-  height: 62px;
+  height: 150px;
   font-size: 12px;
   line-height: 1.8;
   color: #373737;
@@ -3040,6 +3040,45 @@
 .wb-conversation .wb-user-message .wb-message-who {
   display: none;
 }
+.wb-user-message-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  color: #999;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.wb-user-message-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 4px;
+  border-radius: 5px;
+  color: #999;
+}
+.wb-user-message-actions button:hover:not(:disabled) {
+  color: #444;
+  background: #eee;
+}
+.wb-user-message-actions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.wb-edit-message-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 8px;
+  font-size: 11px;
+  color: #888;
+}
+.wb-edit-message-banner button {
+  color: #555;
+}
 .wb-conversation .wb-user-message .wb-message-text {
   border-radius: 16px;
   background: #f4f4f4;
@@ -3243,4 +3282,306 @@
   .wb-project-actions > button {
     font-size: 10px;
   }
+}
+.wb-chat {
+  position: relative;
+}
+.wb-drop-hint {
+  position: absolute;
+  inset: 12px;
+  z-index: 25;
+  pointer-events: none;
+  border: 2px dashed #71886d;
+  border-radius: 18px;
+  background: #f4f8f0ed;
+  display: grid;
+  place-items: center;
+  color: #42533d;
+  font-size: 16px;
+}
+.wb-composer-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+.wb-composer-mode button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #6b6b6b;
+}
+.wb-composer-mode button[aria-pressed="true"] {
+  background: #e7eae4;
+  color: #31402c;
+}
+.wb-composer-mode button:last-child {
+  margin-left: auto;
+}
+.wb-reference-strip {
+  display: flex;
+  flex-wrap: wrap;
+  max-height: 148px;
+  overflow-y: auto;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+.wb-reference-strip > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #dce1d7;
+  border-radius: 8px;
+  background: #fff;
+  max-width: 180px;
+}
+.wb-reference-strip button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10px;
+}
+.wb-reference-strip img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.wb-reference-strip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 95px;
+}
+.wb-reference-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 6px;
+  max-height: 200px;
+  overflow: auto;
+  margin-bottom: 10px;
+  padding: 6px;
+  border: 1px solid #e1e1e1;
+  border-radius: 8px;
+}
+.wb-reference-picker button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 10px;
+}
+.wb-reference-picker button[aria-pressed="true"] {
+  border-color: #7a8b70;
+  background: #f0f4ed;
+}
+.wb-reference-picker img {
+  width: 35px;
+  height: 35px;
+  object-fit: contain;
+}
+.wb-reference-picker span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-chat-gallery article footer .wb-reference-button {
+  margin-left: 0;
+  gap: 3px;
+  color: #53664c;
+}
+
+.wb-folder-chip {
+  position: relative;
+  width: fit-content;
+  margin: 8px 14px;
+  font-size: 12px;
+}
+.wb-folder-chip > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: #eceeea;
+  color: #475344;
+  list-style: none;
+}
+.wb-folder-chip > summary::-webkit-details-marker {
+  display: none;
+}
+.wb-folder-details {
+  position: absolute;
+  z-index: 15;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: min(370px, 65vw);
+  max-height: 260px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid #dededb;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 6px 20px #0002;
+  line-height: 1.6;
+}
+.wb-folder-path {
+  overflow-wrap: anywhere;
+  color: #777;
+}
+.wb-folder-actions {
+  display: flex;
+  gap: 12px;
+  margin: 8px 0;
+}
+.wb-error-details {
+  font-size: 11px;
+  color: #777;
+  margin: 4px 0;
+}
+.wb-error-details summary {
+  cursor: pointer;
+}
+.wb-error-details > div {
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.wb-project-gallery {
+  margin: 10px 0;
+  padding: 0;
+}
+.wb-project-gallery > header {
+  margin-bottom: 6px;
+}
+.wb-project-gallery > header .wb-project-gallery-toggle {
+  margin-left: 0;
+  gap: 6px;
+  min-height: 28px;
+}
+.wb-project-gallery > div {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.wb-project-gallery article {
+  flex: 0 0 150px;
+}
+.wb-project-gallery img {
+  height: 76px;
+}
+.wb-project-gallery article footer {
+  padding: 5px;
+}
+/* Long-message editing keeps the same textarea and attachment state. */
+.studio-shell.apple-ui .wb-composer {
+  position: relative;
+}
+.wb-editor-heading {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 2;
+}
+.wb-expand-input {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  color: #858895;
+  border-radius: 8px;
+}
+.wb-expand-input:hover {
+  color: #5e5bd7;
+  background: #efedf9;
+}
+.wb-expand-input:focus-visible {
+  outline: 2px solid #7160e8;
+}
+.studio-shell.apple-ui .wb-composer textarea {
+  padding-right: 32px;
+  overflow-y: auto;
+}
+.studio-shell.apple-ui .wb-composer-header:empty {
+  display: none;
+}
+.studio-shell.apple-ui .wb-composer-expanded.wb-composer-wrap {
+  position: fixed;
+  inset: 7vh 0 auto;
+  width: min(1050px, calc(100vw - 48px));
+  height: 86vh;
+  height: 86dvh;
+  margin: 0 auto;
+  padding: 0;
+  z-index: 180;
+}
+.wb-composer-expanded::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: #20263638;
+  z-index: -1;
+}
+.studio-shell.apple-ui .wb-composer-expanded .wb-composer {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 20px 24px 14px;
+  box-shadow: 0 20px 70px #18203826;
+}
+.wb-composer-expanded .wb-editor-heading {
+  position: static;
+  justify-content: space-between;
+  font-size: 13px;
+  color: #777d8b;
+  padding-bottom: 12px;
+  flex-shrink: 0;
+}
+.studio-shell.apple-ui .wb-composer-expanded textarea {
+  flex: 1 1 0;
+  min-height: 120px;
+  height: auto;
+  max-height: none;
+  padding: 12px 0;
+  font-size: 16px;
+  line-height: 1.9;
+}
+.wb-composer-expanded .wb-composer-tools {
+  flex-shrink: 0;
+}
+.wb-composer-expanded .wb-composer-footer {
+  color: #575c6a;
+  margin: 9px 0 0;
+}
+.wb-composer-expanded .wb-reference-strip {
+  max-height: 96px;
+  flex-shrink: 0;
+}
+@media (max-height: 620px) {
+  .studio-shell.apple-ui .wb-composer textarea {
+    min-height: 100px;
+  }
+  .studio-shell.apple-ui .wb-composer-expanded.wb-composer-wrap {
+    inset: 12px 0 auto;
+    height: calc(100dvh - 24px);
+  }
+}
+.studio-shell.apple-ui .wb-composer-expanded .wb-quick-prompts {
+  display: none;
 }

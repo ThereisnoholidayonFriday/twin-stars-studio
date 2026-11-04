@@ -6,13 +6,18 @@ const {
   ipcMain,
   protocol,
   session,
+  safeStorage,
+  Tray,
+  autoUpdater: nativeUpdater,
   shell,
+  clipboard,
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 
-const smoke = process.argv.includes("--smoke-test");
+const traySmoke = process.argv.includes("--tray-smoke");
+const smoke = process.argv.includes("--smoke-test") || traySmoke;
 if (smoke) app.disableHardwareAcceleration();
 const smokeArg = process.argv.find((value) =>
   value.startsWith("--smoke-output="),
@@ -40,6 +45,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow;
+let background;
 const errors = [];
 let smokeTimer;
 let smokeImage;
@@ -86,9 +92,18 @@ async function finishSmoke(report, code) {
   app.exit(code);
 }
 
-if (!smoke && !app.requestSingleInstanceLock()) app.quit();
+const hasInstanceLock = smoke || app.requestSingleInstanceLock();
+if (!hasInstanceLock || (!smoke && process.argv.includes("--quit"))) app.quit();
 else {
-  app.on("second-instance", () => {
+  app.on("second-instance", (_event, argv) => {
+    if (argv.includes("--quit")) {
+      app.quit();
+      return;
+    }
+    if (background) {
+      background.show();
+      return;
+    }
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -112,7 +127,13 @@ else {
         if (canOpenExternal(url)) void shell.openExternal(url);
       };
       const menu = Menu.buildFromTemplate([
-        { label: "文件", submenu: [{ role: "quit", label: "退出" }] },
+        {
+          label: "文件",
+          submenu: [
+            { label: "隐藏到系统托盘", click: () => mainWindow?.close() },
+            { role: "quit", label: "退出" },
+          ],
+        },
         {
           label: "视图",
           submenu: [
@@ -134,7 +155,7 @@ else {
                   title: "Twin Stars Studio",
                   message: `Twin Stars Studio ${app.getVersion()} · 安装测试版`,
                   detail:
-                    "项目和素材保存在本机。当前 AI 生图仍为演示；Hermes 服务需另行部署。\n迁移网页项目：先在网页导出备份，再在桌面版工作空间导入。",
+                    "项目和素材保存在本机。已接入的 AI 功能使用你配置的模型服务；未接入项在界面中注明。\n迁移网页项目：先在网页导出备份，再在桌面版工作空间导入。",
                 }),
             },
           ],
@@ -158,7 +179,8 @@ else {
           sandbox: true,
           webSecurity: true,
           spellcheck: false,
-          offscreen: smoke,
+          backgroundThrottling: false,
+          offscreen: smoke && !traySmoke,
           additionalArguments: smoke ? ["--studio-smoke"] : [],
         },
       });
@@ -166,7 +188,208 @@ else {
         openExternal(url);
         return { action: "deny" };
       });
+      if (!smoke || traySmoke) {
+        try {
+          background = require("./background.cjs").createBackgroundController({
+            app,
+            window: mainWindow,
+            Tray,
+            Menu,
+            nativeUpdater,
+            icon: path.join(app.getAppPath(), "dist", "twin-stars.ico"),
+          });
+        } catch {
+          errors.push("tray unavailable");
+          if (!smoke)
+            void dialog.showMessageBox(mainWindow, {
+              type: "info",
+              message: "系统托盘暂时不可用，关闭窗口将退出软件。",
+            });
+        }
+      }
       const { autoUpdater } = require("electron-updater");
+      ipcMain.handle("studio:clipboard:write-text", (event, value) => {
+        if (
+          event.sender !== mainWindow.webContents ||
+          event.senderFrame !== mainWindow.webContents.mainFrame ||
+          !isAppUrl(event.senderFrame.url) ||
+          typeof value !== "string" ||
+          value.length > 2000000
+        )
+          throw new Error("不允许的复制请求");
+        clipboard.writeText(value);
+        return { ok: true };
+      });
+      const folderReader = require("./folder-reader.cjs").createFolderReader(
+        profilePath,
+      );
+      for (const action of ["choose", "tool"])
+        ipcMain.handle(`studio:folder:${action}`, async (event, value) => {
+          if (
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            !isAppUrl(event.senderFrame.url)
+          )
+            throw new Error("不允许的文件夹请求");
+          try {
+            if (action === "tool")
+              return {
+                ok: true,
+                ...(await folderReader.tool(value?.folderId, value?.input)),
+              };
+            let selected =
+              typeof value === "string" && path.isAbsolute(value)
+                ? value
+                : undefined;
+            if (smoke) selected = path.join(smokeRoot, "material-fixture");
+            if (!selected) {
+              const choice = await dialog.showOpenDialog(mainWindow, {
+                title: "关联对话要读取的文件夹",
+                properties: ["openDirectory"],
+              });
+              if (choice.canceled || !choice.filePaths[0])
+                return { ok: false, cancelled: true };
+              selected = choice.filePaths[0];
+            }
+            return { ok: true, folder: await folderReader.grant(selected) };
+          } catch (error) {
+            return { ok: false, error: error.message || "文件夹读取失败" };
+          }
+        });
+      const materials =
+        require("./local-materials.cjs").createMaterialLibrary();
+      let choosingMaterials = false;
+      for (const action of ["choose", "read"]) {
+        ipcMain.handle(`studio:materials:${action}`, async (event, value) => {
+          if (
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            !isAppUrl(event.senderFrame.url)
+          )
+            throw new Error("不允许的资料读取请求");
+          try {
+            if (action === "read")
+              return {
+                ok: true,
+                ...(await materials.read(value?.session, value?.id)),
+              };
+            if (smoke) {
+              const fixtureRoot = path.join(smokeRoot, "material-fixture");
+              await fs.mkdir(fixtureRoot, { recursive: true });
+              await fs.writeFile(
+                path.join(fixtureRoot, "reading.txt"),
+                "fixture material text",
+              );
+              const sharp = require("sharp");
+              await sharp({
+                create: {
+                  width: 30,
+                  height: 20,
+                  channels: 3,
+                  background: "#abc",
+                },
+              })
+                .png()
+                .toFile(path.join(fixtureRoot, "reading.png"));
+              return { ok: true, ...(await materials.scan(fixtureRoot)) };
+            }
+            if (choosingMaterials)
+              return { ok: false, error: "请先完成当前文件夹选择。" };
+            choosingMaterials = true;
+            try {
+              const selected = await dialog.showOpenDialog(mainWindow, {
+                title: "选择要读取的资料文件夹",
+                properties: ["openDirectory"],
+                ...(typeof value === "string" &&
+                value.length < 4096 &&
+                path.isAbsolute(value)
+                  ? { defaultPath: value }
+                  : {}),
+              });
+              if (selected.canceled || !selected.filePaths[0])
+                return { ok: false, cancelled: true };
+              return {
+                ok: true,
+                ...(await materials.scan(selected.filePaths[0])),
+              };
+            } finally {
+              choosingMaterials = false;
+            }
+          } catch (error) {
+            return { ok: false, error: error.message || "本地资料读取失败。" };
+          }
+        });
+      }
+      const { createCredentialStore } = require("./model-credentials.cjs");
+      const credentials = createCredentialStore(profilePath, safeStorage);
+      for (const action of ["list", "save", "remove"]) {
+        ipcMain.handle(`studio:credentials:${action}`, async (event, value) => {
+          if (
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            !isAppUrl(event.senderFrame.url)
+          )
+            throw new Error("不允许的密钥请求");
+          try {
+            const entries = await credentials[action](value);
+            return { ok: true, ...(action === "list" ? { entries } : {}) };
+          } catch (error) {
+            return {
+              ok: false,
+              error:
+                error.message?.startsWith("本机") ||
+                error.message?.startsWith("密钥") ||
+                error.message?.startsWith("系统")
+                  ? error.message
+                  : "密钥操作失败，请检查配置或稍后重试。",
+            };
+          }
+        });
+      }
+      const { saveImageFile, readImageSource } = require("./image-files.cjs");
+      ipcMain.handle("studio:images:cache", async (event, source) => {
+        if (
+          event.sender !== mainWindow.webContents ||
+          event.senderFrame !== mainWindow.webContents.mainFrame ||
+          !isAppUrl(event.senderFrame.url)
+        )
+          throw new Error("不允许的图片读取请求");
+        try {
+          const { bytes, extension } = await readImageSource(source);
+          return {
+            source: `data:image/${extension === "jpg" ? "jpeg" : extension};base64,${bytes.toString("base64")}`,
+          };
+        } catch {
+          return {
+            error: "无法保存原图到项目，远程链接可能已过期或图片超过 25 MB。",
+          };
+        }
+      });
+      let savingImage = false;
+      ipcMain.handle("studio:images:save", async (event, value) => {
+        if (
+          event.sender !== mainWindow.webContents ||
+          event.senderFrame !== mainWindow.webContents.mainFrame ||
+          !isAppUrl(event.senderFrame.url)
+        )
+          throw new Error("不允许的图片保存请求");
+        if (savingImage)
+          return { status: "error", error: "请先完成当前图片的保存。" };
+        savingImage = true;
+        try {
+          return await saveImageFile(value, {
+            downloadsPath: app.getPath("downloads"),
+            choosePath: (options) => dialog.showSaveDialog(mainWindow, options),
+          });
+        } catch (error) {
+          return {
+            status: "error",
+            error: error instanceof Error ? error.message : "图片保存失败。",
+          };
+        } finally {
+          savingImage = false;
+        }
+      });
       const { UpdateService } = require("./update-service.cjs");
       const preferencesPath = path.join(profilePath, "update-preferences.json");
       let updatePreferences = { autoCheck: true };
@@ -259,12 +482,44 @@ else {
             !isAppUrl(event.senderFrame.url)
           )
             return;
+          let backgroundClosePassed = !traySmoke;
+          let backgroundTimerPassed = !traySmoke;
+          let backgroundRestorePassed = !traySmoke;
+          if (traySmoke && background?.isAvailable()) {
+            // Exercise the normal visible -> close -> hidden -> restored lifecycle.
+            // Windows applies the test process's SW_HIDE to its first show call.
+            mainWindow.show();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            mainWindow.close();
+            backgroundClosePassed =
+              !mainWindow.isDestroyed() && !mainWindow.isVisible();
+            if (backgroundClosePassed) {
+              backgroundTimerPassed =
+                await mainWindow.webContents.executeJavaScript(
+                  "new Promise(resolve => setTimeout(() => resolve(true), 150))",
+                );
+              background.show();
+              await new Promise((resolve) => setTimeout(resolve, 250));
+              backgroundRestorePassed =
+                mainWindow.isVisible() && !mainWindow.isDestroyed();
+            }
+          }
           const ok =
+            backgroundClosePassed &&
+            backgroundTimerPassed &&
+            backgroundRestorePassed &&
             !!report.hasWorkspace &&
             !!report.hasCanvas &&
             !!report.indexedDBAvailable &&
             !!report.hermesBridgeAvailable &&
             !!report.modelBridgeAvailable &&
+            !!report.imageSaveBridgeAvailable &&
+            !!report.imageCacheBridgeAvailable &&
+            !!report.credentialBridgeAvailable &&
+            !!report.materialBridgeAvailable &&
+            !!report.materialUiPassed &&
+            !!report.folderReadBridgeAvailable &&
+            !!report.folderLinkUiPassed &&
             report.buttons > 10;
           await finishSmoke(
             {
@@ -276,6 +531,23 @@ else {
               indexedDBAvailable: !!report.indexedDBAvailable,
               hermesBridgeAvailable: !!report.hermesBridgeAvailable,
               modelBridgeAvailable: !!report.modelBridgeAvailable,
+              imageSaveBridgeAvailable: !!report.imageSaveBridgeAvailable,
+              imageCacheBridgeAvailable: !!report.imageCacheBridgeAvailable,
+              credentialBridgeAvailable: !!report.credentialBridgeAvailable,
+              materialBridgeAvailable: !!report.materialBridgeAvailable,
+              materialUiPassed: !!report.materialUiPassed,
+              folderReadBridgeAvailable: !!report.folderReadBridgeAvailable,
+              folderLinkUiPassed: !!report.folderLinkUiPassed,
+              materialUiError: report.materialUiError || "",
+              credentialsRecoveredAfterRestart:
+                !!report.credentialsRecoveredAfterRestart,
+              ...(traySmoke
+                ? {
+                    backgroundClosePassed,
+                    backgroundTimerPassed,
+                    backgroundRestorePassed,
+                  }
+                : {}),
               url: mainWindow.webContents.getURL(),
             },
             ok ? 0 : 1,

@@ -43,6 +43,18 @@ jobs:
           if ($process.ExitCode -ne 0) { throw 'Packaged application smoke test failed' }
           $report = Get-Content (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
           if (-not $report.ok) { throw 'Packaged application readiness failed' }
+      - name: Preserve verified installer and update files
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            release/*Setup.exe
+            release/*.blockmap
+            release/latest.yml
+            release/smoke-ci/report.json
+            docs/release-notes.md
+          if-no-files-found: error
+          retention-days: 14
       - name: Publish installer to public releases repository
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}

@@ -35,14 +35,13 @@ import type { Connector, ModelConfig, Persona, SettingsProps } from "../types";
 import "./Settings.css";
 import WeChatSettings from "./WeChatSettings";
 import UpdateSettings from "./UpdateSettings";
-import ModelConnection, {
-  ModelProtocolFields,
-  ModelTestResult,
-} from "./ModelConnection";
+import { ModelTestResult } from "./ModelConnection";
+import ModelSetupFields from "./ModelSetupFields";
 import {
-  clearModelKey,
+  removeSavedModelKey,
   getModelKey,
-  setModelKey,
+  saveModelKey,
+  hasLocalKeyStorage,
   getModelTest,
   rememberModelTest,
 } from "../modelApi";
@@ -71,9 +70,9 @@ const sections = [
   },
   {
     id: "team",
-    label: "团队与权限",
+    label: "工作空间",
     icon: ShieldCheck,
-    caption: "让每个人专注所长",
+    caption: "管理本机工作空间",
   },
   {
     id: "updates",
@@ -257,17 +256,22 @@ export default function Settings({
   onChange,
   onNotify,
   updatesRequest,
+  onUseModel,
 }: SettingsProps) {
   const [section, setSection] = useState<Section>("models");
   useEffect(() => {
     if (updatesRequest) setSection("updates");
   }, [updatesRequest]);
   const [feedback, setFeedback] = useState("");
+  const [modelSearch, setModelSearch] = useState("");
   const [modelDraft, setModelDraft] = useState<ModelConfig | null>(null);
   const [personaDraft, setPersonaDraft] = useState<Persona | null>(null);
   const [connectorDraft, setConnectorDraft] = useState<Connector | null>(null);
   const [transport, setTransport] = useState<"http" | "stdio">("http");
   const [sessionKeys, setSessionKeys] = useState<Record<string, string>>({});
+  const [keyBusy, setKeyBusy] = useState(false);
+  const keyBusyRef = useRef(false);
+  const localKeys = hasLocalKeyStorage();
   const [, refreshModelTests] = useState(0);
   const draftToken = modelDraft
     ? (sessionKeys[modelDraft.id] ?? getModelKey(modelDraft))
@@ -278,36 +282,13 @@ export default function Settings({
       ...previous,
       [model.id]: getModelKey(model),
     }));
-    setModelDraft({ ...model, capabilities: [...model.capabilities] });
+    setModelDraft({
+      ...model,
+      category: modelCategory(model),
+      capabilities: [...model.capabilities],
+    });
   }
   const [teamName, setTeamName] = useState(state.teamName);
-  const [inviteName, setInviteName] = useState("");
-  const [members, setMembers] = useState([
-    {
-      id: "owner",
-      name: "你",
-      subtitle: "工作空间所有者",
-      role: "管理员",
-      avatar: "Y",
-      color: "#657b6c",
-    },
-    {
-      id: "demo-1",
-      name: "林小满",
-      subtitle: "示例成员 · 初级设计师",
-      role: "设计师",
-      avatar: "林",
-      color: "#a88565",
-    },
-    {
-      id: "demo-2",
-      name: "陈亦",
-      subtitle: "示例成员 · 资深设计师",
-      role: "审核者",
-      avatar: "陈",
-      color: "#8a80a2",
-    },
-  ]);
   const fileInput = useRef<HTMLInputElement>(null);
   const activeSection = sections.find((item) => item.id === section)!;
   const tell = (text: string) => {
@@ -318,7 +299,7 @@ export default function Settings({
     setSection(next);
     setFeedback("");
   };
-  function saveModel(event: FormEvent) {
+  async function saveModel(event: FormEvent) {
     event.preventDefault();
     if (!modelDraft) return;
     if (!modelDraft.capabilities.length) {
@@ -328,13 +309,13 @@ export default function Settings({
     const draft = {
       ...modelDraft,
       category: modelCategory(modelDraft),
-      name: modelDraft.name.trim(),
+      name: modelDraft.name.trim() || modelDraft.modelId.trim(),
       modelId: modelDraft.modelId.trim(),
       baseUrl: modelDraft.baseUrl.trim(),
       status: "unverified" as const,
     };
     if (!draft.name || !draft.modelId || !draft.baseUrl) {
-      tell("请填写显示名称、接口地址和模型 ID。");
+      tell("请填写接口地址和模型 ID。");
       return;
     }
     try {
@@ -358,7 +339,12 @@ export default function Settings({
       );
       return;
     }
-    for (const path of [draft.modelsPath, draft.chatPath, draft.imagePath]) {
+    for (const path of [
+      draft.modelsPath,
+      draft.chatPath,
+      draft.imagePath,
+      draft.imageEditPath,
+    ]) {
       if (
         path?.trim() &&
         (!/^\/[a-zA-Z0-9_./{}:-]+$/.test(path.trim()) ||
@@ -369,7 +355,20 @@ export default function Settings({
         return;
       }
     }
-    setModelKey(draft, draftToken);
+    if (keyBusyRef.current) return;
+    keyBusyRef.current = true;
+    setKeyBusy(true);
+    try {
+      await saveModelKey(draft, draftToken);
+    } catch (error) {
+      tell(
+        error instanceof Error ? error.message : "密钥保存失败，未保存配置。",
+      );
+      return;
+    } finally {
+      keyBusyRef.current = false;
+      setKeyBusy(false);
+    }
     onChange({
       models: state.models.some((item) => item.id === draft.id)
         ? state.models.map((item) => (item.id === draft.id ? draft : item))
@@ -377,16 +376,31 @@ export default function Settings({
     });
     setModelDraft(null);
     tell(
-      "模型配置已保存；API 密钥在本次软件会话中可用于工作台，重启或刷新后需重新填写。",
+      localKeys
+        ? "模型配置已保存，API Key 已加密保存在本机，下次启动自动读取。"
+        : "配置已保存；网页版密钥仅当前会话有效。使用桌面安装版可加密保存密钥。",
     );
   }
-  function removeModel(model: ModelConfig) {
+  async function removeModel(model: ModelConfig) {
     if (state.models.length <= 1) {
       tell("至少保留一个模型配置。你可以编辑当前模型，或先添加替代模型。");
       return;
     }
     const models = state.models.filter((item) => item.id !== model.id);
-    clearModelKey(model.id);
+    if (keyBusyRef.current) return;
+    keyBusyRef.current = true;
+    setKeyBusy(true);
+    try {
+      await removeSavedModelKey(model.id);
+    } catch (error) {
+      tell(
+        error instanceof Error ? error.message : "密钥清除失败，未删除模型。",
+      );
+      return;
+    } finally {
+      keyBusyRef.current = false;
+      setKeyBusy(false);
+    }
     const affected = state.personas.filter(
       (persona) => persona.modelId === model.id,
     ).length;
@@ -475,23 +489,25 @@ export default function Settings({
         </div>
         <p className="settings-nav-subtitle">让工作空间更合你意</p>
         <nav aria-label="设置导航">
-          {sections.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              className={`settings-nav-item ${section === id ? "is-active" : ""}`}
-              onClick={() => moveSection(id)}
-            >
-              <Icon size={17} />
-              <span>{label}</span>
-              {section === id && <ChevronRight size={14} />}
-            </button>
-          ))}
+          {sections
+            .filter((item) => item.id !== "connectors")
+            .map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                className={`settings-nav-item ${section === id ? "is-active" : ""}`}
+                onClick={() => moveSection(id)}
+              >
+                <Icon size={17} />
+                <span>{label}</span>
+                {section === id && <ChevronRight size={14} />}
+              </button>
+            ))}
         </nav>
         <div className="settings-nav-footer">
           <span className="settings-mini-mark">✦</span>
           <div>
             <strong>Twin Stars Studio</strong>
-            <span>产品原型 · v0.1.0</span>
+            <span>本机工作空间</span>
           </div>
           <span className="settings-small-dot" />
         </div>
@@ -505,8 +521,8 @@ export default function Settings({
               <p>{activeSection.caption}</p>
             </div>
             <span className="settings-prototype-badge">
-              <FlaskConical size={13} />
-              本地交互原型
+              <LockKeyhole size={13} />
+              配置保存在本机
             </span>
           </header>
           {feedback && (
@@ -525,9 +541,22 @@ export default function Settings({
 
           {section === "models" && (
             <>
+              <label className="api-model-search">
+                查找模型
+                <input
+                  aria-label="搜索已配置模型"
+                  value={modelSearch}
+                  onChange={(e) => setModelSearch(e.target.value)}
+                  placeholder="搜索名称、模型 ID 或服务商"
+                />
+              </label>
               {(["reasoning", "image"] as const).map((category) => {
                 const models = state.models.filter(
-                  (model) => modelCategory(model) === category,
+                  (model) =>
+                    modelCategory(model) === category &&
+                    `${model.name} ${model.modelId} ${model.provider}`
+                      .toLowerCase()
+                      .includes(modelSearch.toLowerCase()),
                 );
                 const title =
                   category === "reasoning" ? "推理模型" : "图像模型";
@@ -633,6 +662,20 @@ export default function Settings({
                                 </span>
                               ))}
                             </div>
+                            {onUseModel && (
+                              <button
+                                className="settings-text-button"
+                                disabled={
+                                  model.status === "demo" ||
+                                  !model.baseUrl ||
+                                  !model.modelId
+                                }
+                                onClick={() => onUseModel(model.id)}
+                              >
+                                <ArrowRight size={14} />
+                                加入项目
+                              </button>
+                            )}
                             <button
                               className="settings-text-button"
                               onClick={() => editModel(model)}
@@ -649,7 +692,7 @@ export default function Settings({
                     </div>
                     {!models.length && (
                       <div className="settings-model-group-empty">
-                        尚未配置{title}
+                        {modelSearch ? "没有匹配的模型" : `尚未配置${title}`}
                       </div>
                     )}
                   </section>
@@ -658,8 +701,10 @@ export default function Settings({
               <div className="settings-footnote">
                 <LockKeyhole size={15} />
                 <p>
-                  配置保存在本机；API Key
-                  仅在本次软件会话的内存中暂存，刷新或退出后清除。测试会发送真实请求；测试结果仅代表当前配置与当前时刻。
+                  {localKeys
+                    ? "API Key 加密保存在本机，重启后自动读取，可随时清除。"
+                    : "网页版 API Key 仅当前会话有效；桌面安装版支持本机加密保存。"}
+                  测试会发送真实请求；测试结果仅代表当前配置与当前时刻。
                 </p>
               </div>
             </>
@@ -898,18 +943,18 @@ export default function Settings({
               <div className="settings-panel settings-team-name">
                 <div>
                   <h3>工作空间</h3>
-                  <p>团队名称用于工作台与项目的归属展示。</p>
+                  <p>工作空间名称用于本机的项目归属展示。</p>
                 </div>
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
                     if (!teamName.trim()) return;
                     onChange({ teamName: teamName.trim() });
-                    tell("团队名称已保存到本机。");
+                    tell("工作空间名称已保存到本机。");
                   }}
                 >
                   <input
-                    aria-label="团队名称"
+                    aria-label="工作空间名称"
                     value={teamName}
                     onChange={(event) => setTeamName(event.target.value)}
                     required
@@ -918,137 +963,6 @@ export default function Settings({
                     保存
                   </button>
                 </form>
-              </div>
-              <div className="settings-section-heading">
-                <div>
-                  <h2>成员与权限</h2>
-                  <p>以下为权限界面示意。成员与权限操作仅在本次会话展示。</p>
-                </div>
-                <span className="settings-count-pill">
-                  {members.length} 位成员 · 演示
-                </span>
-              </div>
-              <div className="settings-member-list">
-                {members.map((member) => (
-                  <div className="settings-member" key={member.id}>
-                    <Avatar persona={member} />
-                    <div>
-                      <h3>
-                        {member.name}
-                        {member.id === "owner" && (
-                          <span className="settings-state-badge">你</span>
-                        )}
-                      </h3>
-                      <p>{member.subtitle}</p>
-                    </div>
-                    <select
-                      aria-label={`${member.name} 的演示权限`}
-                      disabled={member.id === "owner"}
-                      value={member.role}
-                      onChange={(event) => {
-                        setMembers((items) =>
-                          items.map((item) =>
-                            item.id === member.id
-                              ? { ...item, role: event.target.value }
-                              : item,
-                          ),
-                        );
-                        tell("演示权限已调整；未修改服务端授权。");
-                      }}
-                    >
-                      <option>管理员</option>
-                      <option>设计师</option>
-                      <option>审核者</option>
-                      <option>访客</option>
-                    </select>
-                  </div>
-                ))}
-              </div>
-              <form
-                className="settings-invite-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (!inviteName.trim()) return;
-                  setMembers((items) => [
-                    ...items,
-                    {
-                      id: uid("member"),
-                      name: inviteName.trim(),
-                      subtitle: "演示成员 · 未发送邀请",
-                      role: "设计师",
-                      avatar: inviteName.trim().slice(0, 1),
-                      color: colors[items.length % colors.length],
-                    },
-                  ]);
-                  setInviteName("");
-                  tell("已添加演示成员，没有发送邀请或创建真实账号。");
-                }}
-              >
-                <Plus size={17} />
-                <input
-                  aria-label="演示成员昵称"
-                  value={inviteName}
-                  onChange={(event) => setInviteName(event.target.value)}
-                  placeholder="输入昵称，体验成员管理"
-                  required
-                />
-                <button className="secondary" type="submit">
-                  添加演示成员
-                </button>
-              </form>
-              <div className="settings-section-heading">
-                <div>
-                  <h2>角色能力概览</h2>
-                  <p>
-                    权限与设计经验分开管理；初级与高级界面都遵守同一权限规则。
-                  </p>
-                </div>
-              </div>
-              <div className="settings-permission-table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>能力</th>
-                      <th>管理员</th>
-                      <th>设计师</th>
-                      <th>审核者</th>
-                      <th>访客</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[
-                      {
-                        label: "查看共享项目",
-                        allowed: [true, true, true, true],
-                      },
-                      {
-                        label: "创作与生成图片",
-                        allowed: [true, true, false, false],
-                      },
-                      {
-                        label: "确认方向与审核",
-                        allowed: [true, false, true, false],
-                      },
-                      {
-                        label: "模型、额度与成员管理",
-                        allowed: [true, false, false, false],
-                      },
-                    ].map((row) => (
-                      <tr key={row.label}>
-                        <td>{row.label}</td>
-                        {row.allowed.map((allowed, index) => (
-                          <td key={index}>
-                            {allowed ? (
-                              <Check size={15} aria-label="允许" />
-                            ) : (
-                              <span aria-label="不允许">—</span>
-                            )}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
             </>
           )}
@@ -1066,182 +980,71 @@ export default function Settings({
                 ? "添加推理模型"
                 : "添加图像模型"
           }
-          subtitle="配置接口、获取模型并验证实际调用。保存后可在工作台使用文本模型。"
+          subtitle="连接你的模型，随时在工作台和画布调用。"
           onClose={() => setModelDraft(null)}
         >
           <form className="settings-form" onSubmit={saveModel}>
-            <ModelProtocolFields model={modelDraft} onChange={setModelDraft} />
-            <label>
-              模型板块
-              <select
-                aria-label="模型板块"
-                value={modelCategory(modelDraft)}
-                onChange={(event) =>
-                  setModelDraft({
-                    ...modelDraft,
-                    category: event.target.value as ModelCategory,
-                  })
-                }
-              >
-                <option value="reasoning">推理模型</option>
-                <option value="image">图像模型</option>
-              </select>
-            </label>
-            <div className="settings-form-grid">
-              <label>
-                显示名称
-                <input
-                  value={modelDraft.name}
-                  onChange={(event) =>
-                    setModelDraft({ ...modelDraft, name: event.target.value })
-                  }
-                  placeholder={
-                    modelCategory(modelDraft) === "reasoning"
-                      ? "例如：创意推理引擎"
-                      : "例如：图像创作引擎"
-                  }
-                  required
-                />
-              </label>
-              <label>
-                服务提供方
-                <input
-                  value={modelDraft.provider}
-                  onChange={(event) =>
-                    setModelDraft({
-                      ...modelDraft,
-                      provider: event.target.value,
-                    })
-                  }
-                  placeholder="自定义兼容接口"
-                />
-              </label>
-            </div>
-            <label>
-              接口地址 <span>Base URL</span>
-              <input
-                value={modelDraft.baseUrl}
-                onChange={(event) =>
-                  setModelDraft({ ...modelDraft, baseUrl: event.target.value })
-                }
-                placeholder="https://api.example.com/v1"
-                required
-              />
-            </label>
-            <label>
-              模型标识 <span>Model ID</span>
-              <input
-                value={modelDraft.modelId}
-                onChange={(event) =>
-                  setModelDraft({ ...modelDraft, modelId: event.target.value })
-                }
-                placeholder="填写服务商提供的实际模型 ID"
-                required
-              />
-            </label>
-            <label>
-              API Key <span>仅当前会话，不持久化</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={draftToken}
-                onChange={(event) =>
-                  setSessionKeys({
-                    ...sessionKeys,
-                    [modelDraft.id]: event.target.value,
-                  })
-                }
-                placeholder="服务商 API Key；本机免认证接口可留空"
-              />
-            </label>
-            <ModelConnection
-              model={modelDraft}
-              token={draftToken}
-              onChange={setModelDraft}
-              onResult={(model, token, result) => {
-                rememberModelTest(model, token, result);
-                refreshModelTests((value) => value + 1);
-              }}
-            />
-            <fieldset className="settings-capabilities">
-              <legend>
-                模型能力 <span>按实际接口选择</span>
-              </legend>
-              {capabilities.map((capability) => (
-                <label key={capability.id}>
-                  <input
-                    type="checkbox"
-                    checked={modelDraft.capabilities.includes(capability.id)}
-                    onChange={() =>
-                      setModelDraft({
-                        ...modelDraft,
-                        capabilities: modelDraft.capabilities.includes(
-                          capability.id,
-                        )
-                          ? modelDraft.capabilities.filter(
-                              (item) => item !== capability.id,
-                            )
-                          : [...modelDraft.capabilities, capability.id],
-                      })
-                    }
-                  />
-                  {capability.label}
-                </label>
-              ))}
-            </fieldset>
-            <label>
-              并发任务数
-              <input
-                className="settings-small-input"
-                type="number"
-                min={1}
-                step={1}
-                value={modelDraft.concurrency}
-                onChange={(event) =>
-                  setModelDraft({
-                    ...modelDraft,
-                    concurrency: Math.max(
-                      1,
-                      Math.floor(Number(event.target.value) || 1),
-                    ),
-                  })
-                }
-              />
-            </label>
-            <div className="settings-form-note">
-              <LockKeyhole size={15} />
-              <p>
-                模型配置存于本机；密钥仅保留到本次软件会话结束，不进入项目备份。能力标签不会自动启用尚未接入的画布操作。
-              </p>
-            </div>
-            <div className="settings-modal-footer">
-              <button
-                type="button"
-                className="settings-text-button"
-                onClick={() => {
+            <fieldset disabled={keyBusy} style={{ display: "contents" }}>
+              <ModelSetupFields
+                model={modelDraft}
+                token={draftToken}
+                localKeys={localKeys}
+                onChange={setModelDraft}
+                onToken={(value) =>
                   setSessionKeys((previous) => ({
                     ...previous,
-                    [modelDraft.id]: "",
-                  }));
-                  clearModelKey(modelDraft.id);
+                    [modelDraft.id]: value,
+                  }))
+                }
+                onResult={(model, token, result) => {
+                  rememberModelTest(model, token, result);
+                  refreshModelTests((value) => value + 1);
                 }}
-              >
-                <FlaskConical size={15} />
-                清除密钥
-              </button>
-              <div>
+              />
+              <div className="settings-modal-footer">
                 <button
-                  className="secondary"
                   type="button"
-                  onClick={() => setModelDraft(null)}
+                  className="settings-text-button"
+                  onClick={async () => {
+                    if (keyBusyRef.current) return;
+                    keyBusyRef.current = true;
+                    setKeyBusy(true);
+                    try {
+                      await removeSavedModelKey(modelDraft.id);
+                      setSessionKeys((previous) => ({
+                        ...previous,
+                        [modelDraft.id]: "",
+                      }));
+                      tell("密钥已清除。");
+                    } catch (error) {
+                      tell(
+                        error instanceof Error
+                          ? error.message
+                          : "密钥清除失败。",
+                      );
+                    } finally {
+                      keyBusyRef.current = false;
+                      setKeyBusy(false);
+                    }
+                  }}
                 >
-                  取消
+                  <FlaskConical size={15} />
+                  清除密钥
                 </button>
-                <button className="primary" type="submit">
-                  保存配置
-                </button>
+                <div>
+                  <button
+                    className="secondary"
+                    type="button"
+                    onClick={() => setModelDraft(null)}
+                  >
+                    取消
+                  </button>
+                  <button className="primary" type="submit">
+                    {keyBusy ? "正在保存…" : "保存配置"}
+                  </button>
+                </div>
               </div>
-            </div>
+            </fieldset>
           </form>
         </Modal>
       )}

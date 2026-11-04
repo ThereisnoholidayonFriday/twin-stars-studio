@@ -1,4 +1,29 @@
+import { releaseWorkspace } from "./releaseWorkspace";
+import ProjectMembers from "./components/ProjectMembers";
+import RenameProjectDialog from "./components/RenameProjectDialog";
+import { projectMemberIds, projectMemberModels } from "./projectMembers";
+import ProjectSession from "./components/ProjectSession";
+import {
+  LifecycleActions,
+  LifecycleTabs,
+  ConfirmationProvider,
+  useConfirm,
+} from "./components/LifecycleControls";
+import {
+  activeAssets,
+  changeAssetLifecycle,
+  changeProjectLifecycle,
+  isActiveItem,
+  itemStatus,
+  type ItemStatus,
+  type LifecycleAction,
+} from "./lifecycle";
 import { editedSetVersion } from "./designSets";
+import LibraryHub, { type LibrarySection } from "./components/LibraryHub";
+import { collectAsset } from "./assetLibrary";
+import { collectCanvasNode } from "./canvasSidebar";
+import { useMaxWorkflow } from "./useMaxWorkflow";
+import { restoreModelKeys } from "./modelApi";
 import {
   useCallback,
   useEffect,
@@ -11,7 +36,6 @@ import {
 } from "react";
 import {
   ArrowDownToLine,
-  ArrowLeft,
   ArrowRight,
   ArrowLeftRight,
   Bell,
@@ -40,6 +64,7 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
+  Star,
   Upload,
   WandSparkles,
   X,
@@ -116,13 +141,21 @@ const taskNames = { quick: "快速出图", set: "套图设计", fine: "精细制
 export default function App() {
   return (
     <ErrorBoundary>
-      <Studio />
+      <ConfirmationProvider>
+        <Studio />
+      </ConfirmationProvider>
     </ErrorBoundary>
   );
 }
 function Studio() {
+  const confirm = useConfirm();
+  const [renameProjectId, setRenameProjectId] = useState<string | null>(null);
+  const [librarySection, setLibrarySection] =
+    useState<LibrarySection>("projects");
+  const [libraryProjectId, setLibraryProjectId] = useState("");
   const [workbenchPanelProjectId, setWorkbenchPanelProjectId] = useState("");
   const [state, setState] = useState<StudioState | null>(null);
+  useMaxWorkflow(state, setState);
   const [saveStatus, setSaveStatus] = useState("正在加载");
   const [toast, setToast] = useState("");
   const [newTask, setNewTask] = useState<Project["category"] | null>(null);
@@ -178,14 +211,26 @@ function Studio() {
     let active = true;
     loadWorkspace()
       .then(async (saved) => {
+        await restoreModelKeys().catch((error) => {
+          if (active)
+            notify(
+              error instanceof Error ? error.message : "本机密钥读取失败。",
+            );
+        });
         if (saved && saved.version !== 1) {
           await backupWorkspaceForRecovery();
           throw new Error("版本不受支持");
         }
-        if (active)
-          setState(
-            normalizeProjectModes(saved ? recoverState(saved) : initialState()),
-          );
+        const recovered = saved ? recoverState(saved) : initialState();
+        let released = releaseWorkspace(recovered);
+        if (released !== recovered) {
+          try {
+            await backupWorkspaceForRecovery();
+          } catch {
+            released = recovered;
+          }
+        }
+        if (active) setState(normalizeProjectModes(released));
       })
       .catch(async () => {
         await backupWorkspaceForRecovery().catch(() => {});
@@ -201,37 +246,55 @@ function Studio() {
   useEffect(() => {
     if (!state) return;
     setSaveStatus("保存中");
-    const timer = setTimeout(
-      () =>
-        saveWorkspace(state)
-          .then(() => setSaveStatus("已保存到本机"))
-          .catch(() => {
+    let active = true;
+    let idle: number | undefined;
+    const persist = () => {
+      idle = undefined;
+      void saveWorkspace(state)
+        .then(() => {
+          if (active) setSaveStatus("已保存到本机");
+        })
+        .catch(() => {
+          if (active) {
             setSaveStatus("保存失败");
             notify("本地保存失败，请导出项目备份。");
-          }),
-      450,
-    );
-    return () => clearTimeout(timer);
+          }
+        });
+    };
+    const timer = setTimeout(() => {
+      // IndexedDB clones synchronously at put(); don't start that work in a
+      // busy interaction frame. Explicit saves and update backups still flush.
+      if (typeof window.requestIdleCallback === "function")
+        idle = window.requestIdleCallback(persist, { timeout: 1500 });
+      else persist();
+    }, 450);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+    };
   }, [state, notify]);
   const patchState = useCallback(
     (patch: Partial<StudioState>) =>
       setState((prev) => (prev ? { ...prev, ...patch } : prev)),
     [],
   );
-  const navigate = useCallback(
-    (view: View) =>
-      setState((prev) =>
-        prev
-          ? view === "workbench" || view === "canvas"
-            ? activateProjectMode(prev, view)
-            : { ...prev, view }
-          : prev,
-      ),
-    [],
-  );
+  const navigate = useCallback((view: View) => {
+    if (view === "assets") {
+      setLibrarySection("projects");
+      setLibraryProjectId("");
+    }
+    setState((prev) =>
+      prev
+        ? view === "workbench" || view === "canvas"
+          ? activateProjectMode(prev, view)
+          : { ...prev, view }
+        : prev,
+    );
+  }, []);
   const targetProjectId = state?.activeProjectId;
-  const updateProject = useCallback(
-    (patch: Partial<Project>) =>
+  const updateProjectById = useCallback(
+    (targetProjectId: string | undefined, patch: Partial<Project>) =>
       setState((prev) =>
         prev
           ? {
@@ -263,7 +326,11 @@ function Studio() {
             }
           : prev,
       ),
-    [targetProjectId],
+    [],
+  );
+  const updateProject = useCallback(
+    (patch: Partial<Project>) => updateProjectById(targetProjectId, patch),
+    [targetProjectId, updateProjectById],
   );
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -307,14 +374,48 @@ function Studio() {
     );
   const mode = currentProjectMode(state);
   const project = activeModeProject(state);
-  const modeProjects = state.projects.filter(
+  const allModeProjects = state.projects.filter(
     (p) => resolveProjectMode(p) === mode,
   );
+  const modeProjects = allModeProjects.filter(isActiveItem);
   const isCanvas = state.view === "canvas";
   const newCurrentProject = () =>
     setNewTask(mode === "canvas" ? "quick" : "set");
   const openProject = (id: string) => {
     setState((prev) => (prev ? openModeProject(prev, id) : prev));
+  };
+  const manageProject = async (id: string, action: LifecycleAction) => {
+    const target = stateRef.current?.projects.find((p) => p.id === id);
+    if (!target) return;
+    if (
+      action === "purge" &&
+      !(await confirm({
+        title: "彻底删除项目？",
+        description:
+          "“" +
+          target.name +
+          "”的项目记录、画布和对话将无法恢复。其他项目副本和电脑上的源文件不受影响。",
+      }))
+    )
+      return;
+    const current = stateRef.current;
+    if (!current) return;
+    try {
+      const next = changeProjectLifecycle(current, id, action);
+      stateRef.current = next;
+      setState(next);
+      notify(
+        action === "archive"
+          ? "项目已归档，可在已归档中恢复。"
+          : action === "trash"
+            ? "项目已移到回收站，可随时恢复。"
+            : action === "restore"
+              ? "项目已恢复，自动任务保持暂停。"
+              : "项目已彻底删除。",
+      );
+    } catch (error) {
+      notify((error as Error).message);
+    }
   };
   const convertCurrentProject = (
     targetMode: ProjectMode,
@@ -349,6 +450,10 @@ function Studio() {
   };
   const sendToCanvas = (asset: Asset) => {
     if (!project) return;
+    if (!isActiveItem(asset)) {
+      notify("这张图片已归档或移入回收站，请先在素材库恢复后再创建画布副本。");
+      return;
+    }
     if (resolveProjectMode(project) !== "canvas") {
       convertCurrentProject("canvas", asset);
       return;
@@ -461,7 +566,9 @@ function Studio() {
               "以参考图片为产品身份，保护产品结构、颜色、材质与标识。仅在模型支持视角编辑时执行。",
             modelId:
               p.generationModelId ||
-              prev.models.find((m) => m.capabilities.includes("image"))?.id,
+              projectMemberModels(p, prev.models).find((m) =>
+                m.capabilities.includes("image"),
+              )?.id,
             sizeMode: "auto" as const,
             width: asset.width,
             height: asset.height,
@@ -654,7 +761,9 @@ function Studio() {
     >
       {icon}
       <span>{label}</span>
-      {view === "assets" && <small>{project?.assets.length ?? 0}</small>}
+      {view === "assets" && (
+        <small>{state.projects.filter(isActiveItem).length}</small>
+      )}
     </button>
   );
   return (
@@ -667,112 +776,142 @@ function Studio() {
       }
     >
       <div
-        className={`studio-shell ${isCanvas ? "canvas-mode" : ""} ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}`}
+        className={`studio-shell apple-ui ${isCanvas ? "canvas-mode" : ""} ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}`}
       >
-        {!isCanvas && (
-          <aside className="sidebar">
-            <button
-              className="brand"
-              onClick={() => navigate("home")}
-              title="Twin Stars Studio 首页"
-            >
-              <span className="brand-symbol">
-                <img
-                  src="/images/twin-stars-icon.png"
-                  alt="Twin Stars"
-                  style={{ width: 40, height: 40, objectFit: "contain" }}
-                />
-              </span>
-              <span>
-                Twin Stars<small>STUDIO</small>
-              </span>
-            </button>
-            <button
-              className="new-project-button"
-              onClick={newCurrentProject}
-              title="新建项目"
-            >
-              <Plus size={18} />
-              <span>新建项目</span>
-              <kbd>Ctrl N</kbd>
-            </button>
-            <nav>
-              {renderNav("home", "工作空间", <LayoutGrid size={18} />)}
-              {renderNav("assets", "素材库", <Images size={18} />)}
-              {renderNav("brand", "品牌规范", <Palette size={18} />)}
-            </nav>
-            <div className="sidebar-recent">
-              <div className="sidebar-section-label">
-                最近项目{" "}
+        <aside className="sidebar" aria-label="项目与工作空间">
+          <button
+            className="brand"
+            onClick={() => navigate("home")}
+            title="Twin Stars Studio 首页"
+          >
+            <span className="brand-symbol">
+              <img
+                src="/images/twin-stars-icon.png"
+                alt="Twin Stars"
+                style={{ width: 40, height: 40, objectFit: "contain" }}
+              />
+            </span>
+            <span>
+              Twin Stars<small>STUDIO</small>
+            </span>
+          </button>
+          <button
+            className="new-project-button"
+            onClick={newCurrentProject}
+            title="新建项目"
+          >
+            <Plus size={18} />
+            <span>新建项目</span>
+            <kbd>Ctrl N</kbd>
+          </button>
+          <nav>
+            {renderNav("home", "工作空间", <LayoutGrid size={18} />)}
+            {renderNav("assets", "素材库", <Images size={18} />)}
+            {state.view === "assets" && (
+              <div className="library-subnav">
                 <button
-                  className="icon-button"
-                  title="新建项目"
-                  onClick={newCurrentProject}
+                  className={`nav-item ${librarySection === "projects" ? "active" : ""}`}
+                  onClick={() => {
+                    setLibrarySection("projects");
+                    setLibraryProjectId("");
+                  }}
                 >
-                  <Plus size={13} />
+                  <FolderOpen size={15} />
+                  <span>项目素材</span>
+                </button>
+                <button
+                  className={`nav-item ${librarySection === "shared" ? "active" : ""}`}
+                  onClick={() => setLibrarySection("shared")}
+                >
+                  <Star size={15} />
+                  <span>资产库</span>
                 </button>
               </div>
-              {modeProjects.slice(0, 6).map((p) => (
+            )}
+            {renderNav("brand", "品牌规范", <Palette size={18} />)}
+          </nav>
+          <div className="sidebar-recent">
+            <div className="sidebar-section-label">
+              {mode === "canvas" ? "最近画布项目" : "最近项目"}{" "}
+              <button
+                className="icon-button"
+                title="新建项目"
+                onClick={newCurrentProject}
+              >
+                <Plus size={13} />
+              </button>
+            </div>
+            {modeProjects.slice(0, 6).map((p) => (
+              <div
+                key={p.id}
+                className={`recent-project-row ${p.id === project?.id ? "selected" : ""}`}
+              >
                 <button
-                  key={p.id}
-                  className={`recent-nav ${p.id === project?.id ? "selected" : ""}`}
+                  className="recent-nav"
                   title={p.name}
                   onClick={() => openProject(p.id)}
                 >
-                  <Folder size={15} />
+                  <Folder size={16} />
                   <span>{p.name}</span>
                 </button>
-              ))}
-            </div>
-            <div className="sidebar-bottom">
-              <button className="local-note" onClick={() => setHelp(true)}>
-                <ShieldCheck size={16} />
-                <span>创作保存在你的电脑</span>
-              </button>
-              {renderNav("settings", "设置与连接", <Settings2 size={18} />)}
-              <div className="profile">
-                <div className="user-avatar">L</div>
-                <div>
-                  <b>设计师</b>
-                  <small>{state.teamName}</small>
-                </div>
-                <button
-                  className="icon-button"
-                  title="团队设置"
-                  onClick={() => navigate("settings")}
-                >
-                  <ChevronDown size={15} />
-                </button>
+                <LifecycleActions
+                  item={p}
+                  name={`最近项目 ${p.name}`}
+                  onRename={() => setRenameProjectId(p.id)}
+                  onAction={(action) => void manageProject(p.id, action)}
+                />
               </div>
+            ))}
+            <button
+              className="sidebar-all-projects"
+              onClick={() => navigate("home")}
+            >
+              全部项目与归档
+              <ChevronRight size={13} />
+            </button>
+          </div>
+          <div className="sidebar-bottom">
+            <button className="local-note" onClick={() => setHelp(true)}>
+              <ShieldCheck size={16} />
+              <span>创作保存在你的电脑</span>
+            </button>
+            {renderNav("settings", "设置与连接", <Settings2 size={18} />)}
+            <div className="profile">
+              <div className="user-avatar">L</div>
+              <div>
+                <b>设计师</b>
+                <small>{state.teamName}</small>
+              </div>
+              <button
+                className="icon-button"
+                title="团队设置"
+                onClick={() => navigate("settings")}
+              >
+                <ChevronDown size={15} />
+              </button>
             </div>
-          </aside>
-        )}
+          </div>
+        </aside>
         <main className="main-shell">
           <header className="topbar">
             <div className="topbar-left">
-              {isCanvas ? (
-                <button
-                  className="icon-button"
-                  title="返回工作空间"
-                  onClick={() => navigate("home")}
-                >
-                  <ArrowLeft size={18} />
-                </button>
-              ) : (
-                <button
-                  className="icon-button"
-                  title={state.sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
-                  onClick={() =>
-                    patchState({ sidebarCollapsed: !state.sidebarCollapsed })
-                  }
-                >
-                  {state.sidebarCollapsed ? (
-                    <PanelLeftOpen size={18} />
-                  ) : (
-                    <PanelLeftClose size={18} />
-                  )}
-                </button>
-              )}
+              <button
+                className="icon-button"
+                title={state.sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
+                aria-label={
+                  state.sidebarCollapsed ? "展开项目侧栏" : "收起项目侧栏"
+                }
+                aria-expanded={!state.sidebarCollapsed}
+                onClick={() =>
+                  patchState({ sidebarCollapsed: !state.sidebarCollapsed })
+                }
+              >
+                {state.sidebarCollapsed ? (
+                  <PanelLeftOpen size={18} />
+                ) : (
+                  <PanelLeftClose size={18} />
+                )}
+              </button>
               <span className="breadcrumb">
                 {state.view === "home"
                   ? "工作空间"
@@ -805,10 +944,18 @@ function Studio() {
               </button>
             </div>
             <div className="topbar-right">
+              {project && (
+                <LifecycleActions
+                  item={project}
+                  name="当前项目"
+                  onRename={() => setRenameProjectId(project.id)}
+                  onAction={(action) => void manageProject(project.id, action)}
+                />
+              )}
               {mode === "canvas" &&
                 project?.linkedWorkbenchId &&
                 state.projects.some(
-                  (p) => p.id === project.linkedWorkbenchId,
+                  (p) => isActiveItem(p) && p.id === project.linkedWorkbenchId,
                 ) && (
                   <button
                     className="button secondary project-convert"
@@ -840,7 +987,14 @@ function Studio() {
                 <span />
                 {saveStatus}
               </span>
-              <span className="prototype-tag">UI 原型</span>
+              <button
+                className="button secondary"
+                title="API 设置"
+                onClick={() => navigate("settings")}
+              >
+                <Settings2 size={14} />
+                API 设置
+              </button>
               <button
                 className="icon-button"
                 title="导出项目备份"
@@ -864,60 +1018,189 @@ function Studio() {
           <div className={`view-container view-${state.view}`}>
             {state.view === "home" && (
               <Home
-                state={{ ...state, projects: modeProjects }}
+                state={{ ...state, projects: allModeProjects }}
+                onManage={(id, action) => void manageProject(id, action)}
+                onRename={setRenameProjectId}
                 onNew={setNewTask}
                 onOpen={openProject}
                 onImport={importProject}
               />
             )}
-            {state.view === "workbench" && project && (
-              <Workbench
-                key={project.id}
-                initialPanelOpen={
-                  workbenchPanelProjectId === project.id ||
-                  !!project.linkedWorkbenchId
+            {state.projects.map((sessionProject) => (
+              <ProjectSession
+                key={`workbench:${sessionProject.id}`}
+                sessionKey={`workbench:${sessionProject.id}`}
+                visible={
+                  state.view === "workbench" &&
+                  project?.id === sessionProject.id
                 }
-                project={project}
-                models={state.models}
-                personas={state.personas}
-                onChange={updateProject}
-                onCanvas={sendToCanvas}
-                onEdit={(asset) => setEditor({ asset, projectId: project.id })}
-                onAngle={openAngle}
-                onNotify={notify}
-                onSettings={() => navigate("settings")}
-              />
-            )}
-            {state.view === "canvas" && project && (
-              <Canvas
-                key={project.id}
-                project={project}
-                models={state.models}
-                onChange={updateProject}
-                onEdit={(asset) => setEditor({ asset, projectId: project.id })}
-                onAngle={openAngle}
-                onNotify={notify}
-                onSettings={() => navigate("settings")}
-                onDetail={() => setDetail(true)}
-              />
-            )}
-            {state.view === "settings" && (
+              >
+                <Workbench
+                  key={sessionProject.id}
+                  initialPanelOpen={
+                    workbenchPanelProjectId === sessionProject.id ||
+                    !!sessionProject.linkedWorkbenchId
+                  }
+                  project={sessionProject}
+                  models={state.models}
+                  personas={state.personas}
+                  onChange={(patch) =>
+                    updateProjectById(sessionProject.id, patch)
+                  }
+                  onCanvas={sendToCanvas}
+                  onEdit={(asset) =>
+                    setEditor({ asset, projectId: sessionProject.id })
+                  }
+                  onAngle={openAngle}
+                  onNotify={notify}
+                  onSettings={() => navigate("settings")}
+                />
+              </ProjectSession>
+            ))}
+            {state.projects.map((sessionProject) => (
+              <ProjectSession
+                key={`canvas:${sessionProject.id}`}
+                sessionKey={`canvas:${sessionProject.id}`}
+                visible={
+                  state.view === "canvas" && project?.id === sessionProject.id
+                }
+              >
+                <div className="canvas-project-session">
+                  <ProjectMembers
+                    project={sessionProject}
+                    models={state.models}
+                    onChange={(patch) =>
+                      updateProjectById(sessionProject.id, patch)
+                    }
+                    onSettings={() => navigate("settings")}
+                  />
+                  <Canvas
+                    key={sessionProject.id}
+                    project={sessionProject}
+                    models={projectMemberModels(sessionProject, state.models)}
+                    onChange={(patch) =>
+                      updateProjectById(sessionProject.id, patch)
+                    }
+                    onEdit={(asset) =>
+                      setEditor({ asset, projectId: sessionProject.id })
+                    }
+                    onAngle={openAngle}
+                    onNotify={notify}
+                    onSettings={() => navigate("settings")}
+                    onDetail={() => setDetail(true)}
+                    onCollect={(nodeId) => {
+                      const node = sessionProject.nodes.find(
+                        (n) => n.id === nodeId,
+                      );
+                      const asset = sessionProject.assets.find(
+                        (a) => a.id === node?.data.assetId,
+                      );
+                      if (
+                        !node?.data.url ||
+                        !isActiveItem(sessionProject) ||
+                        (asset && !isActiveItem(asset))
+                      ) {
+                        notify("请先恢复项目或素材，再收藏到公共资产库。");
+                        return;
+                      }
+                      setState((prev) =>
+                        prev
+                          ? collectCanvasNode(prev, sessionProject.id, nodeId)
+                          : prev,
+                      );
+                      notify("已收藏到公共资产库，可在其他项目中复用。");
+                    }}
+                  />
+                </div>
+              </ProjectSession>
+            ))}
+            <ProjectSession
+              sessionKey="settings"
+              visible={state.view === "settings"}
+            >
               <Settings
                 state={state}
                 onChange={patchState}
                 onNotify={notify}
                 updatesRequest={updatesRequest}
+                onUseModel={(modelId) => {
+                  setState((previous) => {
+                    if (!previous) return previous;
+                    let next =
+                      previous.activeProjectId &&
+                      previous.projects.some(
+                        (p) =>
+                          p.id === previous.activeProjectId && isActiveItem(p),
+                      )
+                        ? openModeProject(previous, previous.activeProjectId)
+                        : activateProjectMode(previous, "workbench");
+                    if (!next.activeProjectId) {
+                      const created = makeProject("快捷创作", "set");
+                      created.mode = "workbench";
+                      created.autoRunPaused = true;
+                      next = openModeProject(
+                        { ...next, projects: [created, ...next.projects] },
+                        created.id,
+                      );
+                    }
+                    return {
+                      ...next,
+                      projects: next.projects.map((p) =>
+                        p.id === next.activeProjectId
+                          ? {
+                              ...p,
+                              participantModelIds: [
+                                ...new Set([...projectMemberIds(p), modelId]),
+                              ],
+                            }
+                          : p,
+                      ),
+                    };
+                  });
+                  notify("已加入项目成员，发送任务后自动分配。");
+                }}
               />
-            )}
-            {state.view === "assets" && project && (
-              <AssetLibrary
-                key={project.id}
-                project={project}
-                onChange={updateProject}
-                onEdit={(asset) => setEditor({ asset, projectId: project.id })}
-                onCanvas={sendToCanvas}
+            </ProjectSession>
+            {state.view === "assets" && (
+              <LibraryHub
+                state={state}
+                section={librarySection}
+                selectedProjectId={libraryProjectId}
+                onSection={setLibrarySection}
+                onProject={(id) => {
+                  setLibraryProjectId(id);
+                  if (id)
+                    setState((prev) =>
+                      prev
+                        ? { ...openModeProject(prev, id), view: "assets" }
+                        : prev,
+                    );
+                }}
+                onUpdate={(change) =>
+                  setState((prev) => (prev ? change(prev) : prev))
+                }
                 onNotify={notify}
-              />
+              >
+                {project && project.id === libraryProjectId && (
+                  <AssetLibrary
+                    key={project.id}
+                    project={project}
+                    onChange={updateProject}
+                    onEdit={(asset) =>
+                      setEditor({ asset, projectId: project.id })
+                    }
+                    onCanvas={sendToCanvas}
+                    onNotify={notify}
+                    sharedAssets={state.sharedAssets || []}
+                    onCollect={(asset) => {
+                      setState((prev) =>
+                        prev ? collectAsset(prev, project.id, asset.id) : prev,
+                      );
+                      notify("已收藏到公共资产库，可在其他项目中复用。");
+                    }}
+                  />
+                )}
+              </LibraryHub>
             )}
             {state.view === "brand" && project && (
               <BrandLibrary
@@ -928,9 +1211,7 @@ function Studio() {
               />
             )}
             {!project &&
-              ["workbench", "canvas", "assets", "brand"].includes(
-                state.view,
-              ) && (
+              ["workbench", "canvas", "brand"].includes(state.view) && (
                 <div className="empty-state mode-empty">
                   <FolderOpen size={35} />
                   <h2>创建你的{projectModeNames[mode]}项目</h2>
@@ -957,6 +1238,30 @@ function Studio() {
             </button>
           </div>
         )}
+        {renameProjectId &&
+          state.projects.some((p) => p.id === renameProjectId) && (
+            <RenameProjectDialog
+              key={renameProjectId}
+              name={state.projects.find((p) => p.id === renameProjectId)!.name}
+              onClose={() => setRenameProjectId(null)}
+              onSave={(name) => {
+                setState((previous) =>
+                  previous
+                    ? {
+                        ...previous,
+                        projects: previous.projects.map((p) =>
+                          p.id === renameProjectId
+                            ? { ...p, name, updatedAt: now() }
+                            : p,
+                        ),
+                      }
+                    : previous,
+                );
+                setRenameProjectId(null);
+                notify("项目已重命名。");
+              }}
+            />
+          )}
         {newTask && (
           <NewProject
             category={newTask}
@@ -965,20 +1270,24 @@ function Studio() {
           />
         )}
         {editor && (
-          <ImageEditor
-            asset={editor.asset}
-            onSave={saveEdited}
-            onClose={() => setEditor(null)}
-            onNotify={notify}
-          />
+          <Suspense fallback={<div role="status">正在打开编辑器…</div>}>
+            <ImageEditor
+              asset={editor.asset}
+              onSave={saveEdited}
+              onClose={() => setEditor(null)}
+              onNotify={notify}
+            />
+          </Suspense>
         )}
         {angleTarget && (
-          <MultiAngle
-            asset={angleTarget.asset}
-            initialSettings={angleTarget.initialSettings}
-            onApply={applyAngle}
-            onClose={() => setAngleTarget(null)}
-          />
+          <Suspense fallback={<div role="status">正在打开多角度视图…</div>}>
+            <MultiAngle
+              asset={angleTarget.asset}
+              initialSettings={angleTarget.initialSettings}
+              onApply={applyAngle}
+              onClose={() => setAngleTarget(null)}
+            />
+          </Suspense>
         )}
         {detail && project && (
           <QuickDetail
@@ -994,7 +1303,7 @@ function Studio() {
               className="modal help-modal"
               role="dialog"
               aria-modal="true"
-              aria-label="原型说明"
+              aria-label="使用帮助"
               onMouseDown={(e) => e.stopPropagation()}
             >
               <div className="modal-heading">
@@ -1007,11 +1316,11 @@ function Studio() {
                   <X size={18} />
                 </button>
               </div>
-              <p className="muted">Twin Stars Studio · P0 可点击原型</p>
+              <p className="muted">Twin Stars Studio · 本机创作工作空间</p>
               <div className="help-feature">
                 <Check size={18} />
                 <div>
-                  <b>这些操作真实可用</b>
+                  <b>素材与画布</b>
                   <p>
                     图片导入、节点编排、基础图层编辑、图片导出、项目保存与备份。
                   </p>
@@ -1020,10 +1329,10 @@ function Studio() {
               <div className="help-feature">
                 <Sparkles size={18} />
                 <div>
-                  <b>这些能力正在演示</b>
+                  <b>模型与数据</b>
                   <p>
-                    AI
-                    生成、独立审核、文档理解、外部连接、团队与更新。本原型不调用付费模型，也不会向微信发送消息。
+                    在 API
+                    设置中连接服务，并将成员加入项目，即可对话、分析图片和生成图片。项目保存在本机，调用费用由所选服务商收取。
                   </p>
                 </div>
               </div>
@@ -1068,16 +1377,23 @@ function Home({
   onNew,
   onOpen,
   onImport,
+  onManage,
+  onRename,
 }: {
+  onRename: (id: string) => void;
+  onManage: (id: string, action: LifecycleAction) => void;
   state: StudioState;
   onNew: (category: Project["category"]) => void;
   onOpen: (id: string, view?: View) => void;
   onImport: (f: File) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<ItemStatus>("active");
   const [layout, setLayout] = useState<"grid" | "list">("grid");
-  const filtered = state.projects.filter((p) =>
-    p.name.toLowerCase().includes(query.toLowerCase()),
+  const filtered = state.projects.filter(
+    (p) =>
+      itemStatus(p) === status &&
+      p.name.toLowerCase().includes(query.toLowerCase()),
   );
   return (
     <div className="home-scroll">
@@ -1113,8 +1429,14 @@ function Home({
         </div>
         <div className="section-heading">
           <div>
-            <h2>最近项目</h2>
-            <span>{state.projects.length} 个项目</span>
+            <h2>
+              {status === "active"
+                ? "最近项目"
+                : status === "archived"
+                  ? "已归档项目"
+                  : "项目回收站"}
+            </h2>
+            <span>{filtered.length} 个项目</span>
           </div>
           <div className="project-tools">
             <div className="search-input">
@@ -1145,41 +1467,66 @@ function Home({
             </div>
           </div>
         </div>
+        <LifecycleTabs
+          items={state.projects}
+          value={status}
+          onChange={setStatus}
+        />
+        {status !== "active" && (
+          <p className="lifecycle-note">
+            恢复后可继续打开项目。回收站中的项目会保留，直到你选择彻底删除。
+          </p>
+        )}
         <div
           className={`project-grid ${layout === "list" ? "project-list" : ""}`}
         >
           {filtered.map((p, i) => (
-            <button
+            <article
               className={`project-card project-style-${i % 3}`}
               key={p.id}
-              onClick={() => onOpen(p.id)}
             >
-              <div className="project-cover">
-                {p.assets[0]?.url ? (
-                  <img src={p.assets[0].url} alt={p.name} />
-                ) : (
-                  <div className="project-empty-cover">
-                    <Folder size={32} />
-                  </div>
-                )}
-                <span className="project-kind">{taskNames[p.category]}</span>
-                <span className="project-open">
-                  <ArrowRight size={18} />
-                </span>
-              </div>
+              <button
+                className="project-card-open"
+                disabled={status !== "active"}
+                aria-label={`打开项目 ${p.name}`}
+                onClick={() => onOpen(p.id)}
+              >
+                <div className="project-cover">
+                  {activeAssets(p)[0]?.url ? (
+                    <img src={activeAssets(p)[0].url} alt={p.name} />
+                  ) : (
+                    <div className="project-empty-cover">
+                      <Folder size={32} />
+                    </div>
+                  )}
+                  <span className="project-kind">{taskNames[p.category]}</span>
+                  <span className="project-open">
+                    <ArrowRight size={18} />
+                  </span>
+                </div>
+              </button>
               <div className="project-card-meta">
-                <div>
+                <button
+                  className="project-card-name"
+                  disabled={status !== "active"}
+                  onClick={() => onOpen(p.id)}
+                >
                   <h3>{p.name}</h3>
                   <p>
                     <span className="status-dot" />
                     {stageNames[p.stage]}
                     <span>·</span>
-                    {p.assets.length} 张素材
+                    {activeAssets(p).length} 张素材
                   </p>
-                </div>
-                <MoreHorizontal size={17} />
+                </button>
+                <LifecycleActions
+                  item={p}
+                  name={`项目 ${p.name}`}
+                  onRename={() => onRename(p.id)}
+                  onAction={(action) => onManage(p.id, action)}
+                />
               </div>
-            </button>
+            </article>
           ))}
           {filtered.length === 0 && (
             <div className="empty-state">
@@ -1213,8 +1560,7 @@ function NewProject({
 }) {
   const [category, setCategory] = useState(initial);
   const [name, setName] = useState("");
-  const [platform, setPlatform] = useState("天猫");
-  const [demo, setDemo] = useState(false);
+  const [platform, setPlatform] = useState("亚马逊");
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
       <form
@@ -1229,7 +1575,7 @@ function NewProject({
             name.trim() || `未命名${taskNames[category]}项目`,
             category,
             platform,
-            demo,
+            false,
           );
         }}
       >
@@ -1296,21 +1642,10 @@ function NewProject({
             <option>淘宝</option>
             <option>京东</option>
             <option>抖音电商</option>
-            <option>Amazon</option>
+            <option value="亚马逊">亚马逊 Amazon</option>
             <option>独立站</option>
             <option>自定义</option>
           </select>
-        </label>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={demo}
-            onChange={(e) => setDemo(e.target.checked)}
-          />
-          <span>
-            加入 LOOM 示例素材，体验完整流程
-            <small>所有生成与审核均为演示</small>
-          </span>
         </label>
         <div className="modal-footer">
           <button type="button" className="button secondary" onClick={onClose}>
@@ -1326,24 +1661,62 @@ function NewProject({
 }
 function AssetLibrary({
   project,
+  sharedAssets,
+  onCollect,
   onChange,
   onEdit,
   onCanvas,
   onNotify,
 }: {
   project: Project;
+  sharedAssets: NonNullable<StudioState["sharedAssets"]>;
+  onCollect: (asset: Asset) => void;
   onChange: (p: Partial<Project>) => void;
   onEdit: (a: Asset) => void;
   onCanvas: (a: Asset) => void;
   onNotify: (s: string) => void;
 }) {
   const [filter, setFilter] = useState("all");
+  const [limit, setLimit] = useState(60);
+  const [status, setStatus] = useState<ItemStatus>("active");
+  useEffect(() => setLimit(60), [filter, status]);
+  const confirm = useConfirm();
+  const latest = useRef(project);
+  latest.current = project;
+  const manageAsset = async (asset: Asset, action: LifecycleAction) => {
+    if (
+      action === "purge" &&
+      !(await confirm({
+        title: "彻底删除素材？",
+        description: `“${asset.name}”将从本项目永久移除，无法恢复。电脑上的源文件不受影响。`,
+      }))
+    )
+      return;
+    try {
+      onChange(changeAssetLifecycle(latest.current, asset.id, action));
+      onNotify(
+        action === "purge"
+          ? "素材已彻底删除。"
+          : action === "restore"
+            ? "素材已恢复。"
+            : "素材已整理，历史消息和已有画布引用保留。",
+      );
+    } catch (error) {
+      onNotify((error as Error).message);
+    }
+  };
   const assetsRef = useRef(project.assets);
   assetsRef.current = project.assets;
   const documentsRef = useRef(project.documents);
   documentsRef.current = project.documents;
+  const collectedIds = new Set(
+    sharedAssets
+      .filter((s) => s.sourceProjectId === project.id && isActiveItem(s))
+      .map((s) => s.sourceAssetId),
+  );
   const assets = project.assets.filter(
-    (a) => filter === "all" || a.origin === filter,
+    (a) =>
+      itemStatus(a) === status && (filter === "all" || a.origin === filter),
   );
   const acceptLocalFiles = async (
     documents: Project["documents"],
@@ -1384,7 +1757,7 @@ function AssetLibrary({
       <div className="page-heading">
         <div>
           <span className="eyebrow">ASSET LIBRARY</span>
-          <h1>素材库</h1>
+          <h1>{project.name}</h1>
           <p>
             {project.name} · {project.assets.length} 张素材与作品
           </p>
@@ -1420,7 +1793,6 @@ function AssetLibrary({
           ["import", "本地导入"],
           ["canvas", "画布作品"],
           ["workbench", "工作台作品"],
-          ["demo", "示例素材"],
         ].map(([key, label]) => (
           <button
             key={key}
@@ -1431,11 +1803,23 @@ function AssetLibrary({
           </button>
         ))}
       </div>
+      <LifecycleTabs
+        items={project.assets}
+        value={status}
+        onChange={setStatus}
+      />
+      <p className="lifecycle-note">
+        归档或移到回收站后，不再出现在新素材选择中。历史消息和已有画布引用保留，恢复后可继续使用。
+      </p>
       <div className="asset-library-grid">
-        {assets.map((a) => (
+        {assets.slice(0, limit).map((a) => (
           <article className="asset-library-card" key={a.id}>
-            <button className="asset-library-image" onClick={() => onEdit(a)}>
-              <img src={a.url} alt={a.name} />
+            <button
+              className="asset-library-image"
+              disabled={status !== "active"}
+              onClick={() => onEdit(a)}
+            >
+              <img src={a.url} alt={a.name} loading="lazy" decoding="async" />
               <span>V{a.version}</span>
             </button>
             <div>
@@ -1448,26 +1832,58 @@ function AssetLibrary({
                     : a.status === "source"
                       ? "参考素材"
                       : a.status === "approved"
-                        ? "演示已通过"
+                        ? "已确认"
                         : "草稿"}
                 </span>
               </p>
               <div className="asset-actions">
-                <button className="button secondary" onClick={() => onEdit(a)}>
+                <button
+                  className="button secondary"
+                  disabled={status !== "active"}
+                  onClick={() => onEdit(a)}
+                >
                   编辑图片
                 </button>
                 <button
                   className="icon-button"
                   title="送入画布"
+                  disabled={status !== "active"}
                   onClick={() => onCanvas(a)}
                 >
                   <Grid2X2 size={17} />
                 </button>
+                <button
+                  className="icon-button"
+                  title={
+                    collectedIds.has(a.id) ? "已收藏到资产库" : "收藏到资产库"
+                  }
+                  aria-label={`收藏素材 ${a.name} 到资产库`}
+                  disabled={status !== "active" || collectedIds.has(a.id)}
+                  onClick={() => onCollect(a)}
+                >
+                  <Star
+                    size={17}
+                    fill={collectedIds.has(a.id) ? "currentColor" : "none"}
+                  />
+                </button>
+                <LifecycleActions
+                  item={a}
+                  name={`素材 ${a.name}`}
+                  onAction={(action) => void manageAsset(a, action)}
+                />
               </div>
             </div>
           </article>
         ))}
       </div>
+      {assets.length > limit && (
+        <button
+          className="button secondary library-more"
+          onClick={() => setLimit((n) => n + 60)}
+        >
+          加载更多（剩余 {assets.length - limit} 张）
+        </button>
+      )}
       {!assets.length && (
         <div className="empty-state">
           <Images size={32} />
@@ -1508,7 +1924,7 @@ function BrandPage({
             <span style={{ background: "#B4A694" }} />
             <span style={{ background: "#262B29" }} />
           </div>
-          <p>示例品牌视觉 · 可替换为你的规范</p>
+          <p>品牌视觉规范</p>
         </section>
         <section className="brand-form">
           <label className="field">

@@ -19,10 +19,47 @@ const model: ModelConfig = {
   concurrency: 1,
 };
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   clearModelKey(model.id);
 });
 describe("model session", () => {
+  it("ignores legacy timeouts, waits for a late result, and preserves manual cancellation", async () => {
+    vi.useFakeTimers();
+    let finish!: (response: Response) => void;
+    const controller = new AbortController();
+    const fetcher = vi.fn(
+      (_url: string, options: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          finish = resolve;
+          options.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Stopped", "AbortError")),
+            { once: true },
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    const pending = modelRequest({ ...model, timeoutSeconds: 60 }, "chat", {
+      token: "test",
+      signal: controller.signal,
+    });
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(fetcher.mock.calls[0][1].signal).toBe(controller.signal);
+    expect(controller.signal.aborted).toBe(false);
+    finish(
+      new Response(JSON.stringify({ data: { ok: true, text: "late result" } })),
+    );
+    expect((await pending).text).toBe("late result");
+    const cancelled = modelRequest(model, "chat", {
+      token: "test",
+      signal: controller.signal,
+    });
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    controller.abort();
+    expect((await cancelled).error).toContain("已停止");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
   it("retains a test only for the same configuration and credential in memory", () => {
     setModelKey(model, "key");
     const result = {

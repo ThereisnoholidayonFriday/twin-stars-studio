@@ -414,6 +414,7 @@ describe("project import: portable data without external resource loading", () =
 describe("state recovery", () => {
   it("pauses unfinished tasks without resetting attempts, output identities, or completed work", () => {
     const state = initialState();
+    state.projects = [makeProject("恢复测试")];
     const task = (
       id: string,
       status: Task["status"],

@@ -1,3 +1,4 @@
+import { isActiveItem } from "./lifecycle";
 import type { Project, StudioState } from "./types";
 import { now, uid } from "./utils";
 
@@ -33,7 +34,10 @@ export function currentProjectMode(state: StudioState): ProjectMode {
 export function activeModeProject(state: StudioState): Project | undefined {
   const mode = currentProjectMode(state);
   return state.projects.find(
-    (p) => p.id === state.activeProjectId && resolveProjectMode(p) === mode,
+    (p) =>
+      isActiveItem(p) &&
+      p.id === state.activeProjectId &&
+      resolveProjectMode(p) === mode,
   );
 }
 
@@ -46,8 +50,14 @@ export function activateProjectMode(
   if (current) remembered[resolveProjectMode(current)] = current.id;
   const project =
     state.projects.find(
-      (p) => p.id === remembered[mode] && resolveProjectMode(p) === mode,
-    ) ?? state.projects.find((p) => resolveProjectMode(p) === mode);
+      (p) =>
+        isActiveItem(p) &&
+        p.id === remembered[mode] &&
+        resolveProjectMode(p) === mode,
+    ) ??
+    state.projects.find(
+      (p) => isActiveItem(p) && resolveProjectMode(p) === mode,
+    );
   if (project) remembered[mode] = project.id;
   else delete remembered[mode];
   return {
@@ -64,7 +74,7 @@ export function openModeProject(
   projectId: string,
 ): StudioState {
   const project = state.projects.find((p) => p.id === projectId);
-  if (!project) return state;
+  if (!project || !isActiveItem(project)) return state;
   const mode = resolveProjectMode(project);
   const current = activeModeProject(state);
   return {
@@ -114,6 +124,10 @@ export function createProjectCopy(
   const id = options.idFactory ?? uid;
   const timestamp = options.timestamp ?? now();
   const copy = structuredClone(source);
+  delete copy.maxWorkflow;
+  delete copy.archivedAt;
+  delete copy.deletedAt;
+  delete copy.autoRunPaused;
   const assetIds = new Map(copy.assets.map((a) => [a.id, id("asset")]));
   copy.assets = copy.assets.map((asset) => ({
     ...asset,
@@ -180,7 +194,7 @@ export function createProjectCopy(
   copy.edges = [];
   copy.nodes =
     mode === "canvas"
-      ? copy.assets.map((asset, index) => ({
+      ? copy.assets.filter(isActiveItem).map((asset, index) => ({
           id: id("node"),
           type: "studio",
           position: {

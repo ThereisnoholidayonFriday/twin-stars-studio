@@ -8,6 +8,8 @@ if (!token)
   );
 const pkg = JSON.parse(await readFile("package.json", "utf8")),
   tag = `v${pkg.version}`;
+const releaseNotes = (await readFile("docs/release-notes.md", "utf8")).trim();
+if (!releaseNotes) throw new Error("Release notes must not be empty");
 const headers = {
   Authorization: `Bearer ${token}`,
   Accept: "application/vnd.github+json",
@@ -62,7 +64,7 @@ if (lookup.ok) {
       name: `Twin Stars Studio ${pkg.version}`,
       draft: true,
       prerelease: false,
-      body: "Windows x64 安装版。包含最新的功能改进与修复。\n\n项目与素材保留在本机。安装包内不包含源码仓库访问令牌。\n\n内部测试版尚未进行 Windows 代码签名。",
+      body: releaseNotes,
     }),
   });
 } else throw new Error(`Cannot inspect release: HTTP ${lookup.status}`);
@@ -86,6 +88,6 @@ for (const name of files) {
 await request(`${api}/releases/${release.id}`, {
   method: "PATCH",
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ draft: false, make_latest: "true" }),
+  body: JSON.stringify({ draft: false, make_latest: "true", body: releaseNotes }),
 });
 console.log(`Published https://github.com/${repository}/releases/tag/${tag}`);

@@ -18,6 +18,67 @@ export type DesktopUpdateState = {
   error: string;
 };
 export type DesktopBridge = {
+  clipboard?: { writeText(text: string): Promise<{ ok: boolean }> };
+  folder?: {
+    choose(initialPath?: string): Promise<{
+      ok: boolean;
+      cancelled?: boolean;
+      error?: string;
+      folder?: { id: string; name: string; path: string };
+    }>;
+    tool(
+      folderId: string,
+      input: Record<string, unknown>,
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      image?: string;
+      [key: string]: unknown;
+    }>;
+  };
+  materials?: {
+    choose(initialPath?: string): Promise<{
+      ok: boolean;
+      cancelled?: boolean;
+      error?: string;
+      session?: string;
+      name?: string;
+      files?: LocalMaterialFile[];
+      warnings?: string[];
+    }>;
+    read(
+      session: string,
+      id: string,
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      original?: string;
+      content?: string;
+      images?: LocalMaterialImage[];
+      warnings?: string[];
+    }>;
+  };
+  credentials?: {
+    list(): Promise<{
+      ok: boolean;
+      entries?: { id: string; baseUrl: string; key: string }[];
+      error?: string;
+    }>;
+    save(value: {
+      id: string;
+      baseUrl: string;
+      key: string;
+    }): Promise<{ ok: boolean; error?: string }>;
+    remove(id: string): Promise<{ ok: boolean; error?: string }>;
+  };
+  images?: {
+    cache?(source: string): Promise<{ source?: string; error?: string }>;
+    save(input: { source: string; name: string }): Promise<{
+      status: "saved" | "cancelled" | "error";
+      filePath?: string;
+      error?: string;
+    }>;
+  };
   updates: {
     getState(): Promise<DesktopUpdateState>;
     check(): Promise<DesktopUpdateState>;
@@ -26,6 +87,22 @@ export type DesktopBridge = {
     preferences(values: { autoCheck: boolean }): Promise<DesktopUpdateState>;
     onState(listener: (state: DesktopUpdateState) => void): () => void;
   };
+};
+export type LocalMaterialFile = {
+  id: string;
+  name: string;
+  relativePath: string;
+  size: number;
+  supported: boolean;
+  reason: string;
+};
+export type LocalMaterialImage = {
+  name: string;
+  source: string;
+  width: number;
+  height: number;
+  originalWidth?: number;
+  originalHeight?: number;
 };
 declare global {
   interface Window {

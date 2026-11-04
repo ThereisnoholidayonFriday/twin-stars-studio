@@ -1,0 +1,389 @@
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { unzipSync, strFromU8 } = require("fflate");
+const { XMLParser } = require("fast-xml-parser");
+const sharp = require("sharp");
+const MAX_FILE = 50 * 1024 * 1024;
+const IMAGE = /\.(png|jpe?g|webp|tiff?|bmp|gif)$/i;
+const OFFICE = /\.(xlsx|pptx|docx)$/i;
+const TEXT = /\.(txt|md|csv|json|ya?ml)$/i;
+const FONT = /\.(otf|ttf)$/i;
+const supported = (name) =>
+  IMAGE.test(name) || OFFICE.test(name) || TEXT.test(name) || FONT.test(name);
+const array = (value) =>
+  value == null ? [] : Array.isArray(value) ? value : [value];
+const xml = new XMLParser({
+  ignoreAttributes: false,
+  parseTagValue: false,
+  processEntities: true,
+});
+function plain(value) {
+  if (value == null) return "";
+  if (typeof value !== "object") return String(value);
+  return Object.entries(value)
+    .filter(([key]) => !key.startsWith("@_"))
+    .map(([, item]) => array(item).map(plain).join(""))
+    .join("");
+}
+function texts(value, target) {
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, item]) =>
+    key === target
+      ? array(item).map(plain)
+      : array(item).flatMap((child) => texts(child, target)),
+  );
+}
+function officeEntries(bytes) {
+  let total = 0;
+  return unzipSync(bytes, {
+    filter(entry) {
+      if (
+        !/^(xl|ppt|word)\//.test(entry.name) ||
+        !(
+          /\.(xml|rels)$/.test(entry.name) ||
+          /\/media\/[^/]+\.(png|jpe?g|webp|tiff?|bmp|gif)$/i.test(entry.name)
+        )
+      )
+        return false;
+      total += entry.originalSize;
+      if (entry.originalSize > MAX_FILE || total > 150 * 1024 * 1024)
+        throw new Error("Office 解压内容过大，请拆分文件后导入。");
+      return true;
+    },
+  });
+}
+function parseXml(bytes) {
+  const source = strFromU8(bytes || new Uint8Array());
+  if (/<!DOCTYPE|<!ENTITY/i.test(source))
+    throw new Error("不支持含外部实体的文档。");
+  return xml.parse(source);
+}
+function relationships(entries, part) {
+  const dir = path.posix.dirname(part);
+  const rel = path.posix.join(
+    dir,
+    "_rels",
+    path.posix.basename(part) + ".rels",
+  );
+  return Object.fromEntries(
+    array(parseXml(entries[rel])?.Relationships?.Relationship)
+      .filter((item) => item["@_TargetMode"] !== "External")
+      .map((item) => [
+        item["@_Id"],
+        path.posix.normalize(path.posix.join(dir, item["@_Target"] || "")),
+      ]),
+  );
+}
+function mediaLocations(entries) {
+  const labels = new Map();
+  const add = (media, label) => {
+    if (media) labels.set(media, [...(labels.get(media) || []), label]);
+  };
+  const workbook = parseXml(entries["xl/workbook.xml"]);
+  const bookRels = relationships(entries, "xl/workbook.xml");
+  const cellImageRels = relationships(entries, "xl/cellimages.xml");
+  const cellImages = new Map(
+    array(
+      parseXml(entries["xl/cellimages.xml"])?.["etc:cellImages"]?.[
+        "etc:cellImage"
+      ],
+    ).map((item) => [
+      texts(item, "@_name")[0],
+      cellImageRels[texts(item, "@_r:embed")[0]],
+    ]),
+  );
+  for (const sheet of array(workbook?.workbook?.sheets?.sheet)) {
+    const part = bookRels[sheet["@_r:id"]];
+    if (!part) continue;
+    const sheetXml = parseXml(entries[part]);
+    for (const row of array(sheetXml?.worksheet?.sheetData?.row)) {
+      for (const cell of array(row.c)) {
+        const formula = plain(cell.f);
+        const imageId = formula.match(/(?:_xlfn\.)?DISPIMG\("([^"]+)"/i)?.[1];
+        if (imageId)
+          add(
+            cellImages.get(imageId),
+            `工作表 ${sheet["@_name"]} · ${cell["@_r"]} 单元格`,
+          );
+      }
+    }
+    const rels = relationships(entries, part);
+    for (const drawing of array(sheetXml?.worksheet?.drawing)) {
+      const drawingPart = rels[drawing["@_r:id"]];
+      if (!drawingPart) continue;
+      const drawingXml = parseXml(entries[drawingPart]);
+      const drawingRels = relationships(entries, drawingPart);
+      const root = drawingXml["xdr:wsDr"] || drawingXml.wsDr;
+      for (const anchor of [
+        ...array(root?.["xdr:twoCellAnchor"]),
+        ...array(root?.["xdr:oneCellAnchor"]),
+      ]) {
+        const from = anchor["xdr:from"],
+          column = Number(from?.["xdr:col"] || 0),
+          row = Number(from?.["xdr:row"] || 0) + 1;
+        let n = column + 1,
+          letters = "";
+        while (n > 0) {
+          n--;
+          letters = String.fromCharCode(65 + (n % 26)) + letters;
+          n = Math.floor(n / 26);
+        }
+        for (const id of texts(anchor, "@_r:embed"))
+          add(
+            drawingRels[id],
+            `工作表 ${sheet["@_name"]} · ${letters}${row} 附近`,
+          );
+      }
+    }
+  }
+  for (const part of Object.keys(entries).filter((name) =>
+    /^ppt\/slides\/slide\d+\.xml$/.test(name),
+  )) {
+    const page = part.match(/slide(\d+)\.xml$/)[1],
+      rels = relationships(entries, part);
+    for (const id of texts(parseXml(entries[part]), "@_r:embed"))
+      add(rels[id], `幻灯片 ${page}`);
+  }
+  return labels;
+}
+function officeText(entries, extension) {
+  const parse = (name) => {
+    const source = strFromU8(entries[name] || new Uint8Array());
+    if (/<!DOCTYPE|<!ENTITY/i.test(source))
+      throw new Error("不支持含外部实体的文档。");
+    return xml.parse(source);
+  };
+  if (extension === ".xlsx") {
+    const strings = array(parse("xl/sharedStrings.xml")?.sst?.si).map((item) =>
+      texts(item, "t").join(""),
+    );
+    const sheets = array(parse("xl/workbook.xml")?.workbook?.sheets?.sheet);
+    const relations = relationships(entries, "xl/workbook.xml");
+    const sheetNames = new Map(
+      sheets.map((sheet) => [relations[sheet["@_r:id"]], sheet["@_name"]]),
+    );
+    return Object.keys(entries)
+      .filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name))
+      .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+      .map((name, index) => {
+        const rows = array(parse(name)?.worksheet?.sheetData?.row)
+          .map((row) =>
+            array(row.c)
+              .map((cell) => {
+                let value =
+                  cell["@_t"] === "s"
+                    ? strings[Number(plain(cell.v))]
+                    : cell["@_t"] === "inlineStr"
+                      ? plain(cell.is)
+                      : plain(cell.v);
+                if (cell.f && !value) value = "[公式无缓存结果]";
+                if (/DISPIMG\(/i.test(plain(cell.f)))
+                  value = "[内嵌图片，见同名单元格的图片引用]";
+                return value ? `${cell["@_r"] || ""}: ${value}` : "";
+              })
+              .filter(Boolean)
+              .join(" | "),
+          )
+          .filter(Boolean);
+        return `工作表 ${sheetNames.get(name) || name}\n${rows.join("\n")}`;
+      })
+      .join("\n\n");
+  }
+  if (extension === ".pptx")
+    return Object.keys(entries)
+      .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+      .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+      .map(
+        (name, index) =>
+          `幻灯片 ${index + 1}\n${texts(parse(name), "a:t").join("\n")}`,
+      )
+      .join("\n\n");
+  return texts(parse("word/document.xml"), "w:p").join("\n");
+}
+function fontText(bytes, name) {
+  // Read the OpenType name table; never install or execute the font.
+  if (bytes.length < 12) throw new Error("字体文件不完整。");
+  const count = bytes.readUInt16BE(4);
+  let table = -1;
+  for (let i = 0; i < count && 12 + i * 16 + 16 <= bytes.length; i++) {
+    const offset = 12 + i * 16;
+    if (bytes.toString("ascii", offset, offset + 4) === "name")
+      table = bytes.readUInt32BE(offset + 8);
+  }
+  if (table < 0 || table + 6 > bytes.length)
+    return `字体文件：${name}（未找到名称表）`;
+  const records = bytes.readUInt16BE(table + 2),
+    start = table + bytes.readUInt16BE(table + 4),
+    found = new Set();
+  for (
+    let i = 0;
+    i < records && table + 6 + (i + 1) * 12 <= bytes.length;
+    i++
+  ) {
+    const offset = table + 6 + i * 12,
+      id = bytes.readUInt16BE(offset + 6),
+      length = bytes.readUInt16BE(offset + 8),
+      from = start + bytes.readUInt16BE(offset + 10);
+    if (![1, 2, 4, 6].includes(id) || from + length > bytes.length) continue;
+    const value = Buffer.from(bytes.subarray(from, from + length));
+    const platform = bytes.readUInt16BE(offset);
+    if ((platform === 0 || platform === 3) && value.length % 2 === 0)
+      found.add(value.swap16().toString("utf16le"));
+    else found.add(value.toString("latin1"));
+  }
+  return `字体文件：${name}\n字体名称/字重：${[...found].join("；")}\n仅提取字体元数据，不代表已安装字体或获得商用授权。`;
+}
+async function imagePreview(bytes, name) {
+  const pipeline = sharp(bytes, {
+    limitInputPixels: 80_000_000,
+    pages: 1,
+    failOn: "error",
+  });
+  const meta = await pipeline.metadata();
+  const result = await pipeline
+    .rotate()
+    .resize(2048, 2048, { fit: "inside", withoutEnlargement: true })
+    .flatten({ background: "#ffffff" })
+    .jpeg({ quality: 88 })
+    .toBuffer({ resolveWithObject: true });
+  return {
+    name,
+    source: `data:image/jpeg;base64,${result.data.toString("base64")}`,
+    width: result.info.width,
+    height: result.info.height,
+    originalWidth: meta.width,
+    originalHeight: meta.height,
+  };
+}
+async function parseMaterial(bytes, name) {
+  const warnings = [],
+    images = [];
+  let content = "";
+  if (IMAGE.test(name)) images.push(await imagePreview(bytes, name));
+  else if (TEXT.test(name)) {
+    if (bytes.length > 2 * 1024 * 1024)
+      throw new Error("文本超过 2 MB，请拆分后导入。");
+    content =
+      bytes[0] === 0xff && bytes[1] === 0xfe
+        ? bytes.subarray(2).toString("utf16le")
+        : bytes.toString("utf8");
+  } else if (FONT.test(name)) content = fontText(bytes, name);
+  else if (OFFICE.test(name)) {
+    const entries = officeEntries(bytes);
+    content = officeText(entries, path.extname(name).toLowerCase());
+    const locations = mediaLocations(entries);
+    const media = Object.keys(entries).filter((key) => /\/media\//.test(key));
+    for (const entry of media.slice(0, 100)) {
+      try {
+        images.push(
+          await imagePreview(
+            Buffer.from(entries[entry]),
+            `${name} / ${entry}${locations.has(entry) ? `（${[...new Set(locations.get(entry))].join("；")}）` : ""}`,
+          ),
+        );
+      } catch {
+        warnings.push(`${entry} 内嵌图片无法解码。`);
+      }
+    }
+    if (media.length > 100) warnings.push("仅提取前 100 张内嵌图片。");
+    content +=
+      "\n[读取说明：已提取正文/单元格缓存值及可解码的内嵌图片；未渲染版式、图表、形状或重新计算公式。内嵌图片名称中的定位信息表示其锚点或页面；没有定位信息时不能推断其与某单元格/页面的对应关系。]";
+  } else throw new Error("暂不支持解析此格式。");
+  if (content.length > 40000) {
+    content = content.slice(0, 40000);
+    warnings.push("正文超过 40000 字符，仅提取前部，请拆分文件读取其余内容。");
+  }
+  return { content, images, warnings };
+}
+function createMaterialLibrary() {
+  const sessions = new Map();
+  async function scan(root) {
+    root = await fs.realpath(root);
+    const files = [],
+      warnings = [];
+    async function visit(directory) {
+      for (const entry of await fs.readdir(directory, {
+        withFileTypes: true,
+      })) {
+        if (
+          entry.isSymbolicLink() ||
+          entry.name.startsWith(".") ||
+          entry.name.startsWith("~$")
+        )
+          continue;
+        const target = path.join(directory, entry.name);
+        if (entry.isDirectory()) await visit(target);
+        else if (entry.isFile()) {
+          const stat = await fs.stat(target);
+          const relativePath = path.relative(root, target);
+          files.push({
+            id: crypto.randomUUID(),
+            name: entry.name,
+            relativePath,
+            size: stat.size,
+            supported: supported(entry.name) && stat.size <= MAX_FILE,
+            reason:
+              stat.size > MAX_FILE
+                ? "超过 50 MB"
+                : supported(entry.name)
+                  ? ""
+                  : "暂不支持解析",
+          });
+        }
+      }
+    }
+    await visit(root);
+    const session = crypto.randomUUID();
+    sessions.clear();
+    sessions.set(session, {
+      root,
+      files,
+      expires: Date.now() + 60 * 60 * 1000,
+    });
+    return { session, name: path.basename(root), files, warnings };
+  }
+  async function read(session, id) {
+    const item = sessions.get(session),
+      file = item?.files.find((file) => file.id === id);
+    if (!item || item.expires < Date.now() || !file?.supported)
+      throw new Error("文件选择已失效，请重新选择文件夹。");
+    const target = await fs.realpath(path.join(item.root, file.relativePath));
+    const relative = path.relative(item.root, target);
+    if (relative.startsWith("..") || path.isAbsolute(relative))
+      throw new Error("文件已移动到所选文件夹之外。");
+    const handle = await fs.open(target, "r");
+    let bytes;
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > MAX_FILE)
+        throw new Error("文件过大或已经改变。");
+      bytes = Buffer.alloc(stat.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const result = await handle.read(
+          bytes,
+          offset,
+          bytes.length - offset,
+          offset,
+        );
+        if (!result.bytesRead) break;
+        offset += result.bytesRead;
+      }
+      bytes = bytes.subarray(0, offset);
+    } finally {
+      await handle.close();
+    }
+    return {
+      ...(await parseMaterial(bytes, file.name)),
+      original: bytes.toString("base64"),
+    };
+  }
+  return { scan, read };
+}
+module.exports = {
+  createMaterialLibrary,
+  parseMaterial,
+  officeText,
+  imagePreview,
+};

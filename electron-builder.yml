@@ -3,6 +3,8 @@ productName: Twin Stars Studio
 copyright: Copyright © 2026 Twin Stars Studio
 asar: true
 compression: maximum
+releaseInfo:
+  releaseNotesFile: docs/release-notes.md
 electronDist: node_modules/electron/dist
 directories:
   output: release
@@ -11,6 +13,11 @@ files:
   - desktop/**/*
   - server/hermesBridge.mjs
   - server/modelBridge.mjs
+  - server/modelProgress.mjs
+  - server/modelFetch.mjs
+  - server/modelServiceError.mjs
+  - server/modelImages.mjs
+  - server/evolinkImages.mjs
   - package.json
 extraMetadata:
   main: desktop/main.cjs
@@ -27,7 +34,7 @@ win:
         - x64
   icon: public/twin-stars.ico
   executableName: Twin Stars Studio
-  artifactName: Twin-Stars-Studio-${version}-test-${arch}-Setup.${ext}
+  artifactName: Twin-Stars-Studio-${version}-${arch}-Setup.${ext}
   requestedExecutionLevel: asInvoker
 nsis:
   oneClick: false

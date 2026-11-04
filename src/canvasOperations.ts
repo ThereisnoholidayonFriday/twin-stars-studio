@@ -2,6 +2,7 @@
 export type OperationId =
   | "generate"
   | "prompt-reverse"
+  | "angle-reference"
   | "prompt-edit"
   | "repair"
   | "retouch"
@@ -271,6 +272,26 @@ export const OPERATIONS: OperationDefinition[] = [
       toggle("includeCopy", "读取可见文字", true),
     ],
     buttonLabel: "反推提示词",
+    capabilities: ["vision", "text"],
+    execution: "ai",
+    showSize: false,
+    showResolution: false,
+  }),
+  define({
+    id: "angle-reference",
+    label: "角度引用",
+    description:
+      "读取参考图的机位、视角与透视，转译为适用于其他主体的通用提示词。",
+    category: "prompt",
+    inputs: [source],
+    output: "text",
+    params: [
+      select("detailLevel", "描述深度", [
+        ["standard", "标准"],
+        ["detailed", "详细"],
+      ]),
+    ],
+    buttonLabel: "读取角度",
     capabilities: ["vision", "text"],
     execution: "ai",
     showSize: false,
@@ -768,6 +789,7 @@ export function inferOperation(data: {
   if (data.kind === "detail") return "detail";
   if (data.kind === "angle") return "angle";
   const legacy: [RegExp, OperationId][] = [
+    [/角度引用/, "angle-reference"],
     [/提示词反推|图片反推/, "prompt-reverse"],
     [/提示词修改|提示词改写/, "prompt-edit"],
     [/细节修复/, "repair"],
@@ -801,7 +823,8 @@ export function supportsOperationModel(
 ): boolean {
   const operation = getOperation(id);
   if (!operationNeedsModel(operation.id, params)) return true;
-  if (operation.id === "prompt-reverse") return capabilities.includes("vision");
+  if (["prompt-reverse", "angle-reference"].includes(operation.id))
+    return capabilities.includes("vision");
   if (operation.id === "prompt-edit" || operation.id === "detail")
     return capabilities.includes("text");
   if (operation.id === "generate") return capabilities.includes("image");

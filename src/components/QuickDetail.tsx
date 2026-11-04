@@ -1,3 +1,4 @@
+import { activeAssets } from "../lifecycle";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -15,7 +16,6 @@ import {
   X,
 } from "lucide-react";
 import type { Asset, DocumentAsset, Project, Requirement } from "../types";
-import { sampleRequirements } from "../data";
 import { now, resolveSize, uid } from "../utils";
 import "./QuickDetail.css";
 
@@ -200,12 +200,9 @@ export default function QuickDetail({
       ),
     );
   const product =
-    projectRef.current.assets.find((asset) => asset.status === "source") ||
-    projectRef.current.assets[0];
-  const actualSize = {
-    width: product?.width || 1400,
-    height: product?.height || 2103,
-  };
+    activeAssets(projectRef.current).find(
+      (asset) => asset.status === "source",
+    ) || activeAssets(projectRef.current)[0];
   const defaults = {
     width: projectRef.current.defaultWidth,
     height: projectRef.current.defaultHeight,
@@ -286,12 +283,12 @@ export default function QuickDetail({
       .map((line) => line.trim())
       .filter(Boolean);
     if (!lines.length) {
-      tell("先粘贴图需，或载入示例；未覆盖现有策划。");
+      tell("请先粘贴或导入图需；现有策划已保留。");
       return;
     }
     if (lines.length > 200) {
       tell(
-        `原文包含 ${lines.length} 行，原型一次支持 200 张；请分批整理。原文完整保留，没有截断。`,
+        `原文包含 ${lines.length} 行，一次支持 200 张；请分批整理。原文完整保留，没有截断。`,
       );
       return;
     }
@@ -316,24 +313,6 @@ export default function QuickDetail({
         : `已按原文逐行整理 ${lines.length} 张策划；未执行 AI 理解，请检查文案与构图。`,
     );
   };
-  const loadSample = () => {
-    const samples = sampleRequirements().map((row) => ({
-      ...row,
-      resolution,
-      language,
-    }));
-    setRows((current) => [...current, ...samples]);
-    if (!rows.length) {
-      setSource("LOOM 春季上新 · 示例图需");
-      setText("");
-      setParsedText("");
-    }
-    tell(
-      rows.length
-        ? "已追加 3 张示例策划，现有内容保留。"
-        : "已载入 3 张示例策划，可逐张调整。",
-    );
-  };
   const confirmAll = () => {
     if (invalidCount) {
       tell(`还有 ${invalidCount} 张策划存在空白或尺寸冲突，请先修正。`);
@@ -349,91 +328,99 @@ export default function QuickDetail({
     const current = projectRef.current;
     const savedDraft = draftPatch();
     const groupId = uid("group");
-    const assets: Asset[] = rows.map((row) => {
+    const sources = product
+      ? current.nodes.filter(
+          (n) =>
+            n.data.assetId === product.id &&
+            n.data.url === product.url &&
+            !n.data.demo,
+        )
+      : [];
+    const sourceId = product ? sources[0]?.id || uid("source") : undefined;
+    const sourceNodes: Project["nodes"] =
+      product && !sources.length
+        ? [
+            {
+              id: sourceId!,
+              type: "studio",
+              position: { x: 80, y: 420 },
+              data: {
+                kind: "image",
+                label: product.name,
+                url: product.url,
+                assetId: product.id,
+                width: product.width,
+                height: product.height,
+              },
+            },
+          ]
+        : [];
+    const nodes: Project["nodes"] = rows.map((row, index) => {
       const target = targetSize(row);
-      return {
-        id: uid("asset"),
-        name: `${row.title} · 演示`,
-        url: product?.url || "/images/chair.jpg",
-        ...actualSize,
-        version: 1,
-        status: "pending",
-        origin: "canvas",
-        prompt: `【演示占位，未调用模型】\n平台：${platform}\n品牌：${brand}\n品牌规范：${current.brandRules}\n视觉策划：${row.description}\n图内文案：${row.copy || "无"}\n目标尺寸：${target.width} × ${target.height}（${target.source}）\n目标分辨率：${row.resolution || resolution}\n图内语种：${row.language || language}\n实际占位图片：${actualSize.width} × ${actualSize.height}；不代表达到上述目标。`,
-        createdAt: now(),
-      };
-    });
-    const nodes = assets.map((asset, index) => {
-      const target = targetSize(rows[index]);
       return {
         id: uid("node"),
         type: "studio",
         parentId: groupId,
-        extent: "parent" as const,
+        extent: "parent",
         position: {
-          x: 36 + (index % 4) * 310,
-          y: 75 + Math.floor(index / 4) * 390,
+          x: 36 + (index % 4) * 340,
+          y: 75 + Math.floor(index / 4) * 430,
         },
         data: {
-          kind: "result" as const,
-          label: asset.name,
-          assetId: asset.id,
-          url: asset.url,
-          width: asset.width,
-          height: asset.height,
-          targetWidth: target.width,
-          targetHeight: target.height,
-          targetSizeSource: target.source,
-          sizeMode:
-            rows[index].size === "auto"
-              ? ("auto" as const)
-              : ("manual" as const),
-          resolution: rows[index].resolution || resolution,
-          language: rows[index].language || language,
-          prompt: asset.prompt,
-          status: "演示占位 · 待审核",
-          demo: true,
+          kind: "generate",
+          operation: "generate",
+          label: row.title,
+          width: target.width,
+          height: target.height,
+          outputSizeMode: "custom",
+          count: 1,
+          resolution: row.resolution || resolution,
+          language: row.language || language,
+          prompt: [
+            "平台：" + platform,
+            "品牌：" + brand,
+            "品牌规范：" + current.brandRules,
+            "视觉要求：" + row.description,
+            "图内文案：" + (row.copy || "无"),
+            "输出语言：" + (row.language || language),
+          ].join("\n"),
+          status: "待执行",
         },
       };
     });
     changeRef.current({
       ...savedDraft,
-      assets: [...current.assets, ...assets],
-      stage: current.stage === "complete" ? "review" : current.stage,
       nodes: [
         ...current.nodes,
+        ...sourceNodes,
         {
           id: groupId,
           type: "group",
           position: { x: 80, y: 800 },
           style: {
-            width: Math.max(650, Math.min(4, assets.length) * 310 + 50),
-            height: 100 + Math.ceil(assets.length / 4) * 390,
-            background: "rgba(92,112,150,.06)",
-            border: "1px solid #9aa8bf",
+            width: Math.max(650, Math.min(4, nodes.length) * 340 + 60),
+            height: 110 + Math.ceil(nodes.length / 4) * 430,
             borderRadius: 16,
           },
-          data: {
-            kind: "group",
-            label: `快速详情 · ${brand || "未命名品牌"} · 演示占位`,
-          },
+          data: { kind: "group", label: "详情页 · " + (brand || current.name) },
         },
         ...nodes,
       ],
-      tasks: [
-        ...current.tasks,
-        ...assets.map((asset) => ({
-          id: uid("task"),
-          name: asset.name,
-          status: "completed" as const,
-          progress: 100,
-          attempts: 1,
-          assetId: asset.id,
-        })),
+      edges: [
+        ...current.edges,
+        ...(sourceId
+          ? nodes.map((n) => ({
+              id: uid("edge"),
+              source: sourceId,
+              target: n.id,
+            }))
+          : []),
       ],
     });
     onNotify(
-      `已保存策划并创建 ${assets.length} 张演示占位；实际 ${actualSize.width} × ${actualSize.height}，未执行目标生图或升分辨率。`,
+      "已创建 " +
+        nodes.length +
+        " 个生图节点。检查项目成员与参数后，点击节点运行生成。",
     );
     onClose();
   };
@@ -476,9 +463,9 @@ export default function QuickDetail({
           </span>
           <i />
           <span>
-            <b>3</b>批量出图
+            <b>3</b>创建生图节点
           </span>
-          <small className="badge">精简流程 · 演示</small>
+          <small className="badge">逐图策划</small>
         </div>
         {notice && (
           <div className="qd-notice" role="status">
@@ -540,10 +527,6 @@ export default function QuickDetail({
                   {source}
                 </div>
               )}
-              <button className="button secondary" onClick={loadSample}>
-                <Sparkles size={15} />
-                {rows.length ? "追加 3 张示例策划" : "载入示例图需"}
-              </button>
               <div className="qd-autosave">
                 <Save size={14} />
                 <span>原文与策划随项目自动保存，关闭后可继续编辑。</span>
@@ -690,11 +673,9 @@ export default function QuickDetail({
               </div>
             )}
             <div className="qd-output-note">
-              <strong>目标设置与占位图片分开记录</strong>
+              <strong>生成节点与原图分开保存</strong>
               <span>
-                演示结果会复用{product ? "当前参考图" : "内置示例图"}，实际为{" "}
-                {actualSize.width} × {actualSize.height}{" "}
-                px。下方尺寸、分辨率和语种不会被当作已完成的生成结果。
+                确认策划后创建生图节点，保留参考图。图片在运行节点并收到模型结果后保存。
               </span>
             </div>
             {rows.map((row, index) => {
@@ -967,7 +948,7 @@ export default function QuickDetail({
               ? rows.length
                 ? "保留策划并继续"
                 : "整理逐图策划"
-              : "批量生成演示结果"}
+              : "创建生图节点"}
             <ArrowRight size={15} />
           </button>
         </div>

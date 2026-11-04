@@ -16,6 +16,7 @@ export function projectChatActors({
   activeModelId,
   personaId,
   participantModelIds = [],
+  scope = "team",
 }: {
   text: string;
   models: ModelConfig[];
@@ -23,6 +24,7 @@ export function projectChatActors({
   activeModelId?: string;
   personaId?: string;
   participantModelIds?: string[];
+  scope?: "current" | "team";
 }): ChatActor[] {
   const result: ChatActor[] = [];
   const addModel = (id: string) => {
@@ -53,7 +55,7 @@ export function projectChatActors({
   };
   if (activeModelId) addModel(activeModelId);
   else if (personaId) addPersona(personaId);
-  for (const id of participantModelIds)
+  for (const id of scope === "team" ? participantModelIds : [])
     if (!result.some((actor) => actor.modelId === id)) addModel(id);
   for (const persona of personas)
     if (hasMention(text, persona.name)) addPersona(persona.id);

@@ -2,6 +2,40 @@ const { ipcRenderer, contextBridge } = require("electron");
 contextBridge.exposeInMainWorld(
   "studioDesktop",
   Object.freeze({
+    clipboard: Object.freeze({
+      writeText: (text) =>
+        ipcRenderer.invoke("studio:clipboard:write-text", text),
+    }),
+    folder: Object.freeze({
+      choose: (initialPath) =>
+        ipcRenderer.invoke("studio:folder:choose", initialPath),
+      tool: (folderId, input) =>
+        ipcRenderer.invoke("studio:folder:tool", { folderId, input }),
+    }),
+    materials: Object.freeze({
+      choose: (initialPath) =>
+        ipcRenderer.invoke("studio:materials:choose", initialPath),
+      read: (session, id) =>
+        ipcRenderer.invoke("studio:materials:read", { session, id }),
+    }),
+    credentials: Object.freeze({
+      list: () => ipcRenderer.invoke("studio:credentials:list"),
+      save: (value) =>
+        ipcRenderer.invoke("studio:credentials:save", {
+          id: value?.id,
+          baseUrl: value?.baseUrl,
+          key: value?.key,
+        }),
+      remove: (id) => ipcRenderer.invoke("studio:credentials:remove", id),
+    }),
+    images: Object.freeze({
+      cache: (source) => ipcRenderer.invoke("studio:images:cache", source),
+      save: (value) =>
+        ipcRenderer.invoke("studio:images:save", {
+          source: value?.source,
+          name: value?.name,
+        }),
+    }),
     updates: Object.freeze({
       getState: () => ipcRenderer.invoke("studio:updates:state"),
       check: () => ipcRenderer.invoke("studio:updates:check"),
@@ -32,6 +66,17 @@ if (process.argv.includes("--studio-smoke")) {
       observer.disconnect();
       let hermesBridgeAvailable = false;
       let modelBridgeAvailable = false;
+      let imageSaveBridgeAvailable = false;
+      let imageCacheBridgeAvailable = false;
+      let credentialBridgeAvailable = false;
+      let materialBridgeAvailable = false;
+      let materialUiPassed = false;
+      let folderReadBridgeAvailable = false;
+      let folderLinkUiPassed = false;
+      let materialUiError = "";
+      const initialWorkspace = root.textContent.includes("工作空间");
+      const initialCanvas = root.textContent.includes("无限画布");
+      let credentialsRecoveredAfterRestart = false;
       try {
         const result = await fetch("/api/studio/hermes", {
           method: "POST",
@@ -60,14 +105,151 @@ if (process.argv.includes("--studio-smoke")) {
           payload.data?.ok === false &&
           payload.data?.httpStatus === 400;
       } catch {}
+      try {
+        const result = await ipcRenderer.invoke("studio:images:save", {
+          source: "",
+        });
+        imageSaveBridgeAvailable = result?.status === "error";
+      } catch {}
+      try {
+        const source =
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=";
+        const result = await ipcRenderer.invoke("studio:images:cache", source);
+        imageCacheBridgeAvailable = result?.source === source;
+      } catch {}
+      try {
+        const fixture = {
+          id: "__smoke_persist__",
+          baseUrl: "https://example.invalid/v1",
+          key: "smoke-only-not-a-real-api-key",
+        };
+        const previous = await ipcRenderer.invoke("studio:credentials:list");
+        credentialsRecoveredAfterRestart = !!previous.entries?.some(
+          (item) => item.id === fixture.id && item.key === fixture.key,
+        );
+        const saved = await ipcRenderer.invoke(
+          "studio:credentials:save",
+          fixture,
+        );
+        await ipcRenderer.invoke("studio:credentials:save", {
+          ...fixture,
+          id: "__smoke_remove__",
+        });
+        const removed = await ipcRenderer.invoke(
+          "studio:credentials:remove",
+          "__smoke_remove__",
+        );
+        const loaded = await ipcRenderer.invoke("studio:credentials:list");
+        credentialBridgeAvailable =
+          saved.ok &&
+          removed.ok &&
+          loaded.ok &&
+          loaded.entries.some(
+            (item) => item.id === fixture.id && item.key === fixture.key,
+          ) &&
+          !loaded.entries.some((item) => item.id === "__smoke_remove__");
+      } catch {}
+      try {
+        const chosen = await ipcRenderer.invoke(
+          "studio:materials:choose",
+          "__smoke_fixture__",
+        );
+        const text = await ipcRenderer.invoke("studio:materials:read", {
+          session: chosen.session,
+          id: chosen.files.find((file) => file.name === "reading.txt").id,
+        });
+        const image = await ipcRenderer.invoke("studio:materials:read", {
+          session: chosen.session,
+          id: chosen.files.find((file) => file.name === "reading.png").id,
+        });
+        materialBridgeAvailable =
+          chosen.ok &&
+          text.content === "fixture material text" &&
+          image.images?.[0]?.width === 30;
+      } catch {}
+      try {
+        const choice = await ipcRenderer.invoke("studio:folder:choose");
+        const listing = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "list_files" },
+        });
+        const read = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "read_file", path: "reading.txt" },
+        });
+        const outside = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "read_file", path: "../outside.txt" },
+        });
+        folderReadBridgeAvailable =
+          choice.ok &&
+          listing.entries.length === 2 &&
+          read.text === "fixture material text" &&
+          outside.ok === false;
+      } catch {}
+      try {
+        const waitFor = async (selector) => {
+          const until = Date.now() + 6000;
+          while (Date.now() < until) {
+            const element = document.querySelector(selector);
+            if (element) return element;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          throw new Error(`UI fixture selector missing: ${selector}`);
+        };
+        const workbench = [...document.querySelectorAll("button")].find(
+          (button) => button.textContent.trim() === "设计工作台",
+        );
+        workbench?.click();
+        (await waitFor('button[title="新建项目"]')).click();
+        (await waitFor('.new-project-modal button[type="submit"]')).click();
+        (await waitFor(".wb-attachment-menu > summary")).click();
+        const folderButton = await waitFor(
+          'button[aria-label="关联本地文件夹"]',
+        );
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        (
+          document.querySelector('button[aria-label="关联本地文件夹"]') ||
+          folderButton
+        ).click();
+        await waitFor('[aria-label="关联文件夹"]');
+        folderLinkUiPassed =
+          !document.querySelector(".material-dialog") &&
+          !document.querySelector(".wb-reference-strip img") &&
+          !document.querySelector('[aria-label="关联文件夹"]').open;
+        document.querySelector(".wb-attachment-menu > summary").click();
+        [...document.querySelectorAll(".wb-attachment-options button")]
+          .find((button) => button.textContent.trim() === "导入资料")
+          .click();
+        await waitFor(".material-dialog");
+        [...document.querySelectorAll(".material-dialog button")]
+          .find((button) => button.textContent === "导入并引用")
+          .click();
+        await waitFor(".wb-reference-strip img");
+        materialUiPassed =
+          !!document.querySelector(".wb-material-references summary") &&
+          root.textContent.includes("2 份原文件保存到本机") &&
+          document.querySelectorAll(".wb-reference-strip img").length === 1;
+      } catch (error) {
+        materialUiError = error.message;
+      }
       ipcRenderer.send("studio:smoke-ready", {
         title: document.title,
         buttons: root.querySelectorAll("button").length,
-        hasWorkspace: root.textContent.includes("工作空间"),
-        hasCanvas: root.textContent.includes("无限画布"),
+        hasWorkspace: initialWorkspace,
+        hasCanvas: initialCanvas,
         indexedDBAvailable: typeof indexedDB !== "undefined",
         hermesBridgeAvailable,
         modelBridgeAvailable,
+        imageSaveBridgeAvailable,
+        imageCacheBridgeAvailable,
+        credentialBridgeAvailable,
+        materialBridgeAvailable,
+        materialUiPassed,
+        folderReadBridgeAvailable,
+        folderLinkUiPassed,
+        materialUiError,
+        credentialsRecoveredAfterRestart,
       });
     }
     observer.observe(document.documentElement, {

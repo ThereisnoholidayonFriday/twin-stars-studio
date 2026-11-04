@@ -1,3 +1,4 @@
+import { modelIsImage } from "../modelApi";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Check, Languages, X } from "lucide-react";
@@ -19,40 +20,7 @@ export type OutputValue = {
   resolution: "original" | "1K" | "2K" | "4K";
   count: number;
 };
-export function CanvasModelPicker({
-  operation,
-  params,
-  models,
-  modelId,
-  onChange,
-}: {
-  operation: OperationId;
-  params: Record<string, unknown>;
-  models: ModelConfig[];
-  modelId: string;
-  onChange: (id: string) => void;
-}) {
-  const compatible = models.filter((model) =>
-    supportsOperationModel(operation, model.capabilities, params),
-  );
-  return (
-    <label className="cf-model-picker" title="模型">
-      <select
-        aria-label="执行模型"
-        value={compatible.some((model) => model.id === modelId) ? modelId : ""}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">选择模型</option>
-        {compatible.map((model) => (
-          <option key={model.id} value={model.id}>
-            {model.name}
-          </option>
-        ))}
-      </select>
-      <ChevronDown size={10} />
-    </label>
-  );
-}
+export { default as CanvasModelPicker } from "./CanvasModelPicker";
 export function CanvasOutputSettings({
   value,
   onChange,

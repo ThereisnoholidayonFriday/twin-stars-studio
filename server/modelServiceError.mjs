@@ -1,0 +1,73 @@
+/** Read a bounded provider error; never expose echoed prompts, keys or arbitrary HTML. */
+export async function modelServiceError(response) {
+  let text = "";
+  const reader = response.body?.getReader();
+  if (reader) {
+    const decoder = new TextDecoder();
+    let size = 0;
+    try {
+      while (size < 65536) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value.subarray(0, 65536 - size), {
+          stream: true,
+        });
+        size += value.byteLength;
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = {};
+  }
+  const code = String(
+    data?.error?.code || data?.error?.type || data?.code || "",
+  ).toLowerCase();
+  const status = response.status;
+  let message, category;
+  if (
+    /insufficient_quota|credit_balance|quota_exceeded|billing_hard_limit/.test(
+      code,
+    ) ||
+    status === 402
+  ) {
+    category = "quota";
+    message = "服务商账户额度不足，请检查余额或账户用量上限";
+  } else if (status === 401 || /invalid_api_key|authentication/.test(code)) {
+    category = "authentication";
+    message = "认证失败，请检查 API Key 与接口地址是否对应";
+  } else if (status === 403) {
+    category = "permission";
+    message = "无访问权限，请检查模型权限或地区限制";
+  } else if (status === 404 || /model_not_found/.test(code)) {
+    category = "configuration";
+    message = "接口或模型不存在，请检查协议、接口路径与模型 ID";
+  } else if (status === 429) {
+    category = "rate_limit";
+    message = "服务商请求限流，请降低成员并发数或稍后手动重试";
+  } else if (/context_length|max_tokens|token_limit/.test(code)) {
+    category = "context_limit";
+    message =
+      "输入或输出长度超过模型限制，请减少历史资料或调整高级设置中的输出上限";
+  } else if (status === 400 || status === 422) {
+    category = "parameters";
+    message =
+      "服务商拒绝请求参数，请检查模型能力、接口协议、图片尺寸与参考图格式";
+  } else if (status === 408 || status === 504) {
+    category = "provider_timeout";
+    message =
+      "服务商或网关超时，软件未主动设置调用时限；请核对服务商任务记录后再重试";
+  } else {
+    category = "provider";
+    message = "模型服务暂时不可用，请核对服务商记录后再重试";
+  }
+  return Object.assign(new Error(`HTTP ${status} · ${message}`), {
+    status,
+    category,
+  });
+}

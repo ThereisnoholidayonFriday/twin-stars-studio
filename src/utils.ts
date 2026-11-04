@@ -343,6 +343,16 @@ export function validateImportedProject(data: unknown): Project {
     if (!Array.isArray(list) || list.length > 10000) fail();
     uniqueIds(list);
   }
+  for (const item of [p, ...p.assets, ...p.messages]) {
+    for (const key of ["archivedAt", "deletedAt"] as const) {
+      const value = (item as unknown as Record<string, unknown>)[key];
+      if (
+        value !== undefined &&
+        (!str(value, 100) || !Number.isFinite(Date.parse(value as string)))
+      )
+        fail();
+    }
+  }
   for (const asset of p.assets) {
     if (
       !str(asset.name) ||
@@ -392,6 +402,22 @@ export function validateImportedProject(data: unknown): Project {
     }
   }
   const nodeIds = new Set(p.nodes.map((n) => n.id));
+  if (p.canvasChat !== undefined) {
+    if (!Array.isArray(p.canvasChat) || p.canvasChat.length > 100) fail();
+    uniqueIds(p.canvasChat);
+    for (const message of p.canvasChat) {
+      if (
+        !oneOf(message.role, ["user", "assistant"]) ||
+        !str(message.content, 20000) ||
+        !str(message.time, 100) ||
+        (message.nodeIds !== undefined &&
+          (!Array.isArray(message.nodeIds) ||
+            message.nodeIds.length > 16 ||
+            message.nodeIds.some((id) => !str(id, 200))))
+      )
+        fail();
+    }
+  }
   for (const node of p.nodes) {
     if (
       !record(node.data) ||
@@ -509,7 +535,11 @@ export function validateImportedProject(data: unknown): Project {
       !str(msg.role, 200) ||
       !str(msg.text) ||
       !str(msg.time, 200) ||
-      (msg.modelId !== undefined && !str(msg.modelId, 200))
+      (msg.modelId !== undefined && !str(msg.modelId, 200)) ||
+      (msg.assetIds !== undefined &&
+        (!Array.isArray(msg.assetIds) ||
+          msg.assetIds.some((id) => !str(id, 200)))) ||
+      (msg.action !== undefined && !oneOf(msg.action, ["chat", "image"]))
     )
       fail();
   for (const req of p.requirements)
@@ -567,6 +597,11 @@ export function validateImportedProject(data: unknown): Project {
   return {
     ...p,
     id: uid("project"),
+    archivedAt: undefined,
+    deletedAt: undefined,
+    autoRunPaused: true,
+    // Imported project files cannot authorize automatic paid execution.
+    maxWorkflow: undefined,
     documents,
     ...(brandDocuments ? { brandDocuments } : {}),
     ...(researchDocuments ? { researchDocuments } : {}),
@@ -579,6 +614,15 @@ export function recoverState(state: StudioState): StudioState {
     ...state,
     projects: state.projects.map((p) => ({
       ...p,
+      messages: p.messages.map((message) =>
+        message.delivery === "pending"
+          ? {
+              ...message,
+              delivery: "failed" as const,
+              errorDetail: "软件已重启，上次请求已中断。",
+            }
+          : message,
+      ),
       tasks: p.tasks.map((t) =>
         t.status === "running" || t.status === "queued"
           ? { ...t, status: "paused", error: "演示已暂停，可继续运行" }

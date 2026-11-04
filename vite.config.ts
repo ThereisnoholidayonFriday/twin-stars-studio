@@ -4,5 +4,16 @@ import hermesBridge from "./server/hermesBridge.mjs";
 import modelBridge from "./server/modelBridge.mjs";
 export default defineConfig({
   plugins: [react(), hermesBridge(), modelBridge()],
-  server: { port: 5173, strictPort: true },
+  server: {
+    port: 5173,
+    strictPort: true,
+    watch: {
+      ignored: [
+        "**/build-cache/**",
+        "**/release/**",
+        "**/output/**",
+        "**/.pnpm-store/**",
+      ],
+    },
+  },
 });

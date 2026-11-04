@@ -1,0 +1,32 @@
+import { it, expect } from "vitest";
+import { modelServiceError } from "../server/modelServiceError.mjs";
+it.each([
+  [429, "insufficient_quota", "quota", "额度不足"],
+  [429, "rate_limit_exceeded", "rate_limit", "并发数"],
+  [400, "context_length_exceeded", "context_limit", "长度"],
+  [401, "invalid_api_key", "authentication", "API Key"],
+  [404, "model_not_found", "configuration", "模型 ID"],
+  [504, "", "provider_timeout", "未主动设置"],
+])(
+  "distinguishes HTTP %i / %s without leaking provider echoes",
+  async (status, code, category, hint) => {
+    const result = await modelServiceError(
+      new Response(
+        JSON.stringify({
+          error: { code, message: "secret-key-and-user-prompt" },
+        }),
+        { status },
+      ),
+    );
+    expect(result.category).toBe(category);
+    expect(result.message).toContain(hint);
+    expect(result.message).not.toContain("secret");
+  },
+);
+it("bounds error bodies and handles gateway HTML", async () => {
+  const result = await modelServiceError(
+    new Response("<html>" + "x".repeat(100000), { status: 502 }),
+  );
+  expect(result.message).toContain("502");
+  expect(result.message.length).toBeLessThan(150);
+});

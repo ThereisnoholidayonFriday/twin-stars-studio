@@ -8,6 +8,7 @@ import {
   acceptsCanvasSource,
   canConnectCards,
   disconnectGraphEdge,
+  removeInputReference,
   expandImageSources,
   invalidateResults,
   reachableNodes,
@@ -39,6 +40,48 @@ const edge = (source: string, target: string): Edge => ({
 });
 
 describe("canvas image-group inputs", () => {
+  it("removes one grouped reference only for this target and preserves shared originals", () => {
+    const nodes = [
+      node("group", "group"),
+      node("a", "image", "group"),
+      node("b", "image", "group"),
+      node("gen", "generate"),
+      node("other", "generate"),
+    ];
+    const edges = [edge("group", "gen"), edge("group", "other")];
+    const next = removeInputReference(nodes, edges, "gen", "a");
+    expect(next.nodes.map((n) => n.id)).toEqual(nodes.map((n) => n.id));
+    expect(next.edges.some((e) => e.source === "b" && e.target === "gen")).toBe(
+      true,
+    );
+    expect(
+      next.edges.some((e) => e.source === "group" && e.target === "gen"),
+    ).toBe(false);
+    expect(
+      next.edges.some((e) => e.source === "group" && e.target === "other"),
+    ).toBe(true);
+    expect(edges).toHaveLength(2);
+  });
+  it("removes one latest generated batch reference without removing upstream outputs", () => {
+    const nodes = [
+      node("upstream", "generate"),
+      node("a", "result"),
+      node("b", "result"),
+      node("gen", "generate"),
+    ];
+    nodes[1].data.outputBatchId = nodes[2].data.outputBatchId = "batch";
+    const next = removeInputReference(
+      nodes,
+      [edge("upstream", "a"), edge("upstream", "b"), edge("upstream", "gen")],
+      "gen",
+      "a",
+    );
+    expect(next.edges.map((e) => [e.source, e.target])).toEqual([
+      ["upstream", "a"],
+      ["upstream", "b"],
+      ["b", "gen"],
+    ]);
+  });
   it("limits source-drag menus and whole-card drops to compatible data types", () => {
     expect(
       acceptsCanvasSource(node("text", "prompt").data, {
