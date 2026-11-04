@@ -70,6 +70,7 @@ export type Task = {
   error?: string;
 };
 export type Message = {
+  sourceRecords?: import("./projectResources").ResourceSource[];
   callDetails?: string;
   requestPrompt?: string;
   deletedAt?: string;
@@ -148,6 +149,7 @@ export type Project = {
   archivedAt?: string;
   deletedAt?: string;
   maxWorkflow?: import("./maxWorkflow").MaxWorkflow;
+  linkedFolders?: import("./folderAgent").LinkedFolder[];
   linkedFolder?: import("./folderAgent").LinkedFolder;
   folderMemories?: Record<string, import("./folderAgent").FolderMemory>;
   canvasChat?: import("./canvasAssistant").CanvasChatMessage[];

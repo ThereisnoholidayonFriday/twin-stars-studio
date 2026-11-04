@@ -1,0 +1,61 @@
+import type { Project } from "./types";
+import type { LinkedFolder } from "./folderAgent";
+export type ResourceSource = {
+  folderId: string;
+  folderName: string;
+  path: string;
+  version: string;
+  offset?: number;
+  imageIndex?: number;
+  readAt: string;
+};
+export function projectFolders(
+  project: Pick<Project, "linkedFolder" | "linkedFolders">,
+): LinkedFolder[] {
+  const folders =
+    project.linkedFolders ??
+    (project.linkedFolder ? [project.linkedFolder] : []);
+  return [
+    ...new Map(
+      folders
+        .filter(
+          (f) => f && typeof f.id === "string" && typeof f.path === "string",
+        )
+        .map((f) => [f.id, f]),
+    ).values(),
+  ];
+}
+export function resourceScope(folders: LinkedFolder[], projectId = "project") {
+  return folders.length
+    ? `${projectId}:${folders
+        .map((f) => f.id)
+        .sort()
+        .join("|")}`
+    : projectId;
+}
+export async function validResourceSources(
+  folders: LinkedFolder[],
+  sources: ResourceSource[],
+  scope?: string,
+): Promise<ResourceSource[]> {
+  const bridge = window.studioDesktop?.folder;
+  if (!bridge) return [];
+  const valid: ResourceSource[] = [];
+  for (const folder of folders) {
+    const group = sources.filter((s) => s.folderId === folder.id).slice(-100);
+    if (!group.length) continue;
+    try {
+      const result = await bridge.tool(
+        folder.id,
+        { tool: "validate_sources", sources: group },
+        scope,
+      );
+      if (result.ok && Array.isArray(result.sources))
+        for (const source of result.sources)
+          if (source.valid) valid.push(source);
+    } catch {
+      /* A disconnected directory cannot supply remembered facts. */
+    }
+  }
+  return valid;
+}

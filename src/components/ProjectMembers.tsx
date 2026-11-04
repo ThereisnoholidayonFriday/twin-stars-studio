@@ -1,6 +1,7 @@
 import { useSessionBusy } from "../projectActivity";
 import { useState } from "react";
 import { Plus, X, Settings2, BookOpen } from "lucide-react";
+import ProjectResourcesButton from "./ProjectResources";
 import ProjectMemoryDialog from "./ProjectMemoryDialog";
 import type { ModelConfig, Project } from "../types";
 import { projectMemberIds } from "../projectMembers";
@@ -108,6 +109,7 @@ export default function ProjectMembers({
           </div>
         )}
       </div>
+      <ProjectResourcesButton project={project} onChange={onChange} />
       <button
         className="project-memory-button"
         disabled={disabled}

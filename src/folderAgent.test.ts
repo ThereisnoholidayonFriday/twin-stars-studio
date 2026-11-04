@@ -58,13 +58,11 @@ it("uses the shared project context and fresh history instead of replaying stale
   expect(sent).not.toContain("旧的已删除要求");
 });
 it("provides web tools without requiring a linked folder and preserves conversation context", async () => {
-  const tool = vi
-    .fn()
-    .mockResolvedValue({
-      ok: true,
-      url: "https://example.com/",
-      text: "网页实读内容",
-    });
+  const tool = vi.fn().mockResolvedValue({
+    ok: true,
+    url: "https://example.com/",
+    text: "网页实读内容",
+  });
   vi.stubGlobal("window", {
     studioDesktop: { web: { tool, cancel: vi.fn() } },
   });
@@ -233,7 +231,23 @@ it("lets the configured model select one relevant file without bulk importing or
 it("preserves successful tool results after timeout so continue can answer without re-reading", async () => {
   const tool = vi
     .fn()
-    .mockResolvedValue({ ok: true, text: "批次编号RZ-010", images: [] });
+    .mockImplementation(async (_id, input) =>
+      input.tool === "validate_sources"
+        ? {
+            ok: true,
+            sources: input.sources.map((source: object) => ({
+              ...source,
+              valid: true,
+            })),
+          }
+        : {
+            ok: true,
+            path: "需求.txt",
+            version: "v1",
+            text: "批次编号RZ-010",
+            images: [],
+          },
+    );
   vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
   vi.mocked(modelRequest)
     .mockResolvedValueOnce(reply('{"tool":"read_file","path":"需求.txt"}'))
@@ -262,7 +276,9 @@ it("preserves successful tool results after timeout so continue can answer witho
     failed.folderMemory,
   );
   expect(resumed.delivery).toBe("complete");
-  expect(tool).toHaveBeenCalledTimes(1);
+  expect(
+    tool.mock.calls.filter((call) => call[1].tool === "read_file"),
+  ).toHaveLength(1);
   expect(JSON.stringify(vi.mocked(modelRequest).mock.calls.at(-1))).toContain(
     "批次编号RZ-010",
   );
@@ -400,4 +416,104 @@ it("does not retry a timeout automatically or execute multiple suggested actions
   );
   expect(result.delivery).toBe("failed");
   expect(modelRequest).toHaveBeenCalledOnce();
+});
+it("routes tools only to the project's selected folders and attaches live source records", async () => {
+  const second = { id: "second", name: "品牌", path: "D:/品牌" };
+  const tool = vi
+    .fn()
+    .mockImplementation(async (id, input) =>
+      input.tool === "validate_sources"
+        ? {
+            ok: true,
+            sources: input.sources.map((s: object) => ({ ...s, valid: true })),
+          }
+        : { ok: true, path: "brand.txt", version: "v2", text: "品牌蓝色" },
+    );
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(
+      reply('{"tool":"read_file","folderId":"outside","path":"secret.txt"}'),
+    )
+    .mockResolvedValueOnce(
+      reply('{"tool":"read_file","folderId":"second","path":"brand.txt"}'),
+    )
+    .mockResolvedValueOnce(
+      reply('{"answer":"采用品牌蓝色","note":"brand.txt 规定蓝色"}'),
+    );
+  const r = await requestFolderAgent(
+    model,
+    folder,
+    "品牌颜色",
+    new AbortController().signal,
+    undefined,
+    undefined,
+    undefined,
+    { references: [], documents: [], scopeId: "p", folders: [folder, second] },
+  );
+  expect(r.delivery).toBe("complete");
+  expect(tool.mock.calls.some((c) => c[0] === "outside")).toBe(false);
+  expect(r.sourceRecords?.[0]).toMatchObject({
+    folderId: "second",
+    path: "brand.txt",
+    version: "v2",
+  });
+});
+it("discards stale notes and stops accepting an answer after a directory is revoked", async () => {
+  let valid = false;
+  const tool = vi
+    .fn()
+    .mockImplementation(async (_id, input) =>
+      input.tool === "validate_sources"
+        ? {
+            ok: true,
+            sources: input.sources.map((s: object) => ({ ...s, valid })),
+          }
+        : { ok: true, path: "a.txt", version: "v2", text: "最新蓝色" },
+    );
+  vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
+  vi.mocked(modelRequest).mockResolvedValueOnce(
+    reply('{"answer":"重新核对资料"}'),
+  );
+  const previous = {
+    folderId: folder.id,
+    modelId: model.id,
+    messages: [{ role: "user" as const, content: "旧红色" }],
+    sources: ["a.txt"],
+    notes: ["旧红色"],
+    sourceRecords: [
+      {
+        folderId: folder.id,
+        folderName: folder.name,
+        path: "a.txt",
+        version: "v1",
+        readAt: "",
+      },
+    ],
+  };
+  await requestFolderAgent(
+    model,
+    folder,
+    "颜色",
+    new AbortController().signal,
+    previous,
+  );
+  expect(JSON.stringify(vi.mocked(modelRequest).mock.calls[0])).not.toContain(
+    "旧红色",
+  );
+  valid = true;
+  vi.mocked(modelRequest)
+    .mockResolvedValueOnce(reply('{"tool":"read_file","path":"a.txt"}'))
+    .mockImplementationOnce(async () => {
+      valid = false;
+      return reply('{"answer":"蓝色"}');
+    });
+  const r = await requestFolderAgent(
+    model,
+    folder,
+    "读取",
+    new AbortController().signal,
+  );
+  expect(r.delivery).toBe("failed");
+  expect(r.folderMemory.notes).toEqual([]);
+  expect(r.sourceRecords).toEqual([]);
 });

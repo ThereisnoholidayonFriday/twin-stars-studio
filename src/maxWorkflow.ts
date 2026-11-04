@@ -1,3 +1,4 @@
+import { projectFolders } from "./projectResources";
 import { buildProjectContext } from "./projectMemory";
 import { isActiveItem } from "./lifecycle";
 import type { Asset, ModelConfig, Project, Stage } from "./types";
@@ -89,7 +90,7 @@ export function maxSourceAssets(project: Project) {
 }
 export function maxInputKey(project: Project) {
   const value = JSON.stringify([
-    project.linkedFolder,
+    projectFolders(project),
     maxSourceAssets(project).map((a) => [a.id, a.version, a.url]),
     project.documents,
     project.brandDocuments,
@@ -370,7 +371,7 @@ export async function runMaxWorkflow(
         { stage: "intake" },
       );
       let evidence = "";
-      if (snapshot.linkedFolder) {
+      if (projectFolders(snapshot).length) {
         let memory =
           flow.readingMemory ?? snapshot.folderMemories?.[textModel.id];
         let result: Awaited<ReturnType<typeof requestFolderAgent>>;
@@ -384,7 +385,7 @@ export async function runMaxWorkflow(
           await checkpoint({ readingRounds: round, label: progress });
           result = await (deps.folder ?? requestFolderAgent)(
             textModel,
-            snapshot.linkedFolder,
+            projectFolders(snapshot)[0],
             `${round > 1 ? "自动续读：从已保存的阅读记录接着处理，不要重复读取已完成文件，不等待用户确认。" : ""}请按需实际读取图需文档与关键产品图片，提取每张图片的用途、原始尺寸、准确文案、等级、固定要求与来源位置。优先获得可执行的图需和产品身份依据；不要默认逐张遍历所有素材。必要资料齐备就汇总结论，交给后续规划阶段；不要要求用户说下一步。${context()}`,
             signal,
             memory,
@@ -403,6 +404,13 @@ export async function runMaxWorkflow(
                 },
               );
               guard();
+            },
+            {
+              references: [],
+              documents: [],
+              folders: projectFolders(snapshot),
+              scopeId: snapshot.id,
+              projectContext: buildProjectContext(snapshot, "读取项目资料"),
             },
           );
           memory = result.folderMemory;
@@ -431,20 +439,31 @@ export async function runMaxWorkflow(
           });
         }
         evidence = result.text;
-        const opened = result.folderMemory.sources.flatMap((source) => {
-          const match = /^(.*) \[图片 (\d+)\]$/.exec(source);
-          return match
-            ? [{ path: match[1], imageIndex: Number(match[2]) }]
-            : [];
-        });
+        const opened = result.folderMemory.sourceRecords?.length
+          ? result.folderMemory.sourceRecords.filter(
+              (source) => source.imageIndex !== undefined,
+            )
+          : result.folderMemory.sources.flatMap((source) => {
+              const match = /^(.*) \[图片 (\d+)\]$/.exec(source);
+              return match
+                ? [
+                    {
+                      folderId: projectFolders(snapshot)[0].id,
+                      path: match[1],
+                      imageIndex: Number(match[2]),
+                    },
+                  ]
+                : [];
+            });
         for (const reference of opened.slice(0, 16)) {
           const name = `${reference.path} [图片 ${reference.imageIndex}]`;
           if (deps.getProject().assets.some((asset) => asset.name === name))
             continue;
           guard();
           const response = await window.studioDesktop?.folder?.tool(
-            snapshot.linkedFolder.id,
+            reference.folderId,
             { tool: "open_image", ...reference },
+            snapshot.id,
           );
           if (!response?.ok || !response.image)
             throw new Error(response?.error || "无法保留已读取的产品参考图。");

@@ -11,10 +11,12 @@ contextBridge.exposeInMainWorld(
       cancel: (id) => ipcRenderer.invoke("studio:web:cancel", id),
     }),
     folder: Object.freeze({
-      choose: (initialPath) =>
-        ipcRenderer.invoke("studio:folder:choose", initialPath),
-      tool: (folderId, input) =>
-        ipcRenderer.invoke("studio:folder:tool", { folderId, input }),
+      choose: (initialPath, scope) =>
+        ipcRenderer.invoke("studio:folder:choose", { initialPath, scope }),
+      manage: (folderId, input) =>
+        ipcRenderer.invoke("studio:folder:manage", { folderId, input }),
+      tool: (folderId, input, scope) =>
+        ipcRenderer.invoke("studio:folder:tool", { folderId, input, scope }),
     }),
     materials: Object.freeze({
       choose: (initialPath) =>
@@ -185,8 +187,11 @@ if (process.argv.includes("--studio-smoke")) {
           folderId: choice.folder.id,
           input: { tool: "read_file", path: "../outside.txt" },
         });
+        const search = await ipcRenderer.invoke("studio:folder:tool", {folderId:choice.folder.id,input:{tool:"search_content",query:"fixture material text"}});
+        const revoked = await ipcRenderer.invoke("studio:folder:manage", {folderId:choice.folder.id,input:{action:"revoke"}});
+        const denied = await ipcRenderer.invoke("studio:folder:tool", {folderId:choice.folder.id,input:{tool:"list_files"}});
         folderReadBridgeAvailable =
-          choice.ok &&
+          choice.ok && search.ok && search.matches.some(item=>item.path==="reading.txt") && revoked.ok && !denied.ok &&
           listing.entries.length === 2 &&
           read.text === "fixture material text" &&
           outside.ok === false;
@@ -216,11 +221,10 @@ if (process.argv.includes("--studio-smoke")) {
           document.querySelector('button[aria-label="关联本地文件夹"]') ||
           folderButton
         ).click();
-        await waitFor('[aria-label="关联文件夹"]');
-        folderLinkUiPassed =
-          !document.querySelector(".material-dialog") &&
-          !document.querySelector(".wb-reference-strip img") &&
-          !document.querySelector('[aria-label="关联文件夹"]').open;
+        (await waitFor('.project-resources-button')).click();
+        await waitFor('.resource-folder');
+        folderLinkUiPassed = !document.querySelector('.material-dialog') && !document.querySelector('.wb-reference-strip img') && document.querySelector('.resource-folder').textContent.includes('material-fixture');
+        document.querySelector('[aria-label="关闭项目资料"]').click();
         document.querySelector(".wb-attachment-menu > summary").click();
         [...document.querySelectorAll(".wb-attachment-options button")]
           .find((button) => button.textContent.trim() === "导入资料")

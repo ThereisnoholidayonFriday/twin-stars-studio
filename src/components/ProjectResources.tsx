@@ -1,0 +1,580 @@
+import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
+import { FolderOpen, Plus, RefreshCw, X } from "lucide-react";
+import type { Project } from "../types";
+import type { LinkedFolder } from "../folderAgent";
+import { projectFolders, type ResourceSource } from "../projectResources";
+import "./ProjectResources.css";
+type Props = { project: Project; onChange: (patch: Partial<Project>) => void };
+type Status = {
+  state?: string;
+  paused?: boolean;
+  total?: number;
+  failed?: number;
+  processed?: number;
+  error?: string;
+  updatedAt?: string;
+};
+type Hit = {
+  folderId: string;
+  path: string;
+  version: string;
+  snippet?: string;
+  offset?: number;
+  kind?: string;
+  stale?: boolean;
+  error?: string;
+  warnings?: string[];
+};
+export function ResourceSources({
+  project,
+  sources,
+}: {
+  project: Project;
+  sources?: ResourceSource[];
+}) {
+  const [source, setSource] = useState<ResourceSource>();
+  const allowed = projectFolders(project);
+  if (!sources?.length) return null;
+  return (
+    <>
+      <details className="resource-sources">
+        <summary>已读取资料 · {sources.length}</summary>
+        {sources.map((s, i) => (
+          <button
+            key={i}
+            disabled={!allowed.some((f) => f.id === s.folderId)}
+            onClick={() => setSource(s)}
+          >
+            {s.folderName} / {s.path}
+            {s.imageIndex !== undefined
+              ? ` · 图片 ${s.imageIndex + 1}`
+              : ` · 正文 ${s.offset || 0}`}
+            <small>
+              {!allowed.some((f) => f.id === s.folderId)
+                ? "已解除关联"
+                : "查看来源"}
+            </small>
+          </button>
+        ))}
+      </details>
+      {source && (
+        <ResourcePreview
+          project={project}
+          source={source}
+          onClose={() => setSource(undefined)}
+        />
+      )}
+    </>
+  );
+}
+function ResourcePreview({
+  project,
+  source,
+  onClose,
+}: {
+  project: Project;
+  source: ResourceSource;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [data, setData] = useState<Record<string, unknown>>({}),
+    [error, setError] = useState(""),
+    [loading, setLoading] = useState(false);
+  const load = async (
+    offset = source.offset || 0,
+    imageIndex = source.imageIndex,
+  ) => {
+    setLoading(true);
+    setError("");
+    try {
+      if (!projectFolders(project).some((f) => f.id === source.folderId))
+        throw new Error("目录已解除关联。");
+      const result = await window.studioDesktop?.folder?.tool(
+        source.folderId,
+        {
+          tool: imageIndex === undefined ? "read_file" : "open_image",
+          path: source.path,
+          offset,
+          imageIndex,
+        },
+        project.id,
+      );
+      if (!result?.ok) throw new Error(result?.error || "本机读取工具不可用。");
+      setData(result);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "读取失败");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    dialog.current?.showModal();
+    void load();
+  }, []);
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className="resource-dialog resource-preview"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <header>
+        <div>
+          <h2>{source.path}</h2>
+          <p>{source.folderName} · 只读预览</p>
+        </div>
+        <button aria-label="关闭资料预览" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </header>
+      <section>
+        {error && <p role="alert">{error}</p>}
+        {loading && <p role="status">正在读取…</p>}
+        {!!data.version && source.version !== data.version && (
+          <p className="resource-warning">
+            文件已更新。下方显示最新内容，原回答使用的是旧版本。
+          </p>
+        )}
+        {Array.isArray(data.warnings) &&
+          data.warnings.map((w, i) => (
+            <p className="resource-warning" key={i}>
+              {String(w)}
+            </p>
+          ))}
+        {typeof data.text === "string" && <pre>{data.text}</pre>}
+        {typeof data.image === "string" && (
+          <img src={data.image} alt={source.path} />
+        )}
+        <div className="resource-actions">
+          {Array.isArray(data.images) &&
+            data.images.map((image, i) => (
+              <button
+                disabled={loading}
+                key={i}
+                onClick={() => void load(0, i)}
+              >
+                查看图片 {i + 1} · {image.name}
+              </button>
+            ))}
+          {typeof data.nextOffset === "number" && (
+            <button
+              disabled={loading}
+              onClick={() => void load(Number(data.nextOffset), undefined)}
+            >
+              继续读取正文
+            </button>
+          )}
+        </div>
+      </section>
+    </dialog>,
+    document.body,
+  );
+}
+export default function ProjectResourcesButton({ project, onChange }: Props) {
+  const [open, setOpen] = useState(false),
+    [error, setError] = useState("");
+  const folders = projectFolders(project),
+    key = folders.map((f) => f.id).join("|");
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const bridge = window.studioDesktop?.folder;
+      if (!bridge?.manage) return;
+      const upgraded: LinkedFolder[] = [];
+      let changed = false;
+      for (const folder of folders) {
+        let next = folder;
+        if (!folder.scope) {
+          const r = await bridge.manage(folder.id, {
+            action: "claim",
+            scope: project.id,
+          });
+          if (r.ok && r.folder) {
+            next = { ...r.folder, category: folder.category };
+            changed = true;
+          }
+        }
+        upgraded.push(next);
+        await bridge.manage(next.id, { action: "status", scope: project.id });
+      }
+      if (active && changed)
+        onChange({
+          linkedFolders: upgraded,
+          linkedFolder: undefined,
+          folderMemories: undefined,
+        });
+    })().catch((e) => {
+      if (active) setError(String(e));
+    });
+    return () => {
+      active = false;
+    };
+  }, [project.id, key]);
+  return (
+    <>
+      <button
+        className="project-resources-button"
+        onClick={() => setOpen(true)}
+        title={error || "关联项目目录，搜索正文和查看来源"}
+      >
+        <FolderOpen size={14} />
+        项目资料{folders.length ? ` · ${folders.length}` : ""}
+      </button>
+      {open && (
+        <ResourceLibrary
+          project={project}
+          onChange={onChange}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+function ResourceLibrary({
+  project,
+  onChange,
+  onClose,
+}: Props & { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null),
+    alive = useRef(true),
+    request = useRef(0),
+    projectRef = useRef(project);
+  projectRef.current = project;
+  const folders = projectFolders(project),
+    [statuses, setStatuses] = useState<Record<string, Status>>({}),
+    [query, setQuery] = useState(""),
+    [kind, setKind] = useState("all"),
+    [hits, setHits] = useState<Hit[]>([]),
+    [cursors, setCursors] = useState<Record<string, number | null>>({}),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [preview, setPreview] = useState<ResourceSource>();
+  const key = folders.map((f) => f.id).join("|");
+  const fail = (e: unknown) => {
+    if (alive.current) setError(e instanceof Error ? e.message : String(e));
+  };
+  useEffect(() => {
+    alive.current = true;
+    dialog.current?.showModal();
+    return () => {
+      alive.current = false;
+      request.current++;
+    };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      const next: Record<string, Status> = {};
+      for (const f of folders) {
+        const r = await window.studioDesktop?.folder?.manage?.(f.id, {
+          action: "status",
+          scope: project.id,
+        });
+        next[f.id] = r?.ok
+          ? r
+          : { state: "error", error: r?.error || "请更新桌面版本" };
+      }
+      if (active) setStatuses(next);
+    };
+    void refresh().catch(fail);
+    const timer = setInterval(() => void refresh().catch(fail), 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [project.id, key]);
+  useEffect(() => {
+    request.current++;
+    setHits([]);
+    setCursors({});
+    setBusy(false);
+  }, [key]);
+  async function add() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await window.studioDesktop?.folder?.choose(
+        undefined,
+        project.id,
+      );
+      if (!result) throw new Error("请在桌面安装版中关联项目目录。");
+      if (!result.ok) {
+        if (!result.cancelled) throw new Error(result.error);
+        return;
+      }
+      if (result.folder && alive.current) {
+        const current = projectFolders(projectRef.current);
+        onChange({
+          linkedFolders: [
+            ...current.filter((f) => f.id !== result.folder!.id),
+            result.folder,
+          ],
+          linkedFolder: undefined,
+          folderMemories: undefined,
+        });
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+  async function manage(folder: LinkedFolder, action: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await window.studioDesktop?.folder?.manage?.(folder.id, {
+        action,
+        scope: project.id,
+      });
+      if (!r?.ok) throw new Error(r?.error || "管理工具不可用");
+      if (alive.current) {
+        if (action === "revoke")
+          onChange({
+            linkedFolders: projectFolders(projectRef.current).filter(
+              (f) => f.id !== folder.id,
+            ),
+            linkedFolder: undefined,
+            folderMemories: undefined,
+          });
+        else setStatuses((v) => ({ ...v, [folder.id]: r }));
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+  async function search(more = false) {
+    const token = ++request.current;
+    setBusy(true);
+    setError("");
+    try {
+      const result: Hit[] = [],
+        next: Record<string, number | null> = {};
+      for (const f of folders) {
+        if (more && cursors[f.id] == null) {
+          next[f.id] = null;
+          continue;
+        }
+        const r = await window.studioDesktop?.folder?.tool(
+          f.id,
+          {
+            tool: query.trim() ? "search_content" : "browse_files",
+            query: query.trim(),
+            kind,
+            offset: more ? cursors[f.id] || 0 : 0,
+          },
+          project.id,
+        );
+        if (!r?.ok) throw new Error(r?.error || "搜索失败");
+        if (r.index && alive.current && token===request.current) setStatuses(v=>({...v,[f.id]:r.index as Status}));
+        if (Array.isArray(r.matches))
+          result.push(...r.matches.map((h) => ({ ...h, folderId: f.id })));
+        next[f.id] = typeof r.nextOffset === "number" ? r.nextOffset : null;
+      }
+      if (alive.current && token === request.current) {
+        setHits((v) => (more ? [...v, ...result] : result));
+        setCursors(next);
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      if (alive.current && token === request.current) setBusy(false);
+    }
+  }
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className="resource-dialog"
+      aria-label="项目资料"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <header>
+        <div>
+          <h2>项目资料</h2>
+          <p>关联一次，按需读取。用于分析的内容会发送给当前项目成员的 API。</p>
+        </div>
+        <button aria-label="关闭项目资料" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </header>
+      <section>
+        <div className="resource-actions">
+          <button
+            className="resource-primary"
+            disabled={busy}
+            onClick={() => void add()}
+          >
+            <Plus size={16} />
+            关联文件夹
+          </button>
+          <span>仅在授权目录内读取</span>
+        </div>
+        {!folders.length && (
+          <p className="resource-empty">
+            添加产品资料、品牌规范或参考素材所在目录，无需逐个上传文件。
+          </p>
+        )}
+        {folders.map((f) => {
+          const s = statuses[f.id] || {};
+          return (
+            <article className="resource-folder" key={f.id}>
+              <div>
+                <strong>
+                  <FolderOpen size={16} />
+                  {f.name}
+                </strong>
+                <small title={f.path}>{f.path}</small>
+                <p role="status">
+                  {s.state === "indexing"
+                    ? `正在同步 · 已扫描 ${s.processed || 0} 个文件`
+                    : s.paused
+                      ? "已暂停自动同步"
+                      : `已索引 ${s.total || 0} 个文件 · ${s.failed || 0} 个解析提示`}
+                </p>
+                {s.error && <p className="resource-warning">{s.error}</p>}
+              </div>
+              <div className="resource-folder-controls">
+                <select
+                  aria-label={`${f.name} 资料分类`}
+                  value={f.category || "产品资料"}
+                  onChange={(e) =>
+                    onChange({
+                      linkedFolders: folders.map((item) =>
+                        item.id === f.id
+                          ? { ...item, category: e.target.value }
+                          : item,
+                      ),
+                      linkedFolder: undefined,
+                    })
+                  }
+                >
+                  {[
+                    "产品资料",
+                    "品牌规范",
+                    "设计需求",
+                    "参考素材",
+                    "其他资料",
+                  ].map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+                <button
+                  disabled={busy || s.state === "indexing"}
+                  onClick={() => void manage(f, "sync")}
+                >
+                  <RefreshCw size={13} />
+                  同步
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => void manage(f, s.paused ? "resume" : "pause")}
+                >
+                  {s.paused ? "恢复同步" : "暂停同步"}
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => void manage(f, "revoke")}
+                >
+                  解除关联
+                </button>
+              </div>
+            </article>
+          );
+        })}
+        <form
+          className="resource-search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void search();
+          }}
+        >
+          <input
+            aria-label="搜索项目资料正文"
+            placeholder="搜索文件名、正文或表格内容…"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setCursors({});
+            }}
+          />
+          <select
+            aria-label="资料类型"
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value);
+              setCursors({});
+            }}
+          >
+            <option value="all">全部</option>
+            <option value="document">文档</option>
+            <option value="image">图片</option>
+          </select>
+          <button disabled={busy || !folders.length}>搜索</button>
+        </form>
+        {error && (
+          <p role="alert" className="resource-warning">
+            {error}
+          </p>
+        )}
+        {busy && <p role="status">正在处理资料…</p>}
+        <div className="resource-results">
+          {hits.map((h, i) => (
+            <button
+              key={`${h.folderId}:${h.path}:${i}`}
+              onClick={() => {
+                const f = folders.find((f) => f.id === h.folderId);
+                if (f)
+                  setPreview({
+                    folderId: f.id,
+                    folderName: f.name,
+                    path: h.path,
+                    version: h.version,
+                    offset: h.offset,
+                    readAt: new Date().toISOString(),
+                  });
+              }}
+            >
+              <strong>{h.path}</strong>
+              <small>
+                {folders.find((f) => f.id === h.folderId)?.name}
+                {h.stale ? " · 已变化，请重新读取" : ""}
+              </small>
+              <p>{h.error || h.snippet || "查看文件内容与图片"}</p>
+              {h.warnings?.map((w) => (
+                <small key={w}>{w}</small>
+              ))}
+            </button>
+          ))}
+        </div>
+        {Object.values(cursors).some((v) => v !== null) && (
+          <button disabled={busy} onClick={() => void search(true)}>
+            加载更多结果
+          </button>
+        )}
+        <p className="resource-footnote">
+          目前支持
+          TXT、Markdown、CSV、JSON、YAML、Word（DOCX）、Excel（XLSX）、PPT（PPTX）及图片。扫描件
+          OCR 将在后续版本提供；无法解析的文件会显示原因。
+        </p>
+      </section>
+      {preview && (
+        <ResourcePreview
+          project={project}
+          source={preview}
+          onClose={() => setPreview(undefined)}
+        />
+      )}
+    </dialog>,
+    document.body,
+  );
+}

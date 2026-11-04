@@ -152,6 +152,9 @@ export function createProjectExport(project: Project) {
     version: 1,
     project: {
       ...project,
+      linkedFolder: undefined,
+      linkedFolders: undefined,
+      folderMemories: undefined,
       documents,
       ...(brandDocuments ? { brandDocuments } : {}),
       ...(researchDocuments ? { researchDocuments } : {}),
@@ -214,6 +217,21 @@ export function validateImportedProject(data: unknown): Project {
     )
       throw new Error("项目中包含不支持的图片地址");
   };
+  const validSources = (value: unknown) =>
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.length <= 100 &&
+      value.every(
+        (s) =>
+          record(s) &&
+          str(s.folderId, 200) &&
+          str(s.folderName, 500) &&
+          relativePath(s.path) &&
+          str(s.version, 200) &&
+          str(s.readAt, 100) &&
+          (s.offset === undefined || finite(s.offset, 0, 10000000)) &&
+          (s.imageIndex === undefined || finite(s.imageIndex, 0, 10000)),
+      ));
   const uniqueIds = (items: unknown[]) => {
     const ids = new Set<string>();
     for (const item of items) {
@@ -412,6 +430,7 @@ export function validateImportedProject(data: unknown): Project {
         !oneOf(message.role, ["user", "assistant"]) ||
         !str(message.content, 20000) ||
         !str(message.time, 100) ||
+        !validSources(message.sourceRecords) ||
         (message.nodeIds !== undefined &&
           (!Array.isArray(message.nodeIds) ||
             message.nodeIds.length > 16 ||
@@ -537,6 +556,7 @@ export function validateImportedProject(data: unknown): Project {
       !str(msg.role, 200) ||
       !str(msg.text) ||
       !str(msg.time, 200) ||
+      !validSources(msg.sourceRecords) ||
       (msg.modelId !== undefined && !str(msg.modelId, 200)) ||
       (msg.assetIds !== undefined &&
         (!Array.isArray(msg.assetIds) ||
@@ -598,6 +618,9 @@ export function validateImportedProject(data: unknown): Project {
     });
   return {
     ...p,
+    linkedFolder: undefined,
+    linkedFolders: undefined,
+    folderMemories: undefined,
     id: uid("project"),
     archivedAt: undefined,
     deletedAt: undefined,

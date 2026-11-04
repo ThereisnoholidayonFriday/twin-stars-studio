@@ -132,6 +132,8 @@ export function createProjectCopy(
   if (copy.memory)
     copy.memory.entries = copy.memory.entries.filter((e) => !e.source);
   delete copy.folderMemories;
+  delete copy.linkedFolders;
+  delete copy.linkedFolder;
   delete copy.canvasChat;
   const assetIds = new Map(copy.assets.map((a) => [a.id, id("asset")]));
   copy.assets = copy.assets.map((asset) => ({

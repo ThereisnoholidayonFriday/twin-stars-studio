@@ -74,6 +74,8 @@ import MaxWorkflowPanel from "./MaxWorkflowPanel";
 import { projectSets } from "../designSets";
 import { formatLatency, type ChatInput } from "../modelApi";
 import { requestWorkbenchModel, workbenchModelAction } from "../workbenchModel";
+import { projectFolders } from "../projectResources";
+import { ResourceSources } from "./ProjectResources";
 import ModelCallDetails from "./ModelCallDetails";
 import ImageGenerationProgress from "./ImageGenerationProgress";
 import RequestElapsed from "./RequestElapsed";
@@ -505,7 +507,16 @@ export default function Workbench({
       const result = await bridge.choose(initialPath);
       if (!mountedRef.current || activeId !== projectRef.current.id) return;
       if (result.ok && result.folder) {
-        patch({ linkedFolder: result.folder, folderMemories: {} });
+        patch({
+          linkedFolders: [
+            ...projectFolders(projectRef.current).filter(
+              (f) => f.id !== result.folder!.id,
+            ),
+            result.folder,
+          ],
+          linkedFolder: undefined,
+          folderMemories: {},
+        });
         addMessage(
           `已关联「${result.folder.name}」，可直接提问，助手会按需读取文件。`,
           "system",
@@ -843,13 +854,13 @@ export default function Workbench({
             });
         };
         const result =
-          (active.linkedFolder ||
+          (projectFolders(active).length ||
             window.studioDesktop?.folder ||
             window.studioDesktop?.web) &&
           workbenchModelAction(model) === "chat"
             ? await requestFolderAgent(
                 model,
-                active.linkedFolder,
+                projectFolders(active)[0],
                 taskPrompt,
                 controller.signal,
                 projectMemory(active).enabled
@@ -872,6 +883,10 @@ export default function Workbench({
                   history: [],
                   projectContext: buildProjectContext(active, taskPrompt),
                   scopeId: active.id,
+                  folders: projectFolders(active),
+                  readingMemories: projectMemory(active).enabled
+                    ? Object.values(projectRef.current.folderMemories || {})
+                    : [],
                   allowWeb: true,
                   identity: `你的项目身份：${actor.name}，职责：${actor.role}。${persona?.tone || ""}`,
                 },
@@ -923,6 +938,10 @@ export default function Workbench({
               ? {
                   ...m,
                   text: result.text,
+                  sourceRecords:
+                    "sourceRecords" in result
+                      ? result.sourceRecords
+                      : undefined,
                   action: result.action,
                   assetIds: result.assets.map((asset) => asset.id),
                   delivery: result.delivery,
@@ -1263,6 +1282,10 @@ export default function Workbench({
                     <div>{failureDetail}</div>
                   </details>
                 )}
+                <ResourceSources
+                  project={project}
+                  sources={entry.sourceRecords}
+                />
                 <ModelCallDetails
                   details={entry.callDetails}
                   prompt={entry.requestPrompt}
@@ -1565,67 +1588,6 @@ export default function Workbench({
                 )}
               </button>
             </div>
-            <div className="wb-composer-header">
-              {!project.linkedFolder && (
-                <button
-                  type="button"
-                  className="wb-link-folder"
-                  disabled={chatBusy || uploading}
-                  onClick={() => void linkFolder()}
-                  title="选择一次文件夹，助手按需查找、读取文档和图片，无需逐个上传"
-                >
-                  <FolderOpen size={14} />
-                  关联文件夹
-                </button>
-              )}
-              {project.linkedFolder && (
-                <details className="wb-folder-chip" aria-label="关联文件夹">
-                  <summary title={project.linkedFolder.path}>
-                    <FolderOpen size={14} />
-                    <span className="wb-folder-name">
-                      {project.linkedFolder.name}
-                    </span>
-                    <ChevronDown size={12} />
-                  </summary>
-                  <div className="wb-folder-details">
-                    <div className="wb-folder-path">
-                      {project.linkedFolder.path}
-                    </div>
-                    <div className="wb-folder-actions">
-                      <button
-                        disabled={chatBusy || uploading}
-                        onClick={() => void linkFolder()}
-                      >
-                        更换文件夹
-                      </button>
-                      <button
-                        disabled={chatBusy || uploading}
-                        onClick={() =>
-                          patch({
-                            linkedFolder: undefined,
-                            folderMemories: undefined,
-                          })
-                        }
-                      >
-                        断开
-                      </button>
-                    </div>
-                    <details>
-                      <summary>读取记录</summary>
-                      {[
-                        ...new Set(
-                          Object.values(project.folderMemories || {}).flatMap(
-                            (memory) => memory.sources,
-                          ),
-                        ),
-                      ].map((source) => (
-                        <div key={source}>{source}</div>
-                      ))}
-                    </details>
-                  </div>
-                </details>
-              )}
-            </div>
             {referencePickerOpen && (
               <div
                 className="wb-reference-picker"
@@ -1681,7 +1643,8 @@ export default function Workbench({
                 ))}
               </div>
             )}
-            {(!project.linkedFolder || referenceDocuments.length > 0) &&
+            {(!projectFolders(project).length ||
+              referenceDocuments.length > 0) &&
               project.documents.some((document) =>
                 document.content?.trim(),
               ) && (
