@@ -30,6 +30,11 @@ export async function modelServiceError(response, input) {
     data?.error?.code || data?.error?.type || data?.code || "",
   ).toLowerCase();
   const status = response.status;
+  const description = [data?.error?.message, data?.message]
+    .filter((value) => typeof value === "string")
+    .join(" ")
+    .slice(0, 4096)
+    .toLowerCase();
   let message, category;
   if (
     /insufficient_quota|credit_balance|quota_exceeded|billing_hard_limit/.test(
@@ -45,6 +50,14 @@ export async function modelServiceError(response, input) {
   } else if (status === 403) {
     category = "permission";
     message = "无访问权限，请检查模型权限或地区限制";
+  } else if (
+    /unsupported request url path|unsupported (?:api |request )?(?:path|endpoint)|不支持.*(?:接口路径|请求路径)/.test(
+      description,
+    )
+  ) {
+    category = "configuration";
+    message =
+      "当前模型通道不支持此请求路径，请检查图片接口适配；未自动重试生成";
   } else if (status === 404 || /model_not_found/.test(code)) {
     category = "configuration";
     message = "接口或模型不存在，请检查协议、接口路径与模型 ID";

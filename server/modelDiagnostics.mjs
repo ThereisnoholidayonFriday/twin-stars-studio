@@ -80,6 +80,9 @@ export function describeModelRequest(input, request) {
     ...(new URL(request.url).searchParams.get("async") === "true"
       ? ["执行方式：异步任务（async=true），一次提交后查询结果"]
       : []),
+    ...(new URL(request.url).pathname.endsWith("/images/task")
+      ? ["执行方式：异步图片任务，一次提交后按任务编号查询结果"]
+      : []),
     `协议：${input.config.protocol || "openai"} · ${form ? "multipart/form-data" : "application/json"}`,
     `配置模型：${input.config.modelId || "未指定"}`,
     `实际模型：${model}`,
@@ -93,6 +96,12 @@ export function describeModelRequest(input, request) {
       return;
     }
     if (typeof ref !== "string") return;
+    if (ref.startsWith("https://")) {
+      lines.push(
+        `图${index + 1}：HTTPS 图片链接 · SHA256 ${createHash("sha256").update(ref).digest("hex").slice(0, 16)}`,
+      );
+      return;
+    }
     if (!ref.startsWith("data:") && /^[A-Za-z0-9+/\r\n]+={0,2}$/.test(ref))
       ref = `data:image/unknown;base64,${ref}`;
     const match = /^data:(image\/[^;]+);base64,(.+)$/s.exec(ref);
@@ -185,18 +194,19 @@ export function describeModelResponse(data, response, input) {
     data?.data && !Array.isArray(data.data) && typeof data.data === "object"
       ? data.data
       : data;
+  const taskId = task?.task_id || (task?.status ? task?.id : undefined);
   const safeTaskId =
-    typeof task?.task_id === "string" &&
-    /^[a-zA-Z0-9_-]{1,180}$/.test(task.task_id)
-      ? task.task_id
+    typeof taskId === "string" && /^[a-zA-Z0-9_-]{1,180}$/.test(taskId)
+      ? taskId
       : undefined;
   const status =
-    typeof task?.status === "string" && /^[A-Z_]{1,40}$/.test(task.status)
+    typeof task?.status === "string" && /^[A-Za-z_]{1,40}$/.test(task.status)
       ? task.status
       : undefined;
-  const detailData = task?.fail_reason
-    ? { ...data, fail_reason: task.fail_reason }
-    : data;
+  const reason =
+    task?.fail_reason ||
+    (task?.status ? task?.message || task?.error?.message : undefined);
+  const detailData = reason ? { ...data, fail_reason: reason } : data;
   return [
     providerErrorDetail(detailData, response, input),
     safeTaskId && `服务商任务 ID：${redactDiagnostic(safeTaskId, input)}`,

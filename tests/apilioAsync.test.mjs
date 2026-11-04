@@ -47,7 +47,10 @@ it("submits once, waits beyond 60 seconds and unwraps documented SUCCESS data", 
     expect(options.body).toBeUndefined();
     expect(options.redirect).toBe("error");
     return ++polls <= 31
-      ? task("IN_PROGRESS", { progress: "42%" })
+      ? task(
+          polls === 1 ? "NOT_START" : polls === 2 ? "SUBMITTED" : "IN_PROGRESS",
+          { progress: "42%" },
+        )
       : task("SUCCESS", {
           data: { data: [{ url: "https://images.example/result.png" }] },
         });

@@ -1,5 +1,21 @@
 import { it, expect } from "vitest";
 import { modelServiceError } from "../server/modelServiceError.mjs";
+it("classifies unsupported channel paths even when provider returns HTTP 500", async () => {
+  const result = await modelServiceError(
+    new Response(
+      JSON.stringify({
+        error: {
+          code: "do_request_failed",
+          message: "unsupported request URL path for yunshu channel",
+        },
+      }),
+      { status: 500 },
+    ),
+  );
+  expect(result.category).toBe("configuration");
+  expect(result.message).toContain("不支持此请求路径");
+  expect(result.message).not.toContain("暂时不可用");
+});
 it.each([
   ["aspect_ratio", "画幅比例"],
   ["image_size", "清晰度"],

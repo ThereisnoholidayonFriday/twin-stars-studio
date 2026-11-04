@@ -1,5 +1,10 @@
 import { modelServiceError } from "./modelServiceError.mjs";
 import { resolveModelProfile } from "./modelProfile.mjs";
+import {
+  isYishangImage,
+  yishangImageRequest,
+  runYishangImage,
+} from "./yishangImages.mjs";
 import { modelFetch } from "./modelFetch.mjs";
 import {
   describeModelRequest,
@@ -50,7 +55,7 @@ export function modelBaseUrl(value, protocol = "openai") {
     .replace(/\/+$/, "")
     .replace(/\/models\/[^/]+:generateContent$/, "")
     .replace(
-      /\/(chat\/completions|responses|messages|images\/(?:generations|edits)|models)$/,
+      /\/(chat\/completions|responses|messages|images\/(?:generations|edits|task)|models)$/,
       "",
     );
   if (new URL(base).pathname === "/")
@@ -331,6 +336,14 @@ export function buildModelRequest(input) {
           imageSize: "2K",
         },
       );
+    } else if (isYishangImage(input)) {
+      const request = yishangImageRequest(
+        input,
+        references,
+        geminiImageConfig(input),
+      );
+      url = route(base, request.path, request.path);
+      body = request.body;
     } else if (image) {
       if (references.length) {
         url = route(base, config.imageEditPath, "/images/edits");
@@ -528,11 +541,19 @@ export async function forwardModel(
     // Old timeoutSeconds settings deliberately do not impose a model deadline.
     const signal = externalSignal || new AbortController().signal;
     if (input?.action === "image") onProgress?.({ stage: "preparing" });
-    input = await resolveReferenceImages(input, fetcher, signal);
+    input = await resolveReferenceImages(
+      input,
+      fetcher,
+      signal,
+      isYishangImage(input),
+    );
     const { url, options } = buildModelRequest(input);
     diagnostics = describeModelRequest(input, { url, options });
-    if (isApilioBanana(input)) {
-      const result = await runApilioImage(
+    if (isYishangImage(input) && input.imageResolution)
+      diagnostics.requestDetails += `\n清晰度选择：${input.imageResolution}；此接口文档未定义独立清晰度参数，实际规格由完整模型 ID 决定，软件未改写模型名。`;
+    if (isApilioBanana(input) || isYishangImage(input)) {
+      const runner = isYishangImage(input) ? runYishangImage : runApilioImage;
+      const result = await runner(
         input,
         { url, options },
         fetcher,

@@ -99,7 +99,7 @@ export async function runApilioImage(
           "服务商生成任务失败，请查看调用详情中的失败原因；未自动重新提交。",
           "provider",
         );
-      if (task.status !== "IN_PROGRESS")
+      if (!["IN_PROGRESS", "NOT_START", "SUBMITTED"].includes(task.status))
         fail("服务商返回未知任务状态，已停止查询，请核对任务记录。");
       const percent =
         typeof task.progress === "number"
@@ -109,7 +109,7 @@ export async function runApilioImage(
             ? Number(task.progress.slice(0, -1))
             : NaN;
       onProgress?.({
-        stage: "generating",
+        stage: task.status === "IN_PROGRESS" ? "generating" : "queued",
         taskId,
         ...(Number.isFinite(percent) && percent >= 0 && percent <= 100
           ? { percent }

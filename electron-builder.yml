@@ -19,6 +19,7 @@ files:
   - server/modelImages.mjs
   - server/evolinkImages.mjs
   - server/apilioImages.mjs
+  - server/yishangImages.mjs
   - server/modelDiagnostics.mjs
   - server/modelImageResult.mjs
   - server/modelProfile.mjs
