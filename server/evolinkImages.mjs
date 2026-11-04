@@ -23,9 +23,11 @@ export function evolinkImagePayload(input, nativeConfig) {
     prompt: input.prompt,
     n: 1,
     size:
-      banana || input.imageResolution
-        ? nativeConfig.aspectRatio
-        : input.size || "1:1",
+      input.aspectRatio === "auto"
+        ? undefined
+        : banana || input.imageResolution
+          ? nativeConfig.aspectRatio
+          : input.size || "1:1",
     ...(banana
       ? { quality: nativeConfig.imageSize }
       : { resolution: input.imageResolution || nativeConfig.imageSize }),

@@ -77,6 +77,8 @@ const integer = (value, fallback, min, max) => {
 };
 // Gemini uses native resolution tiers and aspect ratios, not the OpenAI size field.
 export function geminiImageConfig(input) {
+  if (input.aspectRatio === "auto")
+    return input.imageResolution ? { imageSize: input.imageResolution } : {};
   if (!input.size && !input.imageResolution) return undefined;
   const [width, height] = (input.size || "1024x1024").split("x").map(Number);
   const ratios = [
@@ -121,6 +123,10 @@ export function buildModelRequest(input) {
     fail("不支持的模型操作");
   const config = input.config || {},
     protocol = config.protocol || "openai";
+  if (input.aspectRatio !== undefined && input.aspectRatio !== "auto")
+    fail("自动比例参数无效");
+  // Auto must not inherit a stale fixed size or the legacy square fallback.
+  if (input.aspectRatio === "auto") input = { ...input, size: undefined };
   if (!protocols.has(protocol)) fail("不支持的接口协议");
   const base = modelBaseUrl(config.baseUrl, protocol);
   const token = input.token ?? "";
@@ -346,7 +352,9 @@ export function buildModelRequest(input) {
           model,
           prompt: input.prompt,
           n: 1,
-          size: input.size || "1024x1024",
+          ...(input.aspectRatio === "auto"
+            ? {}
+            : { size: input.size || "1024x1024" }),
         };
       }
     } else if (protocol === "anthropic") {

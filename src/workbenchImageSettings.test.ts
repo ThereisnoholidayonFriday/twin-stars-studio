@@ -18,13 +18,61 @@ const model: ModelConfig = {
   concurrency: 1,
 };
 afterEach(() => vi.unstubAllGlobals());
+it("preserves Auto and forwards it without fixed size while retaining resolution", async () => {
+  const settings = workbenchImageSettings({
+    enabled: true,
+    ratio: "auto",
+    resolution: "4K",
+  });
+  expect(
+    workbenchImageSettings(JSON.parse(JSON.stringify(settings))).ratio,
+  ).toBe("auto");
+  const fetcher = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            ok: true,
+            images: ["data:image/png;base64,result"],
+            elapsedMs: 1,
+          },
+        }),
+      ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  await requestWorkbenchModel(
+    model,
+    "画一幅风景",
+    [],
+    new AbortController().signal,
+    [],
+    [],
+    undefined,
+    undefined,
+    settings,
+  );
+  const payload = JSON.parse(
+    String(
+      (fetcher.mock.calls as unknown as [string, RequestInit][])[0][1].body,
+    ),
+  );
+  expect(payload).toMatchObject({ aspectRatio: "auto", imageResolution: "4K" });
+  expect(payload).not.toHaveProperty("size");
+  expect(payload.prompt).toContain("自动决定画幅比例");
+});
 it.each(["1K", "2K", "4K"] as const)(
   "sends %s and all selected ratios without losing orientation",
   (resolution) => {
     for (const ratio of imageRatios) {
+      if (ratio === "auto") {
+        expect(
+          workbenchImageSize(workbenchImageSettings({ ratio, resolution })),
+        ).toBeUndefined();
+        continue;
+      }
       const [w, h] = workbenchImageSize(
         workbenchImageSettings({ ratio, resolution }),
-      )
+      )!
         .split("x")
         .map(Number);
       const [rw, rh] = ratio.split(":").map(Number);

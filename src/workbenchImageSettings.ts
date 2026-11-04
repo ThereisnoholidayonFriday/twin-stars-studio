@@ -1,4 +1,5 @@
 export const imageRatios = [
+  "auto",
   "1:1",
   "4:3",
   "3:4",
@@ -35,6 +36,7 @@ export function workbenchImageSettings(
   };
 }
 export function workbenchImageSize(settings: WorkbenchImageSettings) {
+  if (settings.ratio === "auto") return undefined;
   const [w, h] = settings.ratio.split(":").map(Number);
   const edge = { "1K": 1024, "2K": 2048, "4K": 4096 }[settings.resolution];
   // Pixel-based providers receive dimensions; native providers also receive the resolution tier.

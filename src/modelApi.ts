@@ -207,6 +207,7 @@ export async function modelRequest(
     prompt?: string;
     size?: string;
     imageResolution?: "1K" | "2K" | "4K";
+    aspectRatio?: "auto";
     images?: string[];
     signal?: AbortSignal;
     onProgress?: (progress: GenerationProgress) => void;
@@ -245,6 +246,7 @@ export async function modelRequest(
         prompt: options.prompt,
         size: options.size,
         imageResolution: options.imageResolution,
+        aspectRatio: options.aspectRatio,
         images: options.images,
       }),
     });

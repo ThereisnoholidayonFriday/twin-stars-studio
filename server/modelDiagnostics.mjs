@@ -84,7 +84,7 @@ export function describeModelRequest(input, request) {
     `配置模型：${input.config.modelId || "未指定"}`,
     `实际模型：${model}`,
     `请求字段：${fields.join("、") || "无请求体"}`,
-    `比例：${value("aspect_ratio") || config.aspectRatio || "未单独指定"} · 清晰度：${value("image_size") || config.imageSize || value("quality") || value("resolution") || "未单独指定"} · 尺寸：${value("size") || "使用原生档位"}`,
+    `比例：${value("aspect_ratio") || config.aspectRatio || (input.aspectRatio === "auto" ? "Auto（未限定比例）" : "未单独指定")} · 清晰度：${value("image_size") || config.imageSize || value("quality") || value("resolution") || "未单独指定"} · 尺寸：${value("size") || "使用原生档位"}`,
     `输入图片：${(input.images || []).length + (input.messages || []).reduce((sum, message) => sum + (message.images?.length || 0), 0)} 张 · 实际发送：${refs.length} 张（按引用顺序）`,
   ];
   refs.forEach((ref, index) => {

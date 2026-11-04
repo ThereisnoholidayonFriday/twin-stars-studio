@@ -130,12 +130,15 @@ export async function requestWorkbenchModel(
                 prompt +
                 context +
                 (settings
-                  ? `\n输出要求：比例 ${settings.ratio}，清晰度 ${settings.resolution}。本次只生成一张完整图片，不要拼图。以这些输出参数为准。`
+                  ? `\n输出要求：${settings.ratio === "auto" ? "自动决定画幅比例，不限定固定比例" : `比例 ${settings.ratio}`}，清晰度 ${settings.resolution}。本次只生成一张完整图片，不要拼图。以这些输出参数为准。`
                   : ""),
               images,
               ...(settings
                 ? {
                     size: workbenchImageSize(settings),
+                    ...(settings.ratio === "auto"
+                      ? { aspectRatio: "auto" as const }
+                      : {}),
                     imageResolution: settings.resolution,
                   }
                 : {}),

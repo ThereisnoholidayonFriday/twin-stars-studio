@@ -155,6 +155,7 @@ export function apilioBananaPayload(input, references, imageConfig) {
   // family, selecting its resolution variant from the user's generation settings.
   if (
     input.config.connectionMode !== "auto" &&
+    imageConfig.imageSize &&
     /^gemini-nano-banana-2\.1(?:-[24]k)?$/i.test(model)
   ) {
     model =

@@ -67,8 +67,8 @@ export default function WorkbenchImageControls({
           disabled={disabled}
           onClick={() => setOpen(!open)}
         >
-          {value.ratio} · {value.resolution} · {value.count}张{" "}
-          <ChevronDown size={13} />
+          {value.ratio === "auto" ? "Auto" : value.ratio} · {value.resolution} ·{" "}
+          {value.count}张 <ChevronDown size={13} />
         </button>
       )}
       {open && value.enabled && (
@@ -94,11 +94,13 @@ export default function WorkbenchImageControls({
             <legend>比例</legend>
             <div className="wb-image-ratios">
               {imageRatios.map((ratio) => {
-                const [w, h] = ratio.split(":").map(Number);
+                const [w, h] =
+                  ratio === "auto" ? [1, 1] : ratio.split(":").map(Number);
                 return (
                   <button
                     type="button"
                     key={ratio}
+                    aria-label={ratio === "auto" ? "Auto 自动比例" : ratio}
                     aria-pressed={value.ratio === ratio}
                     onClick={() => onChange({ ...value, ratio })}
                   >
@@ -110,7 +112,7 @@ export default function WorkbenchImageControls({
                         height: (19 * h) / Math.max(w, h),
                       }}
                     />
-                    {ratio}
+                    {ratio === "auto" ? "Auto" : ratio}
                   </button>
                 );
               })}
