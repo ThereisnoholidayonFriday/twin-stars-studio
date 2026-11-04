@@ -1975,6 +1975,12 @@
   width: min(920px, 90vw);
   padding: 23px;
 }
+.wb-preview-modal .wb-modal-actions {
+  flex-wrap: wrap;
+}
+.wb-preview-download {
+  margin-right: auto;
+}
 .wb-preview-image {
   height: min(65vh, 650px);
   display: flex;

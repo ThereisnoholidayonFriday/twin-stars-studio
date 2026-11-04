@@ -73,6 +73,7 @@ import RequestElapsed from "./RequestElapsed";
 import { generationKey, setGenerationProgress } from "../generationProgress";
 import { mentionAt, insertMention, type MentionQuery } from "../mentions";
 import { importLocalDocuments } from "../localLibrary";
+import { saveOriginalImage } from "../imageDownloads";
 import MaterialImport, { type MaterialSelection } from "./MaterialImport";
 import { requestFolderAgent } from "../folderAgent";
 import {
@@ -195,6 +196,8 @@ export default function Workbench({
   const [mentionIndex, setMentionIndex] = useState(0);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [preview, setPreview] = useState<Asset | null>(null);
+  const [savingPreview, setSavingPreview] = useState(false);
+  const previewSaveBusy = useRef(false);
   const [documentPreview, setDocumentPreview] = useState<DocumentAsset | null>(
     null,
   );
@@ -2569,6 +2572,28 @@ export default function Workbench({
               <img src={preview.url} alt={preview.name} />
             </div>
             <div className="wb-modal-actions">
+              <button
+                className="button secondary wb-preview-download"
+                disabled={savingPreview}
+                onClick={async () => {
+                  if (previewSaveBusy.current) return;
+                  previewSaveBusy.current = true;
+                  setSavingPreview(true);
+                  try {
+                    const result = await saveOriginalImage(preview.url, preview.name);
+                    if (result.status !== "cancelled")
+                      onNotify(result.status === "saved" ? "原图已保存。" : "已开始下载原图。");
+                  } catch (error) {
+                    onNotify(error instanceof Error ? error.message : "原图下载失败，请重试。");
+                  } finally {
+                    previewSaveBusy.current = false;
+                    if (mountedRef.current) setSavingPreview(false);
+                  }
+                }}
+              >
+                <Download size={15} />
+                {savingPreview ? "正在保存…" : "下载原图"}
+              </button>
               <button
                 className="button secondary"
                 onClick={() => {
