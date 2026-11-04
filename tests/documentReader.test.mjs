@@ -67,6 +67,15 @@ it("recognizes a real scanned PDF locally, caches results across restart, search
     await reader.tool(id, { tool: "search_content", query: "42" }, "p")
   ).matches[0];
   expect(hit.page).toBe(2);
+  expect(
+    (
+      await reader.tool(
+        id,
+        { tool: "search_content", query: "specification" },
+        "p",
+      )
+    ).matches[0].page,
+  ).toBe(1);
   await reader.close();
   const resumed = createFolderReader(profile);
   fixtures.push({ reader: resumed, root: path.join(profile, "unused") });

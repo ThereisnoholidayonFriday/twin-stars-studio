@@ -357,13 +357,28 @@ function createFolderReader(profile) {
       (e) => e.path === relative && e.version === version,
     );
     if (!entry) {
+      // An OCR request can precede the first directory scan. Keep native text
+      // from the rest of the document so this new entry is not a partial index.
+      const native = TEXT.test(relative)
+        ? await parsed(id, relative)
+        : undefined;
+      await check();
       entry = {
         path: relative,
         version,
         kind: IMAGE.test(relative) ? "image" : "document",
-        text: "",
-        warnings: [],
-        locations: [],
+        text: native?.content.slice(0, 2000000) || "",
+        warnings: [
+          ...(native?.warnings || []),
+          ...(native?.content.length > 2000000
+            ? ["本文件正文索引覆盖前 200 万字符，其余内容可分段读取。"]
+            : []),
+        ],
+        locations: native?.locations.filter((l) => l.offset < 2000000) || [],
+        ocrKeys:
+          native?.locations
+            .filter((l) => l.ocr && l.page && l.end <= 2000000)
+            .map((l) => `page:${l.page}`) || [],
       };
       data.entries = data.entries.filter((e) => e.path !== relative);
       data.entries.push(entry);
