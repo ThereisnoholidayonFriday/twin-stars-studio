@@ -116,7 +116,8 @@ import {
 } from "../canvasAssistant";
 import { linkNewNode, type PendingCanvasLink } from "../canvasNodeUI";
 import {
-  OPERATIONS,
+  AVAILABLE_OPERATIONS,
+  isAvailableOperation,
   CATEGORY_LABELS,
   getOperation,
   inferOperation,
@@ -705,6 +706,7 @@ function CanvasWorkspace({
     extra?: Partial<CanvasNodeData>,
     sourceIds?: string[],
   ) => {
+    if (extra?.operation && !isAvailableOperation(extra.operation)) return;
     const p = projectRef.current;
     if (
       menu?.sourceId &&
@@ -2708,6 +2710,7 @@ function CanvasWorkspace({
     else setDraft((current) => ({ ...current, ...patch }));
   };
   const changeOperation = (operation: OperationId) => {
+    if (!isAvailableOperation(operation)) return;
     const params = createOperationParams(operation);
     const modelId = selectCanvasModel(models, operation, params)?.id || "";
     if (editingOperation) {
@@ -2931,7 +2934,8 @@ function CanvasWorkspace({
     sourceIds,
     run = true,
   }: SidebarTask) => {
-    if (activeRun.current || !sidebarNode) return;
+    if (activeRun.current || !sidebarNode || !isAvailableOperation(operation))
+      return;
     const p = projectRef.current;
     const source = p.nodes.find((n) => n.id === sidebarNode.id);
     if (!source) return;
@@ -3024,7 +3028,7 @@ function CanvasWorkspace({
   const size = selected
     ? { ...composerSize, source: composerSize.sourceLabel }
     : null;
-  const paletteOperations = OPERATIONS.filter((op) => {
+  const paletteOperations = AVAILABLE_OPERATIONS.filter((op) => {
     if (
       !`${op.label} ${op.description} ${op.id}`
         .toLowerCase()
@@ -3245,17 +3249,19 @@ function CanvasWorkspace({
             <Sparkles size={20} />
             <span>生成</span>
           </button>
-          <button
-            title="插入工作流模板"
-            onClick={() => {
-              setMenu(null);
-              setToolMenu(true);
-              setPaletteTab("workflows");
-            }}
-          >
-            <Workflow size={20} />
-            <span>工作流</span>
-          </button>
+          {CANVAS_PRESETS.length > 0 && (
+            <button
+              title="插入工作流模板"
+              onClick={() => {
+                setMenu(null);
+                setToolMenu(true);
+                setPaletteTab("workflows");
+              }}
+            >
+              <Workflow size={20} />
+              <span>工作流</span>
+            </button>
+          )}
           <button
             className={toolMenu ? "active" : ""}
             onClick={() => {
@@ -4453,12 +4459,14 @@ function CanvasWorkspace({
             <input
               autoFocus
               aria-label="搜索节点功能"
-              placeholder="搜索节点或工作流…"
+              placeholder={
+                CANVAS_PRESETS.length ? "搜索节点或工作流…" : "搜索节点…"
+              }
               value={paletteQuery}
               onChange={(event) => setPaletteQuery(event.target.value)}
             />
           </label>
-          {!menu?.sourceId && !menu?.targetId && (
+          {CANVAS_PRESETS.length > 0 && !menu?.sourceId && !menu?.targetId && (
             <div
               className="canvas-palette-tabs"
               role="tablist"
@@ -4480,7 +4488,10 @@ function CanvasWorkspace({
               </button>
             </div>
           )}
-          {paletteTab === "workflows" && !menu?.sourceId && !menu?.targetId ? (
+          {CANVAS_PRESETS.length > 0 &&
+          paletteTab === "workflows" &&
+          !menu?.sourceId &&
+          !menu?.targetId ? (
             <div className="canvas-preset-list">
               {CANVAS_PRESETS.filter((preset) =>
                 `${preset.name} ${preset.description}`.includes(paletteQuery),

@@ -71,9 +71,9 @@ export default function CanvasNodeSidebar(props: Props) {
   const [tab, setTab] = useState<(typeof tabs)[number]>("常用");
   const [productId, setProductId] = useState("");
   const [replace, setReplace] = useState(false);
-  const [quick, setQuick] = useState<OperationId>("crop");
+  const [quick, setQuick] = useState<OperationId>("resize");
   const [quickParams, setQuickParams] = useState<Record<string, unknown>>(
-    createOperationParams("crop"),
+    createOperationParams("resize"),
   );
   const [language, setLanguage] = useState("English");
   const [imageModel, setImageModel] = useState(
@@ -447,14 +447,7 @@ export default function CanvasNodeSidebar(props: Props) {
               {picture && tab === "快速编辑" && (
                 <>
                   <div className="cns-segments">
-                    {(
-                      [
-                        "crop",
-                        "rotate",
-                        "resize",
-                        "color-adjust",
-                      ] as OperationId[]
-                    ).map((id) => (
+                    {(["resize"] as OperationId[]).map((id) => (
                       <button
                         key={id}
                         aria-pressed={quick === id}

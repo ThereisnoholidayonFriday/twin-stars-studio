@@ -121,6 +121,33 @@ app
     await waitFor(`document.querySelectorAll('.react-flow__node').length===10`);
     await mockModels();
     assert.equal(
+      await evaluate("!!document.querySelector('[title=\"插入工作流模板\"]')"),
+      false,
+    );
+    await button("节点", ".canvas-tools");
+    const palette = await evaluate(
+      "document.querySelector('.canvas-node-menu, .canvas-palette')?.textContent || document.querySelector('[aria-label=\"搜索节点功能\"]').parentElement.parentElement.textContent",
+    );
+    for (const label of [
+      "图片收集",
+      "图片筛选",
+      "色彩调整",
+      "图片放大",
+      "裁剪",
+      "旋转图片",
+      "图片拆分",
+      "分层拆解",
+      "宫格排版",
+      "多尺寸出图",
+      "参考图创作",
+      "工作流模板",
+    ])
+      assert(!palette.includes(label), label + " should not be offered");
+    assert(palette.includes("调整尺寸"));
+    await screenshot("available-node-menu");
+    await button("节点", ".canvas-tools");
+    checks.push("节点菜单移除指定功能与模板，旧项目节点正常加载");
+    assert.equal(
       await evaluate(`!!document.querySelector('.canvas-node-sidebar')`),
       false,
     );
@@ -306,14 +333,19 @@ app
     );
     await select("img");
     await button("快速编辑");
-    await button("旋转图片");
-    await button("执行旋转图片");
+    assert.deepEqual(
+      await evaluate(
+        "Array.from(document.querySelectorAll('.cns-segments button')).map(b=>b.textContent.trim())",
+      ),
+      ["调整尺寸"],
+    );
+    await button("执行调整尺寸");
     await idle();
     p = (await state()).projects[0];
     assert(
       p.nodes.some(
         (n) =>
-          n.data.sourceOperation === "rotate" && n.data.url.startsWith("data:"),
+          n.data.sourceOperation === "resize" && n.data.url.startsWith("data:"),
       ),
     );
     assert.equal(
@@ -321,29 +353,15 @@ app
       "/images/chair.jpg",
     );
     await screenshot("image-quick-edit");
-    checks.push("本地旋转输出新图片并保留原图");
-    for (const [label, operation] of [
-      ["裁剪", "crop"],
-      ["调整尺寸", "resize"],
-      ["色彩调整", "color-adjust"],
-    ]) {
-      await button(label);
-      await button("执行" + label);
-      await idle();
-      assert(
-        (await state()).projects[0].nodes.some(
-          (n) => n.data.sourceOperation === operation,
-        ),
-      );
-    }
+    checks.push("快速编辑仅保留尺寸调整，生成新图并保留原图");
     await button("打开图层编辑器");
     await waitFor(`!!document.querySelector('.editor-overlay')`);
     await click('[aria-label="关闭图片编辑器"]');
-    checks.push("收集输入增删、裁剪、尺寸、调色及图层编辑入口");
+    checks.push("旧收集节点输入增删与图层编辑入口");
     // Add fixture models to the isolated database, then reload as an application restart.
     await state();
     await evaluate(
-      `(async()=>{const m=await import('/src/storage.ts'),s=await m.loadWorkspace();const base={provider:'custom',protocol:'openai',baseUrl:'http://127.0.0.1:9/v1',modelId:'qa-only',status:'unverified',concurrency:1};s.models=[{...base,id:'qa-text',name:'QA 视觉模型',category:'reasoning',capabilities:['text','vision']},{...base,id:'qa-image',name:'QA 图像模型',category:'image',capabilities:['image','edit']}];await m.saveWorkspace(s)})()`,
+      `(async()=>{const m=await import('/src/storage.ts'),s=await m.loadWorkspace();const base={provider:'custom',protocol:'openai',baseUrl:'http://127.0.0.1:9/v1',modelId:'qa-only',status:'unverified',concurrency:1};s.models=[{...base,id:'qa-text',name:'QA 视觉模型',category:'reasoning',capabilities:['text','vision']},{...base,id:'qa-image',name:'QA 图像模型',category:'image',capabilities:['image','edit']}];s.projects[0].participantModelIds=['qa-text','qa-image'];await m.saveWorkspace(s)})()`,
     );
     await window.reload();
     await waitFor(`!!document.querySelector('[data-id="img"]')`);

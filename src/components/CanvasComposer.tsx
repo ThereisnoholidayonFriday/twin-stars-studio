@@ -22,7 +22,7 @@ import { useCanvasComposerPosition } from "./useCanvasComposerPosition";
 import type { Asset, ModelConfig } from "../types";
 import {
   CATEGORY_LABELS,
-  OPERATIONS,
+  AVAILABLE_OPERATIONS,
   getOperation,
   supportsOperationModel,
   type OperationId,
@@ -231,7 +231,7 @@ export default function CanvasComposer({
             ))}
           </div>
           <div className="cc-v2-operation-list">
-            {OPERATIONS.filter((op) =>
+            {AVAILABLE_OPERATIONS.filter((op) =>
               query
                 ? `${op.label} ${op.id} ${op.description}`
                     .toLowerCase()
