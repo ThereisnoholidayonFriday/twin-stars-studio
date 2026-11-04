@@ -153,7 +153,10 @@ export function apilioBananaPayload(input, references, imageConfig) {
   let model = input.config.modelId.trim();
   // These three IDs are listed in Apilio's model hub. Keep the same model
   // family, selecting its resolution variant from the user's generation settings.
-  if (/^gemini-nano-banana-2\.1(?:-[24]k)?$/i.test(model)) {
+  if (
+    input.config.connectionMode !== "auto" &&
+    /^gemini-nano-banana-2\.1(?:-[24]k)?$/i.test(model)
+  ) {
     model =
       "gemini-nano-banana-2.1" +
       (imageConfig.imageSize === "1K"

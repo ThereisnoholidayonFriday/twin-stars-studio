@@ -210,6 +210,7 @@ export type DesignSet = {
   styleConfirmed: boolean;
 };
 export type ModelConfig = {
+  connectionMode?: "auto" | "manual";
   imageAdapter?:
     "standard" | "evolink-gemini" | "evolink-gpt" | "apilio-banana";
   protocol?: "openai" | "responses" | "anthropic" | "gemini";

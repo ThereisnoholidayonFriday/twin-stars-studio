@@ -1,4 +1,5 @@
 import { modelServiceError } from "./modelServiceError.mjs";
+import { resolveModelProfile } from "./modelProfile.mjs";
 import { modelFetch } from "./modelFetch.mjs";
 import {
   describeModelRequest,
@@ -47,6 +48,7 @@ export function modelBaseUrl(value, protocol = "openai") {
     fail("远程接口请使用 HTTPS；本机服务可使用 HTTP");
   let base = url.href
     .replace(/\/+$/, "")
+    .replace(/\/models\/[^/]+:generateContent$/, "")
     .replace(
       /\/(chat\/completions|responses|messages|images\/(?:generations|edits)|models)$/,
       "",
@@ -109,6 +111,8 @@ export function geminiImageConfig(input) {
   return { aspectRatio, imageSize };
 }
 export function buildModelRequest(input) {
+  if (input?.config)
+    input = { ...input, config: resolveModelProfile(input.config) };
   if (
     !input ||
     typeof input !== "object" ||
@@ -505,7 +509,14 @@ export async function forwardModel(
   const start = performance.now();
   let diagnostics;
   let providerDetail;
+  const connectionOnly = input?.action === "connection";
   try {
+    if (input?.config)
+      input = { ...input, config: resolveModelProfile(input.config) };
+    if (connectionOnly) {
+      if (!input.config?.modelId?.trim()) fail("请填写服务商提供的准确模型 ID");
+      input = { ...input, action: "models" };
+    }
     // Old timeoutSeconds settings deliberately do not impose a model deadline.
     const signal = externalSignal || new AbortController().signal;
     if (input?.action === "image") onProgress?.({ stage: "preparing" });
@@ -592,6 +603,26 @@ export async function forwardModel(
       ].sort((a, b) => a.id.localeCompare(b.id));
     }
     if (input.action === "image") onProgress?.({ stage: "receiving" });
+    if (connectionOnly) {
+      const modelId = input.config.modelId.trim().replace(/^models\//, "");
+      const available = result.models.some((model) => model.id === modelId);
+      return {
+        ok: available,
+        connectionOnly: true,
+        modelAvailable: available,
+        ...diagnostics,
+        providerDetail,
+        httpStatus: status,
+        ...(!available
+          ? {
+              error:
+                "接口连接成功，但返回列表中没有这个模型 ID。请核对完整名称；部分平台不会列出全部可调用模型，可保存后实际使用。",
+            }
+          : {}),
+        elapsedMs: Math.round(performance.now() - start),
+        checkedAt: new Date().toISOString(),
+      };
+    }
     return {
       ...result,
       ...diagnostics,
@@ -606,6 +637,7 @@ export async function forwardModel(
       error.name === "AbortError" || error.name === "TimeoutError";
     return {
       ok: false,
+      ...(connectionOnly ? { connectionOnly: true } : {}),
       ...diagnostics,
       ...(error.providerDetail || providerDetail
         ? { providerDetail: error.providerDetail || providerDetail }
@@ -619,13 +651,16 @@ export async function forwardModel(
       ...(error.outputTruncated && error.partialText
         ? { partialText: error.partialText }
         : {}),
-      error: error.status
-        ? error.message
-        : aborted
-          ? externalSignal?.aborted
-            ? "请求已停止；服务端可能仍在处理，请核对后再重试"
-            : "连接已中断或服务商超时；请核对服务商记录后再重试"
-          : "无法连接模型服务，请检查地址、网络与证书",
+      error:
+        connectionOnly && [404, 405].includes(error.status)
+          ? "平台未提供可用的模型列表接口，无法通过只读方式验证；可保存配置后实际调用。未发送生图或对话请求。"
+          : error.status
+            ? error.message
+            : aborted
+              ? externalSignal?.aborted
+                ? "请求已停止；服务端可能仍在处理，请核对后再重试"
+                : "连接已中断或服务商超时；请核对服务商记录后再重试"
+              : "无法连接模型服务，请检查地址、网络与证书",
     };
   }
 }

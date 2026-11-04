@@ -1,5 +1,6 @@
 import { acquireModelSlot } from "./modelRequestQueue";
 import type { ModelConfig } from "./types";
+import { resolveModelProfile } from "../server/modelProfile.mjs";
 import {
   parseGenerationProgress,
   type GenerationProgress,
@@ -57,8 +58,10 @@ export const protocolLabels = {
   anthropic: "Claude · Messages",
   gemini: "Gemini · 原生接口",
 };
-export type ModelAction = "models" | "test" | "chat" | "image";
+export type ModelAction = "models" | "connection" | "test" | "chat" | "image";
 export type ModelResult = {
+  connectionOnly?: boolean;
+  modelAvailable?: boolean;
   requestDetails?: string;
   requestPrompt?: string;
   providerDetail?: string;
@@ -159,6 +162,7 @@ export function clearModelKey(id: string) {
 export function modelFingerprint(model: ModelConfig, token: string) {
   return JSON.stringify([
     model.baseUrl.trim(),
+    model.connectionMode,
     model.modelId.trim(),
     model.protocol || "openai",
     model.maxOutputTokens ?? 8192,
@@ -208,6 +212,7 @@ export async function modelRequest(
     onProgress?: (progress: GenerationProgress) => void;
   } = {},
 ): Promise<ModelResult> {
+  model = resolveModelProfile(model);
   const start = performance.now();
   let release: (() => void) | undefined;
   try {

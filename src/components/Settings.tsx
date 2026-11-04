@@ -37,6 +37,7 @@ import WeChatSettings from "./WeChatSettings";
 import UpdateSettings from "./UpdateSettings";
 import { ModelTestResult } from "./ModelConnection";
 import ModelSetupFields from "./ModelSetupFields";
+import { resolveModelProfile } from "../../server/modelProfile.mjs";
 import {
   removeSavedModelKey,
   getModelKey,
@@ -115,6 +116,7 @@ const blankModel = (category: ModelCategory): ModelConfig => ({
   baseUrl: "",
   modelId: "",
   category,
+  connectionMode: "auto",
   capabilities: category === "image" ? ["image"] : ["text"],
   status: "unverified",
   concurrency: 1,
@@ -302,18 +304,14 @@ export default function Settings({
   async function saveModel(event: FormEvent) {
     event.preventDefault();
     if (!modelDraft) return;
-    if (!modelDraft.capabilities.length) {
-      tell("请至少选择一种模型能力。");
-      return;
-    }
-    const draft = {
+    const draft = resolveModelProfile({
       ...modelDraft,
       category: modelCategory(modelDraft),
       name: modelDraft.name.trim() || modelDraft.modelId.trim(),
       modelId: modelDraft.modelId.trim(),
       baseUrl: modelDraft.baseUrl.trim(),
       status: "unverified" as const,
-    };
+    });
     if (!draft.name || !draft.modelId || !draft.baseUrl) {
       tell("请填写接口地址和模型 ID。");
       return;
@@ -989,7 +987,7 @@ export default function Settings({
                 model={modelDraft}
                 token={draftToken}
                 localKeys={localKeys}
-                onChange={setModelDraft}
+                onChange={(next) => setModelDraft(resolveModelProfile(next))}
                 onToken={(value) =>
                   setSessionKeys((previous) => ({
                     ...previous,

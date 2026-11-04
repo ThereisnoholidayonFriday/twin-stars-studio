@@ -5,13 +5,6 @@ import ModelConnection, { ModelProtocolFields } from "./ModelConnection";
 import type { ModelResult } from "../modelApi";
 import "./ModelSetupFields.css";
 
-const capabilities = [
-  ["text", "文本对话"],
-  ["vision", "看图分析"],
-  ["image", "生成图片"],
-  ["edit", "编辑图片"],
-  ["mask", "局部重绘"],
-];
 export default function ModelSetupFields({
   model,
   token,
@@ -28,7 +21,7 @@ export default function ModelSetupFields({
   onResult: (model: ModelConfig, token: string, result: ModelResult) => void;
 }) {
   const [reveal, setReveal] = useState(false);
-  const image = model.category === "image";
+
   return (
     <div className="api-setup">
       <div className="api-category" role="group" aria-label="模型用途">
@@ -46,6 +39,7 @@ export default function ModelSetupFields({
               onChange({
                 ...model,
                 category: value,
+                connectionMode: "auto",
                 capabilities: value === "image" ? ["image"] : ["text"],
                 ...(value === "image" &&
                 ["anthropic", "responses"].includes(model.protocol || "")
@@ -69,7 +63,15 @@ export default function ModelSetupFields({
             placeholder="https://api.example.com/v1"
             onChange={(e) => {
               if (e.target.value.trim() !== model.baseUrl.trim()) onToken("");
-              onChange({ ...model, baseUrl: e.target.value });
+              onChange({
+                ...model,
+                baseUrl: e.target.value,
+                connectionMode: "auto",
+                chatPath: "",
+                modelsPath: "",
+                imagePath: "",
+                imageEditPath: "",
+              });
             }}
           />
         </label>
@@ -103,13 +105,19 @@ export default function ModelSetupFields({
               required
               value={model.modelId}
               placeholder="服务商提供的模型标识"
-              onChange={(e) => onChange({ ...model, modelId: e.target.value })}
+              onChange={(e) =>
+                onChange({
+                  ...model,
+                  modelId: e.target.value,
+                  connectionMode: "auto",
+                })
+              }
             />
           </label>
           <label>
-            显示名称 <span>可选</span>
+            昵称 <span>可选</span>
             <input
-              aria-label="显示名称"
+              aria-label="昵称"
               value={model.name}
               placeholder="默认使用模型 ID"
               onChange={(e) => onChange({ ...model, name: e.target.value })}
@@ -126,77 +134,10 @@ export default function ModelSetupFields({
       <details className="api-advanced">
         <summary>
           <SlidersHorizontal size={16} />
-          <span>高级设置</span>
-          <small>
-            {model.protocol === "gemini"
-              ? "Gemini 原生"
-              : model.protocol === "anthropic"
-                ? "Claude Messages"
-                : model.protocol === "responses"
-                  ? "Responses"
-                  : "OpenAI 兼容"}{" "}
-            · 不限时
-          </small>
+          <span>特殊接口路径</span>
         </summary>
         <div className="api-advanced-body">
           <ModelProtocolFields model={model} onChange={onChange} />
-          <fieldset className="settings-capabilities">
-            <legend>
-              模型能力 <span>按服务商实际支持选择</span>
-            </legend>
-            {capabilities
-              .filter(([id]) =>
-                image
-                  ? ["image", "edit", "mask"].includes(id)
-                  : ["text", "vision"].includes(id),
-              )
-              .map(([id, label]) => (
-                <label key={id}>
-                  <input
-                    type="checkbox"
-                    checked={model.capabilities.includes(id)}
-                    onChange={() =>
-                      onChange({
-                        ...model,
-                        capabilities: model.capabilities.includes(id)
-                          ? model.capabilities.filter((c) => c !== id)
-                          : [...model.capabilities, id],
-                      })
-                    }
-                  />
-                  {label}
-                </label>
-              ))}
-          </fieldset>
-          <div className="settings-form-grid">
-            <label>
-              服务名称
-              <input
-                value={model.provider}
-                onChange={(e) =>
-                  onChange({ ...model, provider: e.target.value })
-                }
-              />
-            </label>
-            <label>
-              并发任务数
-              <input
-                type="number"
-                min={1}
-                max={16}
-                value={model.concurrency}
-                onChange={(e) =>
-                  onChange({
-                    ...model,
-                    concurrency: Math.max(
-                      1,
-                      Math.min(16, Math.floor(Number(e.target.value) || 1)),
-                    ),
-                  })
-                }
-              />
-            </label>
-          </div>
         </div>
       </details>
       <ModelConnection
