@@ -28,7 +28,9 @@ jobs:
           version: 11.25.0
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
-      - name: Test
+      - name: Prepare verified offline semantic model
+        run: node scripts/prepare-semantic-model.mjs
+      - name: Run tests
         run: pnpm test
       - name: Assign increasing release version
         run: node scripts/set-ci-version.mjs

@@ -14,6 +14,14 @@ type Status = {
   processed?: number;
   error?: string;
   updatedAt?: string;
+  semantic?: {
+    state?: string;
+    paused?: boolean;
+    processed?: number;
+    total?: number;
+    limited?: boolean;
+    error?: string;
+  };
 };
 type Hit = {
   folderId: string;
@@ -498,6 +506,8 @@ function ResourceLibrary({
   const folders = projectFolders(project),
     [statuses, setStatuses] = useState<Record<string, Status>>({}),
     [query, setQuery] = useState(""),
+    [mode, setMode] = useState("semantic"),
+    [searchNote, setSearchNote] = useState(""),
     [kind, setKind] = useState("all"),
     [hits, setHits] = useState<Hit[]>([]),
     [cursors, setCursors] = useState<Record<string, number | null>>({}),
@@ -607,6 +617,7 @@ function ResourceLibrary({
     try {
       const result: Hit[] = [],
         next: Record<string, number | null> = {};
+      const notices: string[] = [];
       for (const f of folders) {
         if (more && cursors[f.id] == null) {
           next[f.id] = null;
@@ -615,7 +626,11 @@ function ResourceLibrary({
         const r = await window.studioDesktop?.folder?.tool(
           f.id,
           {
-            tool: query.trim() ? "search_content" : "browse_files",
+            tool: query.trim()
+              ? mode === "semantic"
+                ? "search_semantic"
+                : "search_content"
+              : "browse_files",
             query: query.trim(),
             kind,
             offset: more ? cursors[f.id] || 0 : 0,
@@ -623,6 +638,10 @@ function ResourceLibrary({
           project.id,
         );
         if (!r?.ok) throw new Error(r?.error || "搜索失败");
+        if (r.mode === "keyword-fallback")
+          notices.push(`${f.name}：暂用关键词结果，语义索引就绪后请重新搜索。`);
+        if (r.mode === "hybrid-partial")
+          notices.push(`${f.name}：语义检索仅覆盖已完成部分。`);
         if (r.index && alive.current && token === request.current)
           setStatuses((v) => ({ ...v, [f.id]: r.index as Status }));
         if (Array.isArray(r.matches))
@@ -632,6 +651,7 @@ function ResourceLibrary({
       if (alive.current && token === request.current) {
         setHits((v) => (more ? [...v, ...result] : result));
         setCursors(next);
+        setSearchNote(notices.join(" "));
       }
     } catch (e) {
       fail(e);
@@ -694,6 +714,25 @@ function ResourceLibrary({
                       : `已索引 ${s.total || 0} 个文件 · ${s.failed || 0} 个解析提示`}
                 </p>
                 {s.error && <p className="resource-warning">{s.error}</p>}
+                {s.semantic && (
+                  <p role="status">
+                    语义索引 ·{" "}
+                    {s.semantic.state === "building"
+                      ? "正在建立"
+                      : s.semantic.paused
+                        ? "已暂停"
+                        : s.semantic.state === "ready"
+                          ? "已就绪"
+                          : s.semantic.state === "error"
+                            ? "暂不可用"
+                            : "尚未建立"}{" "}
+                    · {s.semantic.processed || 0}/{s.semantic.total || 0} 段
+                    {s.semantic.limited ? " · 仅覆盖前 12000 段" : ""}
+                  </p>
+                )}
+                {s.semantic?.error && (
+                  <p className="resource-warning">{s.semantic.error}</p>
+                )}
               </div>
               <div className="resource-folder-controls">
                 <select
@@ -739,6 +778,23 @@ function ResourceLibrary({
                 >
                   解除关联
                 </button>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void manage(
+                      f,
+                      s.semantic?.state === "building"
+                        ? "semantic_pause"
+                        : "semantic_start",
+                    )
+                  }
+                >
+                  {s.semantic?.state === "building"
+                    ? "暂停语义索引"
+                    : s.semantic?.paused
+                      ? "继续语义索引"
+                      : "更新语义索引"}
+                </button>
               </div>
             </article>
           );
@@ -752,13 +808,28 @@ function ResourceLibrary({
         >
           <input
             aria-label="搜索项目资料正文"
-            placeholder="搜索文件名、正文或表格内容…"
+            placeholder={
+              mode === "semantic"
+                ? "描述想查找的内容，也可输入型号或关键词…"
+                : "搜索文件名、正文或表格内容…"
+            }
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setCursors({});
             }}
           />
+          <select
+            aria-label="搜索方式"
+            value={mode}
+            onChange={(e) => {
+              setMode(e.target.value);
+              setCursors({});
+            }}
+          >
+            <option value="semantic">智能搜索</option>
+            <option value="keyword">精确关键词</option>
+          </select>
           <select
             aria-label="资料类型"
             value={kind}
@@ -773,6 +844,14 @@ function ResourceLibrary({
           </select>
           <button disabled={busy || !folders.length}>搜索</button>
         </form>
+        {searchNote && (
+          <p role="status" className="resource-warning">
+            {searchNote}
+          </p>
+        )}
+        <p className="resource-location">
+          语义索引在本机运行。命中片段只是相关线索，关键内容请打开来源核对。
+        </p>
         {error && (
           <p role="alert" className="resource-warning">
             {error}

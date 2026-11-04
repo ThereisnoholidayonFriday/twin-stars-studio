@@ -13,10 +13,12 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
     "desktop:dev": "pnpm build && electron .",
-    "desktop:pack": "node node_modules/electron/install.js && pnpm build && electron-builder --win --x64 --dir --publish never",
-    "desktop:dist": "node node_modules/electron/install.js && pnpm build && electron-builder --win nsis --x64 --publish never"
+    "desktop:pack": "pnpm prepare:semantic && node node_modules/electron/install.js && pnpm build && electron-builder --win --x64 --dir --publish never",
+    "desktop:dist": "pnpm prepare:semantic && node node_modules/electron/install.js && pnpm build && electron-builder --win nsis --x64 --publish never",
+    "prepare:semantic": "node scripts/prepare-semantic-model.mjs"
   },
   "dependencies": {
+    "@huggingface/transformers": "4.3.2",
     "@napi-rs/canvas": "1.1.0",
     "@tesseract.js-data/chi_sim": "1.0.0",
     "@tesseract.js-data/eng": "1.0.0",

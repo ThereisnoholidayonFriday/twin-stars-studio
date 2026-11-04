@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const { watch } = require("node:fs");
 const { parseMaterial, imagePreview } = require("./local-materials.cjs");
 const { createDocumentReader } = require("./document-reader.cjs");
+const { createSemanticIndex } = require("./semantic-index.cjs");
 const TEXT = /\.(txt|md|csv|json|ya?ml|xlsx|docx|pptx|otf|ttf|pdf)$/i;
 const IMAGE = /\.(png|jpe?g|webp|tiff?|bmp|gif)$/i;
 const ignored = (name) =>
@@ -14,6 +15,10 @@ const fingerprint = (s) => `${s.mtimeMs}:${s.ctimeMs}:${s.size}`;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function createFolderReader(profile) {
   const documents = createDocumentReader(profile);
+  const semantic = createSemanticIndex(profile, {
+    check: (id) => selected(id),
+    entries: async (id) => (await index(id)).entries,
+  });
   let closed = false;
   const grantsFile = path.join(profile, "folder-access.json");
   let grants,
@@ -425,10 +430,16 @@ function createFolderReader(profile) {
         if (key.startsWith(id + "|")) cache.delete(key);
       await fs.rm(indexPath(id), { force: true });
       await documents.revoke(id);
+      await semantic.revoke(id);
       return { revoked: true };
     }
     const data = await index(id);
-    if (input.action === "pause") {
+    if (input.action === "semantic_start") {
+      if (!data.paused) await sync(id);
+      await semantic.start(id, true);
+    } else if (input.action === "semantic_pause") {
+      await semantic.pause(id);
+    } else if (input.action === "pause") {
       data.paused = true;
       stopWatch(id);
       const job = jobs.get(id);
@@ -447,7 +458,7 @@ function createFolderReader(profile) {
       if (!data.updatedAt && !jobs.has(id) && !data.paused)
         void sync(id).catch(() => {});
     } else throw new Error("不支持的资料管理操作");
-    return summary(data);
+    return { ...summary(data), semantic: await semantic.status(id) };
   }
   async function tool(id, input, scope) {
     if (!input || typeof input !== "object")
@@ -488,7 +499,12 @@ function createFolderReader(profile) {
       };
     }
     if (
-      ["search_content", "search_files", "browse_files"].includes(input.tool)
+      [
+        "search_content",
+        "search_semantic",
+        "search_files",
+        "browse_files",
+      ].includes(input.tool)
     ) {
       const data = await index(id);
       if (
@@ -503,6 +519,25 @@ function createFolderReader(profile) {
         .trim()
         .toLowerCase();
       const hits = [];
+      let semanticResult;
+      if (input.tool === "search_semantic") {
+        try {
+          semanticResult = await semantic.search(id, query, input.kind);
+        } catch (e) {
+          semanticResult = {
+            matches: [],
+            mode: "keyword-fallback",
+            semantic: { ...(await semantic.status(id)), error: e.message },
+          };
+        }
+        for (const hit of semanticResult.matches) {
+          try {
+            const { target } = await resolve(id, hit.path, scope);
+            if (fingerprint(await fs.stat(target)) === hit.version)
+              hits.push(hit);
+          } catch {}
+        }
+      }
       for (const entry of data.entries) {
         if (input.kind && input.kind !== "all" && entry.kind !== input.kind)
           continue;
@@ -524,7 +559,17 @@ function createFolderReader(profile) {
           (l) =>
             l.offset <= Math.max(0, position) && l.end > Math.max(0, position),
         );
+        if (
+          hits.some(
+            (h) =>
+              h.path === entry.path &&
+              h.version === entry.version &&
+              h.snippet?.toLowerCase().includes(query),
+          )
+        )
+          continue;
         hits.push({
+          ...(input.tool === "search_semantic" ? { exact: true } : {}),
           path: entry.path,
           kind: entry.kind,
           version: entry.version,
@@ -545,11 +590,22 @@ function createFolderReader(profile) {
         });
       }
       await selected(id, scope);
+      if (semanticResult)
+        hits.sort(
+          (a, b) =>
+            Number(!!b.exact) - Number(!!a.exact) ||
+            (a.nameMatch && b.nameMatch && a.path === b.path
+              ? a.offset - b.offset
+              : (b.score || 0) - (a.score || 0)),
+        );
       return {
         matches: hits.slice(offset, offset + 40),
         nextOffset: offset + 40 < hits.length ? offset + 40 : null,
         total: hits.length,
-        index: summary(data),
+        index: { ...summary(data), semantic: await semantic.status(id) },
+        ...(semanticResult
+          ? { mode: semanticResult.mode, semantic: semanticResult.semantic }
+          : {}),
         note: "命中摘录是正文的一部分；需要完整依据请继续 read_file，图片需 open_image。",
       };
     }
@@ -711,6 +767,7 @@ function createFolderReader(profile) {
     for (const job of jobs.values()) job.cancelled = true;
     await Promise.all([...jobs.values()].map((j) => j.promise));
     await documents.close();
+    await semantic.close();
   }
   return { grant, tool, manage, close };
 }

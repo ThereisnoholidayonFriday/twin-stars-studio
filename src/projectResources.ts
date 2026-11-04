@@ -45,19 +45,21 @@ export async function validResourceSources(
   if (!bridge) return [];
   const valid: ResourceSource[] = [];
   for (const folder of folders) {
-    const group = sources.filter((s) => s.folderId === folder.id).slice(-100);
-    if (!group.length) continue;
-    try {
-      const result = await bridge.tool(
-        folder.id,
-        { tool: "validate_sources", sources: group },
-        scope,
-      );
-      if (result.ok && Array.isArray(result.sources))
-        for (const source of result.sources)
-          if (source.valid) valid.push(source);
-    } catch {
-      /* A disconnected directory cannot supply remembered facts. */
+    const all = sources.filter((s) => s.folderId === folder.id);
+    for (let offset = 0; offset < all.length; offset += 100) {
+      const group = all.slice(offset, offset + 100);
+      try {
+        const result = await bridge.tool(
+          folder.id,
+          { tool: "validate_sources", sources: group },
+          scope,
+        );
+        if (result.ok && Array.isArray(result.sources))
+          for (const source of result.sources)
+            if (source.valid) valid.push(source);
+      } catch {
+        /* A disconnected directory cannot supply remembered facts. */
+      }
     }
   }
   return valid;

@@ -79,6 +79,7 @@ if (process.argv.includes("--studio-smoke")) {
       let materialUiPassed = false;
       let folderReadBridgeAvailable = false;
       let documentReadBridgeAvailable = false;
+      let semanticReadBridgeAvailable = false;
       let folderLinkUiPassed = false;
       let materialUiError = "";
       const initialWorkspace = root.textContent.includes("工作空间");
@@ -218,6 +219,35 @@ if (process.argv.includes("--studio-smoke")) {
             scan: scan.error,
             rendered: rendered.error,
           });
+        await ipcRenderer.invoke("studio:folder:manage", {
+          folderId: choice.folder.id,
+          input: { action: "semantic_start" },
+        });
+        let semanticStatus;
+        for (let i = 0; i < 100; i++) {
+          semanticStatus = await ipcRenderer.invoke("studio:folder:manage", {
+            folderId: choice.folder.id,
+            input: { action: "status" },
+          });
+          if (["ready", "error"].includes(semanticStatus.semantic?.state))
+            break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const semantic = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "search_semantic", query: "packaging measurements" },
+        });
+        semanticReadBridgeAvailable =
+          semantic.ok &&
+          semantic.mode === "hybrid" &&
+          semantic.matches.some((item) => item.path === "document.pdf");
+        if (!semanticReadBridgeAvailable)
+          materialUiError += JSON.stringify({
+            semanticError:
+              semanticStatus?.semantic?.error ||
+              semantic.error ||
+              semantic.mode,
+          });
         const revoked = await ipcRenderer.invoke("studio:folder:manage", {
           folderId: choice.folder.id,
           input: { action: "revoke" },
@@ -301,6 +331,7 @@ if (process.argv.includes("--studio-smoke")) {
         materialUiPassed,
         folderReadBridgeAvailable,
         documentReadBridgeAvailable,
+        semanticReadBridgeAvailable,
         folderLinkUiPassed,
         materialUiError,
         credentialsRecoveredAfterRestart,

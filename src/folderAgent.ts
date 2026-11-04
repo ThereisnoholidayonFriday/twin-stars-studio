@@ -3,6 +3,12 @@ import type { Asset, DocumentAsset, ModelConfig } from "./types";
 import { prepareModelImages } from "./modelReferences";
 import { materialContext } from "./materialContext";
 import {
+  readingNotes,
+  verifiedReadingNotes,
+  sourceKey,
+  type ReadingNote,
+} from "./readingMemory";
+import {
   resourceScope,
   validResourceSources,
   type ResourceSource,
@@ -20,6 +26,7 @@ export type FolderMemory = {
   messages: ChatInput[];
   sources: string[];
   notes?: string[];
+  readingNotes?: ReadingNote[];
   completedTools?: string[];
   sourceRecords?: ResourceSource[];
 };
@@ -29,6 +36,7 @@ const instructions = `你是项目资料助手。应用提供真实工具；按�
 {"tool":"list_files","path":"","offset":0} 列目录，每页100条，path是相对路径，nextOffset不为空时可翻页。
 {"tool":"search_files","folderId":"目录ID","query":"需求","offset":0} 按文件名/相对路径搜索。
 {"tool":"search_content","folderId":"目录ID","query":"包装尺寸","offset":0} 搜索正文、表格及文件名，返回有来源的片段，不代表读完全文。多个目录必须分别搜索。
+{"tool":"search_semantic","folderId":"目录ID","query":"损坏后能否免费维修"} 按意思检索，同时保留关键词命中。语义索引在本机后台建立；mode 为 keyword-fallback 或 hybrid-partial 时覆盖不完整，请用 search_content/search_files 或直接读取文件补充。相关度不是事实置信度，找不到不代表资料中不存在。
 PDF 使用 {"tool":"read_file","path":"资料.pdf","page":1,"offset":0} 按页读取，nextPage 提示后续页面；没有文字的扫描页自动本机 OCR。open_image 的 page 指定原页，查看排版/图表。含少量文字但正文仍为扫描图片时可设置 ocr:true 强制识别。不要因页面存在页眉文字就声称读完扫描内容。
 图片和 Office 内嵌图片可通过 {"tool":"read_file","path":"资料.xlsx","imageIndex":0,"ocr":true} 获取本机 OCR 文字。OCR 可能有错字，关键数字应查看原图核对。图片清单用 imageOffset 翻页，不等于已看图。来源返回 location/page，请在回答中标明页码、段落或单元格。
 所有文件工具均可指定 folderId；多个目录时必须明确指定清单中的目录ID。
@@ -85,6 +93,7 @@ export function parseFolderAction(text: string): Record<string, unknown> {
       "list_files",
       "search_files",
       "search_content",
+      "search_semantic",
       "read_file",
       "open_image",
       "search_web",
@@ -153,32 +162,36 @@ export async function requestFolderAgent(
           : [],
     sources: reuse ? [...previous.sources] : [],
     notes: reuse ? [...(previous.notes || [])] : [],
+    readingNotes: usable ? readingNotes(previous) : [],
     completedTools: reuse ? [...(previous.completedTools || [])] : [],
   };
-  for (const other of attachments?.readingMemories || []) {
-    if (
-      other.modelId === model.id ||
-      other.folderId !== scopeId ||
-      !other.sourceRecords?.length
-    )
-      continue;
-    const verified = await validResourceSources(
-      folders,
-      other.sourceRecords,
-      attachments?.scopeId,
-    );
-    if (verified.length !== other.sourceRecords.length) continue;
-    memory.notes = [
-      ...new Set([...(memory.notes || []), ...(other.notes || [])]),
-    ].slice(-30);
+  const retained = await verifiedReadingNotes(
+    folders,
+    [
+      ...(usable ? [previous] : []),
+      ...(attachments?.readingMemories || []).filter(
+        (m) => m.folderId === scopeId,
+      ),
+    ],
+    attachments?.scopeId,
+    prompt,
+  );
+  if (folders.length) {
+    memory.readingNotes = retained;
+    memory.notes = retained
+      .slice(0, 8)
+      .map(
+        (n) =>
+          `${n.text}\n来源：${n.sources.map((s) => `${s.folderName}/${s.path} · ${s.location || s.page || s.offset || 0}`).join("；")}`,
+      );
     memory.sourceRecords = [
       ...new Map(
-        [...(memory.sourceRecords || []), ...verified].map((s) => [
-          JSON.stringify([s.folderId, s.path, s.page, s.offset, s.imageIndex]),
-          s,
-        ]),
+        [
+          ...(memory.sourceRecords || []),
+          ...retained.slice(0, 8).flatMap((n) => n.sources),
+        ].map((s) => [sourceKey(s), s]),
       ).values(),
-    ].slice(-100);
+    ];
   }
   memory.messages.push({ role: "user", content: prompt });
   const checkpoint = () =>
@@ -187,6 +200,7 @@ export async function requestFolderAgent(
       messages: memory.messages.map((message) => ({ ...message })),
       sources: [...memory.sources],
       notes: [...(memory.notes || [])],
+      readingNotes: [...(memory.readingNotes || [])],
       completedTools: [...(memory.completedTools || [])],
     });
   const result = (
@@ -363,11 +377,22 @@ export async function requestFolderAgent(
       if (
         typeof action.note === "string" &&
         (!folders.length || currentSources.length)
-      )
+      ) {
         memory.notes = [
           ...(memory.notes || []),
           action.note.slice(0, 2000),
         ].slice(-30);
+        if (currentSources.length)
+          memory.readingNotes = [
+            ...(memory.readingNotes || []),
+            {
+              id: crypto.randomUUID(),
+              text: action.note.slice(0, 2000),
+              sources: currentSources.map((s) => ({ ...s })),
+              createdAt: new Date().toISOString(),
+            },
+          ].slice(-30);
+      }
       if (typeof action.answer === "string") {
         if (memory.sourceRecords?.length) {
           const checked = await validResourceSources(
@@ -398,6 +423,7 @@ export async function requestFolderAgent(
             list_files: "查看目录",
             search_files: "搜索文件",
             search_content: "搜索正文",
+            search_semantic: "按意思查找资料",
             open_image: "查看图片",
             open_project_image: "查看项目图片",
             search_web: "联网搜索",
@@ -415,6 +441,7 @@ export async function requestFolderAgent(
         image?: string;
         [key: string]: unknown;
       };
+      currentSources = [];
       if (
         ["open_image", "open_project_image"].includes(String(action.tool)) &&
         !model.capabilities.includes("vision")
@@ -466,7 +493,9 @@ export async function requestFolderAgent(
           response = await bridge.tool(target.id, action, attachments?.scopeId);
           currentSources = [];
           const items =
-            action.tool === "search_content" && Array.isArray(response.matches)
+            ["search_content", "search_semantic"].includes(
+              String(action.tool),
+            ) && Array.isArray(response.matches)
               ? response.matches
               : [response];
           if (response.ok)
@@ -484,7 +513,9 @@ export async function requestFolderAgent(
                 version: item.version,
                 offset:
                   typeof item.page === "number"
-                    ? action.tool === "search_content"
+                    ? ["search_content", "search_semantic"].includes(
+                        String(action.tool),
+                      )
                       ? 0
                       : typeof item.offset === "number"
                         ? item.offset
@@ -516,7 +547,7 @@ export async function requestFolderAgent(
                 s,
               ]),
             ).values(),
-          ].slice(-100);
+          ];
         }
       }
       signal.throwIfAborted();
@@ -550,6 +581,7 @@ export async function requestFolderAgent(
         response.ok &&
         [
           "search_content",
+          "search_semantic",
           "read_file",
           "open_image",
           "read_webpage",
@@ -560,7 +592,16 @@ export async function requestFolderAgent(
         memory.sources = [
           ...new Set([
             ...memory.sources,
-            `${action.url || action.path || `项目图片 ${action.id}`}${action.tool === "open_image" ? ` [图片 ${action.imageIndex ?? 0}]` : ` [正文偏移 ${action.offset ?? 0}]`}`,
+            ...(["search_content", "search_semantic"].includes(
+              String(action.tool),
+            )
+              ? currentSources.map(
+                  (s) =>
+                    `${s.folderName}/${s.path} · ${s.location || `正文偏移 ${s.offset || 0}`}`,
+                )
+              : [
+                  `${action.url || action.path || `项目图片 ${action.id}`}${action.tool === "open_image" ? ` [图片 ${action.imageIndex ?? 0}]` : ` [正文偏移 ${action.offset ?? 0}]`}`,
+                ]),
           ]),
         ];
       // Persist text checkpoints, retaining only the most recent image to bound project size.

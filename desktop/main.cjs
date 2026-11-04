@@ -574,6 +574,7 @@ else {
             !!report.materialUiPassed &&
             !!report.folderReadBridgeAvailable &&
             !!report.documentReadBridgeAvailable &&
+            !!report.semanticReadBridgeAvailable &&
             !!report.folderLinkUiPassed &&
             report.buttons > 10;
           await finishSmoke(
@@ -593,6 +594,7 @@ else {
               materialUiPassed: !!report.materialUiPassed,
               folderReadBridgeAvailable: !!report.folderReadBridgeAvailable,
               documentReadBridgeAvailable: !!report.documentReadBridgeAvailable,
+              semanticReadBridgeAvailable: !!report.semanticReadBridgeAvailable,
               folderLinkUiPassed: !!report.folderLinkUiPassed,
               materialUiError: report.materialUiError || "",
               credentialsRecoveredAfterRestart:

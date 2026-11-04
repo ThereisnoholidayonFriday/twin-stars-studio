@@ -3,10 +3,18 @@ productName: Twin Stars Studio
 copyright: Copyright © 2026 Twin Stars Studio
 asar: true
 asarUnpack:
+  - node_modules/onnxruntime-node/**/*
   - node_modules/tesseract.js/**/*
   - node_modules/tesseract.js-core/**/*
   - node_modules/pdfjs-dist/**/*
 compression: maximum
+extraResources:
+  - from: docs/semantic-model-license.txt
+    to: semantic-model/LICENSE.txt
+  - from: resources/semantic-model
+    to: semantic-model
+    filter:
+      - '**/*'
 releaseInfo:
   releaseNotesFile: docs/release-notes.md
 electronDist: node_modules/electron/dist

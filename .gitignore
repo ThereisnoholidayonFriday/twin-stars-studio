@@ -1,4 +1,5 @@
 node_modules/
+resources/semantic-model/
 .pnpm-store/
 dist/
 *.tsbuildinfo

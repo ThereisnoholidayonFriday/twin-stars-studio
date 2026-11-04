@@ -53,10 +53,10 @@ async function screenshot(name) {
 }
 async function mock() {
   await evaluate(
-    `window.__calls=[];const actual=window.fetch.bind(window);window.fetch=async(...args)=>{if(String(args[0]).includes('/api/studio/model')){const body=JSON.parse(args[1].body);window.__calls.push(body);const isRead=body.messages.some(m=>m.content.includes('工具返回')&&m.content.includes('42 × 18'));const action=isRead?{answer:'资料要求包装尺寸 42 × 18 cm。来源：规格.txt',updates:[]}:{tool:'search_content',folderId:window.__folderId,query:'包装尺寸'};return new Response(JSON.stringify({data:{ok:true,text:JSON.stringify(action),elapsedMs:1,checkedAt:new Date().toISOString()}}));}return actual(...args)};true`,
+    `window.__calls=[];const actual=window.fetch.bind(window);window.fetch=async(...args)=>{if(String(args[0]).includes('/api/studio/model')){const body=JSON.parse(args[1].body);window.__calls.push(body);const isRead=body.messages.some(m=>m.content.includes('工具返回')&&m.content.includes('42 × 18'));const action=isRead?{answer:'资料要求包装尺寸 42 × 18 cm。来源：规格.txt',note:'包装尺寸 42 × 18 cm，保留产品结构。',updates:[]}:{tool:'search_content',folderId:window.__folderId,query:'包装尺寸'};return new Response(JSON.stringify({data:{ok:true,text:JSON.stringify(action),elapsedMs:1,checkedAt:new Date().toISOString()}}));}return actual(...args)};true`,
   );
 }
-const timeout = setTimeout(() => app.exit(1), 160000);
+const timeout = setTimeout(() => app.exit(1), 200000);
 app
   .whenReady()
   .then(async () => {
@@ -70,6 +70,10 @@ app
       "包装尺寸 42 × 18 cm。保留产品结构。",
     );
     await fs.writeFile(path.join(brand, "品牌.md"), "品牌用色为系统蓝色。");
+    await fs.writeFile(
+      path.join(product, "售后.txt"),
+      "本产品一年内出现质量故障，厂家提供免费维修服务。",
+    );
     await fs.writeFile(
       path.join(product, "document.pdf"),
       require("../desktop/document-fixture.cjs").pdfFixture({ scan: true }),
@@ -171,6 +175,16 @@ app
     );
     await button("恢复同步", "document.querySelector('.resource-folder')");
     checks.push("多目录关联、正文检索、来源预览、暂停与恢复同步");
+    await waitFor(
+      "document.querySelector('.resource-folder')?.textContent.includes('语义索引 · 已就绪')",
+    );
+    await fill('[aria-label="搜索项目资料正文"]', "坏了修理要钱吗");
+    await button("搜索");
+    await waitFor(
+      "document.querySelector('.resource-results>button')?.textContent.includes('售后.txt')",
+    );
+    await screenshot("semantic-search");
+    checks.push("真实本机语义模型检索中文改述，首条命中售后说明");
     await fill('[aria-label="搜索项目资料正文"]', "document.pdf");
     await button("搜索");
     await waitFor(
@@ -187,7 +201,7 @@ app
     assert(
       (
         await evaluate(
-          "document.querySelector('.resource-location').textContent",
+          "document.querySelector('.resource-preview .resource-location').textContent",
         )
       ).includes("OCR"),
     );
@@ -197,7 +211,7 @@ app
     await screenshot("pdf-original");
     await button("读取文字", "document.querySelector('.resource-preview')");
     await waitFor(
-      "document.querySelector('.resource-location')?.textContent.includes('已缓存')",
+      "document.querySelector('.resource-preview .resource-location')?.textContent.includes('已缓存')",
     );
     await click('[aria-label="关闭资料预览"]');
     await fill('[aria-label="搜索项目资料正文"]', "embedded.docx");
@@ -245,6 +259,41 @@ app
     );
     checks.push("工作台真实读取本地文件并保存来源（模型回复为本地模拟）");
     await screenshot("workbench-sources");
+    await click(".project-memory-button");
+    await evaluate(
+      "Array.from(document.querySelectorAll('.project-memory-dialog details')).find(d=>d.querySelector('summary')?.textContent==='资料阅读记录').open=true",
+    );
+    await waitFor(
+      "document.querySelector('.project-memory-dialog')?.textContent.includes('来源有效')",
+    );
+    await screenshot("reading-notes");
+    await click('[aria-label="关闭项目记忆"]');
+    await state();
+    await win.loadURL(url);
+    await waitFor("!!document.querySelector('.project-memory-button')");
+    await click(".project-memory-button");
+    await evaluate(
+      "Array.from(document.querySelectorAll('.project-memory-dialog details')).find(d=>d.querySelector('summary')?.textContent==='资料阅读记录').open=true",
+    );
+    await waitFor(
+      "document.querySelector('.project-memory-dialog')?.textContent.includes('来源有效')",
+    );
+    assert(
+      (await state()).projects[0].folderMemories.text.readingNotes.length > 0,
+    );
+
+    await button(
+      "移除阅读笔记",
+      "document.querySelector('.project-memory-dialog')",
+    );
+    await button("保存", "document.querySelector('.project-memory-dialog')");
+    const memoryState = (await state()).projects[0].folderMemories;
+    assert(
+      Object.values(memoryState).every(
+        (m) => m.readingNotes.length === 0 && m.messages.length === 0,
+      ),
+    );
+    checks.push("逐条显示阅读笔记和有效来源，移除后清理旧对话缓存");
     await state();
     await evaluate(
       `(async()=>{const {loadWorkspace,saveWorkspace}=await import('/src/storage.ts');const s=await loadWorkspace();s.projects[0].mode='canvas';s.view='canvas';s.activeMode='canvas';s.lastProjectByMode={canvas:'resources'};await saveWorkspace(s);})()`,
