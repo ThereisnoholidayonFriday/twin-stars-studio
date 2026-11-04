@@ -22,8 +22,8 @@
   color: #767983;
 }
 .wb-image-controls .wb-image-toggle[aria-checked="true"] {
-  background: #eeecff;
-  color: #6554d8;
+  background: #eaf3ff;
+  color: #0066cc;
 }
 .wb-image-switch {
   width: 23px;
@@ -42,17 +42,17 @@
   background: white;
 }
 [aria-checked="true"] .wb-image-switch {
-  background: #7160e8;
+  background: #007aff;
 }
 [aria-checked="true"] .wb-image-switch::after {
   transform: translateX(9px);
 }
 .wb-image-controls .wb-image-summary {
-  color: #6554d8;
+  color: #0066cc;
   background: transparent;
 }
 .wb-image-controls button:focus-visible {
-  outline: 2px solid #7160e8;
+  outline: 2px solid #007aff;
   outline-offset: 2px;
 }
 .wb-image-controls button:disabled {
@@ -139,12 +139,12 @@
   border-radius: 2px;
 }
 .wb-image-popover fieldset button[aria-pressed="true"] {
-  border-color: #9185ed;
-  background: #f0edff;
-  color: #6554d8;
+  border-color: #80b5ff;
+  background: #eaf3ff;
+  color: #0066cc;
 }
 .wb-image-popover fieldset button:hover {
-  border-color: #9185ed;
+  border-color: #80b5ff;
 }
 @media (max-width: 600px) {
   .wb-composer-tools {

@@ -21,7 +21,7 @@
   height: 10px;
   margin: -5px 0 0 -5px;
   border-radius: 50%;
-  background: #965dff;
+  background: #0a84ff;
   transform: scale(0.18);
   opacity: 0.65;
 }
@@ -63,7 +63,7 @@
 }
 .igp-caption span,
 .igp-caption small {
-  color: #d2cddf;
+  color: #cbd5e1;
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -73,7 +73,9 @@
   width: 268px;
   pointer-events: none;
 }
-.react-flow__node-generationProgress { pointer-events: none !important; }
+.react-flow__node-generationProgress {
+  pointer-events: none !important;
+}
 .wb-generation-placeholder {
   width: min(300px, 100%);
   margin: 12px 0;

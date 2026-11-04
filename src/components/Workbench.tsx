@@ -1338,7 +1338,7 @@ export default function Workbench({
                   <time dateTime={entry.time} title={entry.time}>
                     {displayMessageTime(entry.time)}
                   </time>
-                  {!showDeletedMessages && (
+                  {user && !showDeletedMessages && (
                     <button
                       type="button"
                       className="icon-button"
@@ -1361,7 +1361,7 @@ export default function Workbench({
                       <Pencil size={15} />
                     </button>
                   )}
-                  <button
+                  {(user || showDeletedMessages) && <button
                     type="button"
                     className="icon-button"
                     disabled={entry.delivery === "pending" && chatBusy}
@@ -1376,7 +1376,7 @@ export default function Workbench({
                     ) : (
                       <Trash2 size={15} />
                     )}
-                  </button>
+                  </button>}
                 </div>
               </div>
             );
