@@ -486,7 +486,7 @@ export default function Workbench({
     const activeId = projectRef.current.id;
     setUploading(true);
     try {
-      const result = await bridge.choose(initialPath, activeId);
+      const result = await bridge.choose(initialPath);
       if (!mountedRef.current || activeId !== projectRef.current.id) return;
       if (result.ok && result.session)
         setMaterialSelection({
@@ -510,7 +510,7 @@ export default function Workbench({
     const activeId = projectRef.current.id;
     setUploading(true);
     try {
-      const result = await bridge.choose(initialPath);
+      const result = await bridge.choose(initialPath, activeId);
       if (!mountedRef.current || activeId !== projectRef.current.id) return;
       if (result.ok && result.folder) {
         patch({
