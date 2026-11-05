@@ -1,3 +1,5 @@
+import { ResourceSources } from "./ProjectResources";
+import { projectFolders, type ResourceSource } from "../projectResources";
 import { memberTaskIssue } from "../projectMembers";
 import { rememberMessage } from "../projectMemory";
 import { useProjectActivity } from "../projectActivity";
@@ -60,6 +62,7 @@ export default function CanvasAssistantPanel(props: Props) {
   const [busy, setBusy] = useState(false);
   const [startedAt, setStartedAt] = useState(0);
   const [error, setError] = useState("");
+  const [progress, setProgress] = useState("");
   const [runIds, setRunIds] = useState<string[]>([]);
   const controller = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -127,9 +130,13 @@ export default function CanvasAssistantPanel(props: Props) {
       return;
     }
     const hasImages = snapshot.nodes.some((n) => !!n.data.url);
-    const model = textModels.find(
-      (m) => !memberTaskIssue(m, hasImages ? "vision" : "chat"),
-    );
+    const model =
+      (projectFolders(project).length
+        ? textModels.find((m) => !memberTaskIssue(m, "vision"))
+        : undefined) ||
+      textModels.find(
+        (m) => !memberTaskIssue(m, hasImages ? "vision" : "chat"),
+      );
     if (!model) {
       setError(
         hasImages
@@ -150,6 +157,7 @@ export default function CanvasAssistantPanel(props: Props) {
       text: string,
       role: "user" | "assistant",
       nodeIds?: string[],
+      sourceRecords?: ResourceSource[],
     ) =>
       props.onMessage({
         id: crypto.randomUUID(),
@@ -157,6 +165,7 @@ export default function CanvasAssistantPanel(props: Props) {
         content: text,
         time: new Date().toISOString(),
         nodeIds,
+        sourceRecords,
       });
     message(content, "user", refs);
     try {
@@ -167,7 +176,15 @@ export default function CanvasAssistantPanel(props: Props) {
         history.filter((m) => !m.deletedAt),
         editing,
         abort.signal,
-        project,
+        props.getProject(),
+        setProgress,
+        (memory) =>
+          props.onProjectChange({
+            folderMemories: {
+              ...props.getProject().folderMemories,
+              [model.id]: memory,
+            },
+          }),
       );
       abort.signal.throwIfAborted();
       const applied = editing
@@ -188,7 +205,7 @@ export default function CanvasAssistantPanel(props: Props) {
       const status = editing
         ? `\n\n${ids.length ? `已修改 ${applied.changedIds.length} 个节点，新建 ${applied.createdIds.length} 个节点。可用画布撤销恢复；图片尚未生成。` : "本轮未修改画布。"}`
         : "";
-      message(reply.answer + status, "assistant", ids);
+      message(reply.answer + status, "assistant", ids, reply.sourceRecords);
     } catch (e) {
       if (!abort.signal.aborted) {
         const text = e instanceof Error ? e.message : "对话失败";
@@ -261,6 +278,7 @@ export default function CanvasAssistantPanel(props: Props) {
           <article key={m.id} className={m.role}>
             <small>{m.role === "user" ? "你" : "画布助手"}</small>
             <p>{m.content}</p>
+            <ResourceSources project={project} sources={m.sourceRecords} />
             <div
               className="canvas-message-actions"
               role="group"
@@ -322,7 +340,8 @@ export default function CanvasAssistantPanel(props: Props) {
         ))}
         {busy && (
           <p role="status">
-            正在读取引用并处理… <RequestElapsed startedAt={startedAt} />
+            {progress || "正在读取引用并处理…"}{" "}
+            <RequestElapsed startedAt={startedAt} />
           </p>
         )}
         {runIds
@@ -428,7 +447,11 @@ export default function CanvasAssistantPanel(props: Props) {
             </button>
           ) : (
             <button
-              disabled={!question.trim() || !refs.length || props.running}
+              disabled={
+                !question.trim() ||
+                (!refs.length && !projectFolders(project).length) ||
+                props.running
+              }
               onClick={() => void send()}
             >
               <Send size={14} />

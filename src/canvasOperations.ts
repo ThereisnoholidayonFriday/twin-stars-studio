@@ -1,5 +1,6 @@
 /** The shared operation catalogue. Labels describe real actions, never a generic AI button. */
 export type OperationId =
+  | "render"
   | "generate"
   | "prompt-reverse"
   | "angle-reference"
@@ -36,6 +37,7 @@ export type OperationInput = {
   kind: "image" | "text" | "mask" | "document" | "brand";
   required: boolean;
   multiple?: boolean;
+  maxItems?: number;
 };
 type ParamBase = {
   key: string;
@@ -178,6 +180,12 @@ const backgroundOptions: [string, string][] = [
 const define = (definition: OperationDefinition) => definition;
 
 export const OPERATIONS: OperationDefinition[] = [
+  define({
+    id: "render", label: "AI渲染", description: "以白模锁定机位和结构，参考场景氛围与产品材质生成成图。",
+    category: "create", inputs: [input("clay", "白模图", "image"), input("reference", "氛围参考", "image", false), { ...input("product", "产品材质参考", "image", false, true), maxItems: 4 }],
+    output: "image", params: [protect, toggle("preserveCamera", "保持白模机位与构图", true), range("materialStrength", "材质参考强度", 70, 0, 100, 1, "%")],
+    buttonLabel: "开始渲染", capabilities: ["edit"], execution: "ai", showSize: true, showResolution: true,
+  }),
   define({
     id: "image-collect",
     label: "图片收集",
@@ -325,7 +333,7 @@ export const OPERATIONS: OperationDefinition[] = [
     label: "细节修复",
     description: "根据具体缺陷修复选区，保护其他已认可内容。",
     category: "edit",
-    inputs: [source, input("mask", "修复选区", "mask", false)],
+    inputs: [source, input("product", "产品参考", "image", false), input("mask", "修复选区", "mask", false)],
     output: "image",
     params: [
       select("repairScope", "修复范围", [
@@ -356,6 +364,8 @@ export const OPERATIONS: OperationDefinition[] = [
         ["light", "高光与阴影"],
         ["complete", "综合精修"],
       ]),
+      select('category', '产品类目', [['general', '通用'], ['jewelry', '饰品'], ['metal', '五金'], ['clothing', '服饰箱包'], ['glass', '玻璃透明'], ['package', '包装'], ['plush', '毛绒玩具']]),
+      select('background', '背景', [['original', '原图背景'], ['white', '白色背景']]),
       range("strength", "精修幅度", 30, 0, 100, 1, "%"),
       protect,
     ],
@@ -370,7 +380,7 @@ export const OPERATIONS: OperationDefinition[] = [
     label: "产品合成",
     description: "把产品融合到指定底图，调整位置与接触关系。",
     category: "edit",
-    inputs: [product, input("background", "目标背景", "image")],
+    inputs: [{ ...product, multiple: true, maxItems: 8 }, input("background", "目标背景", "image")],
     output: "image",
     params: [
       range("positionX", "水平位置", 50, 0, 100, 1, "%"),
@@ -390,7 +400,7 @@ export const OPERATIONS: OperationDefinition[] = [
     label: "产品迁移",
     description: "将自己的产品迁入目标画面，继承场景布局。",
     category: "edit",
-    inputs: [product, input("target", "迁移目标画面", "image")],
+    inputs: [{ ...product, multiple: true, maxItems: 8 }, { ...input("target", "迁移目标画面", "image", true, true), maxItems: 12 }, input("mask", "迁移选区", "mask", false)],
     output: "image",
     params: [
       select("placement", "放置方式", [
@@ -413,8 +423,8 @@ export const OPERATIONS: OperationDefinition[] = [
     description: "复用参考的视觉表达，替换为自己的产品和内容。",
     category: "create",
     inputs: [
-      input("reference", "复刻参考", "image"),
-      product,
+      { ...input("reference", "版式模板", "image", true, true), maxItems: 12 },
+      { ...product, multiple: true, maxItems: 7 },
       input("copy", "替换文案", "text", false),
     ],
     output: "image",
@@ -423,6 +433,7 @@ export const OPERATIONS: OperationDefinition[] = [
       toggle("copyPalette", "参考配色", true),
       toggle("copyLighting", "参考光影", true),
       toggle("copyTypography", "参考文字层级", true),
+      select('copyMode', '文案处理', [['preserve', '保持参考文案'], ['replace', '使用输入文案']]),
       protect,
     ],
     buttonLabel: "执行视觉复刻",
@@ -491,15 +502,16 @@ export const OPERATIONS: OperationDefinition[] = [
     description: "读取图需，确认逐图策划后批量制作独立图片。",
     category: "workflow",
     inputs: [
-      input("document", "图需文档", "document"),
-      product,
+      input("document", "产品资料与图需", "document"),
+      { ...product, multiple: true, maxItems: 20 },
+      { ...input("reference", "风格参考", "image", false, true), maxItems: 20 },
       input("brand", "品牌规范", "brand", false),
     ],
     output: "plan",
     params: [
       select("workflow", "详情流程", [
         ["quick", "逐图确认快速流程"],
-        ["max", "Twin Stars Max完整流程"],
+        ["max", "完整图需分析与策划"],
       ]),
       number("count", "计划图片数量", 6, 1, 30),
       select("platform", "销售平台", [
@@ -545,7 +557,7 @@ export const OPERATIONS: OperationDefinition[] = [
     params: [
       select("method", "放大方式", [
         ["local", "本地插值（非AI增强）"],
-        ["ai", "AI超分辨率（未接入）"],
+        ["ai", "AI细节增强后放大"],
       ]),
       select("factor", "放大倍数", [
         ["2", "2倍"],
@@ -620,7 +632,7 @@ export const OPERATIONS: OperationDefinition[] = [
       select("method", "扩图方式", [
         ["transparent", "透明扩画布（本地）"],
         ["solid", "纯色扩画布（本地）"],
-        ["ai", "AI内容扩展（未接入）"],
+        ["ai", "AI内容扩展"],
       ]),
       range("expandPercent", "画布增幅", 50, 0, 200, 10, "%"),
       select("fill", "纯色背景", backgroundOptions),
@@ -739,8 +751,8 @@ export const OPERATIONS: OperationDefinition[] = [
       select("fill", "背景颜色", backgroundOptions),
     ],
     buttonLabel: "创建宫格排版",
-    capabilities: ["image"],
-    execution: "ai",
+    capabilities: [],
+    execution: "local",
     showSize: true,
     showResolution: false,
   }),
@@ -844,8 +856,8 @@ export function supportsOperationModel(
   if (!operationNeedsModel(operation.id, params)) return true;
   if (["prompt-reverse", "angle-reference"].includes(operation.id))
     return capabilities.includes("vision");
-  if (operation.id === "prompt-edit" || operation.id === "detail")
-    return capabilities.includes("text");
+  if (operation.id === "detail") return capabilities.includes("text") && capabilities.includes("vision");
+  if (operation.id === "prompt-edit") return capabilities.includes("text");
   if (operation.id === "generate") return capabilities.includes("image");
   if (operation.id === "layout" || operation.id === "grid")
     return capabilities.includes("image") || capabilities.includes("edit");

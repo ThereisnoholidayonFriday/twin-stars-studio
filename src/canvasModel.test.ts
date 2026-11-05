@@ -185,13 +185,13 @@ it("carries analysis controls, requested language and user requirements into the
 });
 it.each([
   { ...input, references: [] },
-  { ...input, references: Array(17).fill(input.references[0]) },
+  { ...input, references: Array(41).fill(input.references[0]) },
   { ...input, model: { ...input.model, status: "demo" as const } },
   { ...input, model: { ...input.model, category: "image" as const } },
   { ...input, model: { ...input.model, capabilities: ["text"] } },
   { ...input, operation: "repair" as const },
 ])(
-  "rejects invalid/unimplemented requests before contacting the provider: %#",
+  "rejects invalid requests before contacting the provider: %#",
   async (candidate) => {
     const fetcher = mock();
     const result = await requestCanvasModel(candidate, signal());

@@ -23,22 +23,41 @@ export type DesktopBridge = {
     onEvent(listener: (event: { service: string; id: string; label?: string; error?: string; projectId?: string }) => void): () => void;
   };
   web?: {
-    tool(id: string, input: Record<string, unknown>): Promise<{
-      ok: boolean; error?: string; image?: string; [key: string]: unknown;
+    tool(
+      id: string,
+      input: Record<string, unknown>,
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      image?: string;
+      [key: string]: unknown;
     }>;
     cancel(id: string): Promise<{ ok: boolean }>;
   };
   clipboard?: { writeText(text: string): Promise<{ ok: boolean }> };
   folder?: {
-    choose(initialPath?: string): Promise<{
+    choose(
+      initialPath?: string,
+      scope?: string,
+    ): Promise<{
       ok: boolean;
       cancelled?: boolean;
       error?: string;
-      folder?: { id: string; name: string; path: string };
+      folder?: import("./folderAgent").LinkedFolder;
+    }>;
+    manage?(
+      folderId: string,
+      input: Record<string, unknown>,
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      folder?: import("./folderAgent").LinkedFolder;
+      [key: string]: unknown;
     }>;
     tool(
       folderId: string,
       input: Record<string, unknown>,
+      scope?: string,
     ): Promise<{
       ok: boolean;
       error?: string;

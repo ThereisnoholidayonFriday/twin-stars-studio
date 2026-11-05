@@ -227,7 +227,8 @@ describe("available node catalogue", () => {
       "layer-separate",
       "grid",
     ] as const;
-    expect(AVAILABLE_OPERATIONS).toHaveLength(17);
+    expect(AVAILABLE_OPERATIONS).toHaveLength(18);
+    expect(isAvailableOperation("render")).toBe(true);
     for (const id of retired) {
       expect(isAvailableOperation(id)).toBe(false);
       expect(getOperation(id).id).toBe(id);

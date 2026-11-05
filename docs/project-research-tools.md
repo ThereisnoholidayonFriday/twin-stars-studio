@@ -13,3 +13,5 @@
 验证：文件工具与模型循环测试、地址边界和取消测试；独立 Electron 测试覆盖网页正文、截图、搜索，以及真实公开页面与搜索连通性。付费模型未参与测试。
 
 实现依据：[Electron webContents](https://www.electronjs.org/docs/latest/api/web-contents)、[WebRequest](https://www.electronjs.org/docs/latest/api/web-request)。
+
+项目资料库升级：入口移至项目成员栏“项目资料”，支持多目录、正文检索、增量索引和来源预览；解除关联撤销后台授权。工作台、画布与自动工作流共用读取工具。详见 project-resources.md。

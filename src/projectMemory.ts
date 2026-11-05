@@ -1,3 +1,4 @@
+import { projectFolders } from "./projectResources";
 import type { Asset, Project } from "./types";
 
 export type MemoryEntry = {
@@ -229,7 +230,17 @@ export function buildProjectContext(
       .join("\n"),
     true,
   );
-  const history = projectConversation(project);
+  const fileMessages = new Set([
+    ...project.messages
+      .filter((m) => m.sourceRecords?.length)
+      .map((m) => "workbench:" + m.id),
+    ...(project.canvasChat || [])
+      .filter((m) => m.sourceRecords?.length)
+      .map((m) => "canvas:" + m.id),
+  ]);
+  const history = projectConversation(project).filter(
+    (m) => !fileMessages.has(m.channel + ":" + m.id),
+  );
   const recent = history.slice(-12);
   const keys = terms(query);
   const relevant = history
@@ -273,7 +284,8 @@ export function buildProjectContext(
   // Fixed-size local digest, no hidden API request and no invented facts.
   for (const line of historyDigest(project).split("\n").reverse())
     add("较早用户要求摘录（可能已被后续要求替代）", line);
-  const scope = project.linkedFolder?.id || project.id;
+  // Folder notes are injected only by the reader after live source-version validation.
+  const scope = projectFolders(project).length ? undefined : project.id;
   for (const memory of Object.values(project.folderMemories || {})) {
     if (memory.folderId !== scope) continue;
     add(

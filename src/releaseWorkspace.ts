@@ -1,3 +1,4 @@
+import { projectFolders } from "./projectResources";
 import { makeProject } from "./data";
 import type { Project, StudioState } from "./types";
 
@@ -28,7 +29,7 @@ export function isUntouchedSample(project: Project) {
   if (
     !definition ||
     project.maxWorkflow ||
-    project.linkedFolder ||
+    projectFolders(project).length ||
     project.designSets?.length ||
     project.participantModelIds?.length
   )

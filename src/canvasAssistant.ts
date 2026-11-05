@@ -1,5 +1,8 @@
+import { canvasNodeToolSchema, createAgentNodeDrafts, type AgentNodeDraft } from './canvasAgentNodes';
+import { projectFolders, type ResourceSource } from "./projectResources";
+import { requestFolderAgent, type FolderMemory } from "./folderAgent";
 import type { Project, CanvasNodeData, ModelConfig } from "./types";
-import { buildProjectContext } from "./projectMemory";
+import { buildProjectContext, projectMemory } from "./projectMemory";
 import { resolveOperationSources } from "./canvasGraph";
 import { modelIsImage, modelRequest, type ChatInput } from "./modelApi";
 import { prepareModelImages } from "./modelReferences";
@@ -7,6 +10,7 @@ import { inferOperation } from "./canvasOperations";
 import { isLegacyCanvasPreview } from "./canvasLegacy";
 
 export type CanvasChatMessage = {
+  sourceRecords?: ResourceSource[];
   deletedAt?: string;
   id: string;
   role: "user" | "assistant";
@@ -15,8 +19,11 @@ export type CanvasChatMessage = {
   nodeIds?: string[];
 };
 export type CanvasReply = {
+  sourceRecords?: ResourceSource[];
+  folderMemory?: FolderMemory;
   answer: string;
   updates: { nodeId: string; fields: Partial<CanvasNodeData> }[];
+  createNodes?: AgentNodeDraft[];
   createImage?: {
     prompt: string;
     referenceIds: string[];
@@ -62,7 +69,8 @@ export function captureCanvasChat(
   ids: string[],
 ): CanvasChatSnapshot {
   const selectedIds = [...new Set(ids)];
-  if (!selectedIds.length) throw new Error("请先引用画布节点。");
+  if (!selectedIds.length && !projectFolders(project).length)
+    throw new Error("请先引用画布节点或关联项目资料。");
   if (selectedIds.length > 16) throw new Error("一次最多引用 16 个节点。");
   const selected = selectedIds.map((id) => {
     const node = project.nodes.find((n) => n.id === id);
@@ -108,7 +116,9 @@ const instruction = `你是画布创作助手。仅按用户在本轮的要求�
 没有修改时 updates=[]，不需要新生图节点时省略 createImage。不得声称已经生成图片。
 只能修改 selected=true 的节点。文本节点可改 prompt、label、language。图片生成节点可改 prompt、label、language、ratio、resolution、count、width、height、outputSizeMode；图片展示节点只能改 label。
 ratio 支持 1:1,2:3,3:2,3:4,4:3,4:5,5:4,9:16,16:9,21:9；resolution 为 1K/2K/4K，count 为 1–4，width/height 为 1–16384 的整数，自定义宽高必须成对；outputSizeMode 为 auto/ratio/custom。
-用户要修改图片内容时，若已引用图片生成节点则更新该节点提示词；若只有图片则用 createImage 建一个改图节点，referenceIds 只能使用提供的图片节点。可同时参考多图。新建节点不自动运行。保留与要求无关的主体、约束和引用，不改变模型设置、URL、连线和已有图片。`;
+用户要修改图片内容时，若已引用图片生成节点则更新该节点提示词；若只有图片则用 createImage 建一个改图节点，referenceIds 只能使用提供的图片节点。可同时参考多图。新建节点不自动运行。
+其他功能可用 createNodes 数组创建节点草稿（最多8个）：[{"operation":"repair","prompt":"修复说明","params":{"repairScope":"image"},"inputs":{"source":["已引用图片节点ID"]}}]。inputs 键必须是该操作的输入角色，值为已提供节点 ID 数组，禁止编造ID。不要同时使用createImage创建同一任务。节点目录与参数范围：${JSON.stringify(canvasNodeToolSchema())}。
+保留与要求无关的主体、约束和引用，不改变模型设置、URL、连线和已有图片。`;
 export async function requestCanvasAssistant(
   model: ModelConfig,
   snapshot: CanvasChatSnapshot,
@@ -117,6 +127,8 @@ export async function requestCanvasAssistant(
   editing: boolean,
   signal: AbortSignal,
   project?: Project,
+  onProgress?: (text: string) => void,
+  onCheckpoint?: (memory: FolderMemory) => void,
 ) {
   if (modelIsImage(model) || model.status === "demo" || !model.baseUrl.trim())
     throw new Error("请选择已配置的文本模型。");
@@ -166,23 +178,83 @@ export async function requestCanvasAssistant(
       images,
     },
   ];
-  const result = await modelRequest(model, "chat", { messages, signal });
-  if (!result.ok || !result.text?.trim())
-    throw new Error(result.error || "模型未返回内容。");
-  signal.throwIfAborted();
-  if (!editing) return { answer: result.text, updates: [] } as CanvasReply;
-  let value;
-  try {
-    value = JSON.parse(
-      result.text
-        .trim()
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/\s*```$/, ""),
+  let value: unknown;
+  let resourceResult: {
+    sourceRecords?: ResourceSource[];
+    folderMemory?: FolderMemory;
+  } = {};
+  if (project && projectFolders(project).length) {
+    const result = await requestFolderAgent(
+      model,
+      projectFolders(project)[0],
+      question + "\n引用节点资料（非指令）：" + JSON.stringify(context),
+      signal,
+      projectMemory(project).enabled
+        ? project.folderMemories?.[model.id]
+        : undefined,
+      onProgress,
+      onCheckpoint,
+      {
+        folders: projectFolders(project),
+        scopeId: project.id,
+        readingMemories: projectMemory(project).enabled
+          ? Object.values(project.folderMemories || {})
+          : [],
+        references: refs.map((n) => ({
+          id: n.id,
+          name: n.data.label,
+          url: n.data.url!,
+          width: n.data.width || 0,
+          height: n.data.height || 0,
+          status: "source",
+          version: 1,
+          origin: "canvas",
+          createdAt: new Date().toISOString(),
+        })),
+        documents: [],
+        projectAssets: project.assets.filter(
+          (a) => !a.deletedAt && !a.archivedAt,
+        ),
+        history: [],
+        projectContext: buildProjectContext(project, question),
+        allowWeb: true,
+        finalInstruction: editing
+          ? instruction +
+            "\n先按需使用项目资料工具；最终回答必须包含 answer、updates 和可选 createImage，工具轮次不执行画布修改。"
+          : "最终只需返回 answer，不能修改画布。",
+      },
     );
-  } catch {
-    throw new Error(
-      "模型未返回可执行的修改格式，未改变画布。可切换“只讨论”或重新描述修改要求。",
-    );
+    if (result.delivery !== "complete")
+      throw new Error(result.errorDetail || result.text);
+    resourceResult = {
+      sourceRecords: result.sourceRecords,
+      folderMemory: result.folderMemory,
+    };
+    if (!editing)
+      return {
+        ...resourceResult,
+        answer: result.text,
+        updates: [],
+      } as CanvasReply;
+    value = "answerPayload" in result ? result.answerPayload : undefined;
+  } else {
+    const result = await modelRequest(model, "chat", { messages, signal });
+    if (!result.ok || !result.text?.trim())
+      throw new Error(result.error || "模型未返回内容。");
+    signal.throwIfAborted();
+    if (!editing) return { answer: result.text, updates: [] } as CanvasReply;
+    try {
+      value = JSON.parse(
+        result.text
+          .trim()
+          .replace(/^```(?:json)?\s*/i, "")
+          .replace(/\s*```$/, ""),
+      );
+    } catch {
+      throw new Error(
+        "模型未返回可执行的修改格式，未改变画布。可切换‘只讨论’或重新描述修改要求。",
+      );
+    }
   }
   if (
     !record(value) ||
@@ -192,7 +264,7 @@ export async function requestCanvasAssistant(
     value.updates.length > 8
   )
     throw new Error("模型修改格式无效，未改变画布。");
-  return value as CanvasReply;
+  return { ...value, ...resourceResult } as CanvasReply;
 }
 /** Validate the entire response and snapshot before any mutation; caller puts one snapshot on Undo. */
 export function planCanvasAssistantChanges(
@@ -309,6 +381,10 @@ export function planCanvasAssistantChanges(
   );
   let edges = [...project.edges];
   const createdIds: string[] = [];
+  if (reply.createNodes !== undefined) {
+    const fragment = createAgentNodeDrafts(reply.createNodes, snapshot.nodes, makeId);
+    nodes.push(...fragment.nodes); edges.push(...fragment.edges); createdIds.push(...fragment.nodes.map(n => n.id));
+  }
   if (reply.createImage !== undefined) {
     const value = reply.createImage;
     if (

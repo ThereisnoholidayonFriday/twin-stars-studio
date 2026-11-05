@@ -18,3 +18,5 @@ resources/runtime/
 resources/ocr/
 resources/**/__pycache__/
 resources/**/*.pyc
+
+resources/semantic-model/

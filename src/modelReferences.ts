@@ -3,8 +3,8 @@ export async function prepareModelImages(
   references: { url: string; name: string }[],
   signal: AbortSignal,
 ) {
-  if (references.length > 16)
-    throw new Error("一次最多引用 16 张图片，请减少连接图片后重试。");
+  if (references.length > 40)
+    throw new Error("一次最多引用 40 张图片，请减少连接图片后重试。");
   signal.throwIfAborted();
   return Promise.all(
     references.map(async (asset) => {

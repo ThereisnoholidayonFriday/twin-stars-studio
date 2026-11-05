@@ -1,5 +1,6 @@
 import type { ModelConfig, Project } from './types';
 import { prepareModelImages } from './modelReferences';
+import { projectFolders } from './projectResources';
 export const MAX_SKILL = { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' };
 export async function prepareSkillProject(project: Project): Promise<Project> {
   const assets = [];
@@ -33,7 +34,7 @@ export async function requestPreparedChat(model: ModelConfig, project: Project, 
     const source: string[] = [];
     for (let i = 0; i < references.length; i += 16) source.push(...await prepareModelImages(references.slice(i, i + 16), signal));
     signal.throwIfAborted();
-    const data = await studioCall('chat', { id: requestId, model, models, prompt, userRequest, mode, folder: project.linkedFolder, images: references.map((image, i) => ({ name: image.name, source: source[i] })), documents, history, skillBinding: project.skillBinding });
+    const data = await studioCall('chat', { id: requestId, model, models, prompt, userRequest, mode, folders: projectFolders(project), images: references.map((image, i) => ({ name: image.name, source: source[i] })), documents, history, skillBinding: project.skillBinding });
     signal.throwIfAborted();
     return { action: 'chat' as const, assets: [], delivery: 'complete' as const, text: data.text, awaitingInput: !!data.awaitingInput, latencyMs: performance.now() - started };
   } catch (e) { return { action: 'chat' as const, assets: [], delivery: 'failed' as const, text: signal.aborted ? '已停止，阅读记录已保留。' : (e as Error).message, latencyMs: performance.now() - started }; }

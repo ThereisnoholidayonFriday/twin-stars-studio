@@ -126,7 +126,7 @@ export function createProjectCopy(
   const copy = structuredClone(source);
   delete copy.maxWorkflow;
   delete copy.skillRunId;
-  if (mode === 'canvas') delete copy.skillBinding;
+  if (mode === "canvas") delete copy.skillBinding;
   delete copy.archivedAt;
   delete copy.deletedAt;
   delete copy.autoRunPaused;
@@ -134,6 +134,8 @@ export function createProjectCopy(
   if (copy.memory)
     copy.memory.entries = copy.memory.entries.filter((e) => !e.source);
   delete copy.folderMemories;
+  delete copy.linkedFolders;
+  delete copy.linkedFolder;
   delete copy.canvasChat;
   const assetIds = new Map(copy.assets.map((a) => [a.id, id("asset")]));
   copy.assets = copy.assets.map((asset) => ({

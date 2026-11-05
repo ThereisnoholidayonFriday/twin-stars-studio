@@ -3,7 +3,7 @@ import type { Asset, CanvasNodeData } from "./types";
 import { isLegacyCanvasPreview } from "./canvasLegacy";
 
 type StudioNode = Node<CanvasNodeData>;
-type Inputs = { imageNodes: StudioNode[]; pendingSources: StudioNode[] };
+type Inputs = { imageNodes: StudioNode[]; pendingSources: StudioNode[]; resolved?: { ports: Record<string, StudioNode[]> } };
 type Preview = { id: string; url: unknown; label: string; assetId: unknown };
 type Options = {
   nodes: StudioNode[];
@@ -95,6 +95,9 @@ export function createCanvasRenderer() {
           showActions,
           waitingForInput: inputs.pendingSources.length > 0,
           inputPreviews: previews,
+          inputPortCounts: JSON.stringify(Object.fromEntries(Object.entries(inputs.resolved?.ports || {}).map(([key, cards]) => [key, cards.length]))),
+          inputPortIds: JSON.stringify(Object.fromEntries(Object.entries(inputs.resolved?.ports || {}).map(([key, cards]) => [key, cards.map(n => n.id)]))),
+          inputPortLabels: JSON.stringify(Object.fromEntries(Object.entries(inputs.resolved?.ports || {}).map(([key, cards]) => [key, cards.map(n => n.data.label).join('、')]))),
           ...(node.data.kind === "group"
             ? { imageCount: options.groupImages(node).length }
             : {}),

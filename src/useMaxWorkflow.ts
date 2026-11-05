@@ -1,3 +1,4 @@
+import { projectFolders } from "./projectResources";
 import { projectMemberModels } from "./projectMembers";
 import { isActiveItem } from "./lifecycle";
 import { useProjectActivity } from "./projectActivity";
@@ -96,7 +97,7 @@ export function useMaxWorkflow(
             !["paused", "failed", "complete"].includes(
               p.maxWorkflow?.status || "",
             ) &&
-            (p.linkedFolder ||
+            (projectFolders(p).length ||
               maxSourceAssets(p).length ||
               p.documents.some((d) => d.status === "parsed")),
         );

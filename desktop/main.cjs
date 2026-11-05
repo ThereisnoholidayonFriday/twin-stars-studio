@@ -27,10 +27,10 @@ const smokeRoot = smokeArg
   ? path.resolve(smokeArg.slice("--smoke-output=".length))
   : path.join(app.getPath("temp"), "twin-stars-smoke");
 const skillBeta = app.getVersion().includes('-beta');
-app.setName(skillBeta ? 'Twin Stars Studio Beta' : "Twin Stars Studio");
+app.setName(skillBeta ? 'Twin Stars Studio Beta' : 'Twin Stars Studio');
 const profilePath = smoke
   ? path.join(smokeRoot, "profile")
-  : path.join(app.getPath("appData"), skillBeta ? 'Twin Stars Studio Beta' : "Twin Stars Studio");
+  : path.join(app.getPath('appData'), skillBeta ? 'Twin Stars Studio Beta' : 'Twin Stars Studio');
 require("node:fs").mkdirSync(profilePath, { recursive: true });
 app.setPath("userData", profilePath);
 protocol.registerSchemesAsPrivileged([
@@ -261,10 +261,13 @@ else {
             return { ok: false, error: error.message || "网页读取失败" };
           }
         });
-      const folderReader = require("./folder-reader.cjs").createFolderReader(
+      const folderReader = require("./folder-service.cjs").createFolderService(
         profilePath,
       );
-      for (const action of ["choose", "tool"])
+      app.on("before-quit", () => {
+        void folderReader.close();
+      });
+      for (const action of ["choose", "tool", "manage"])
         ipcMain.handle(`studio:folder:${action}`, async (event, value) => {
           if (
             event.sender !== mainWindow.webContents ||
@@ -276,11 +279,21 @@ else {
             if (action === "tool")
               return {
                 ok: true,
-                ...(await folderReader.tool(value?.folderId, value?.input)),
+                ...(await folderReader.tool(
+                  value?.folderId,
+                  value?.input,
+                  value?.scope,
+                )),
+              };
+            if (action === "manage")
+              return {
+                ok: true,
+                ...(await folderReader.manage(value?.folderId, value?.input)),
               };
             let selected =
-              typeof value === "string" && path.isAbsolute(value)
-                ? value
+              typeof (value?.initialPath ?? value) === "string" &&
+              path.isAbsolute(value?.initialPath ?? value)
+                ? (value?.initialPath ?? value)
                 : undefined;
             if (smoke) selected = path.join(smokeRoot, "material-fixture");
             if (!selected) {
@@ -292,7 +305,10 @@ else {
                 return { ok: false, cancelled: true };
               selected = choice.filePaths[0];
             }
-            return { ok: true, folder: await folderReader.grant(selected) };
+            return {
+              ok: true,
+              folder: await folderReader.grant(selected, value?.scope),
+            };
           } catch (error) {
             return { ok: false, error: error.message || "文件夹读取失败" };
           }
@@ -332,6 +348,10 @@ else {
               })
                 .png()
                 .toFile(path.join(fixtureRoot, "reading.png"));
+              await fs.writeFile(
+                path.join(fixtureRoot, "document.pdf"),
+                require("./document-fixture.cjs").pdfFixture({ scan: true }),
+              );
               return { ok: true, ...(await materials.scan(fixtureRoot)) };
             }
             if (choosingMaterials)
@@ -571,6 +591,8 @@ else {
             !!report.materialBridgeAvailable &&
             !!report.materialUiPassed &&
             !!report.folderReadBridgeAvailable &&
+            !!report.documentReadBridgeAvailable &&
+            !!report.semanticReadBridgeAvailable &&
             !!report.folderLinkUiPassed &&
             report.buttons > 10;
           await finishSmoke(
@@ -589,6 +611,8 @@ else {
               materialBridgeAvailable: !!report.materialBridgeAvailable,
               materialUiPassed: !!report.materialUiPassed,
               folderReadBridgeAvailable: !!report.folderReadBridgeAvailable,
+              documentReadBridgeAvailable: !!report.documentReadBridgeAvailable,
+              semanticReadBridgeAvailable: !!report.semanticReadBridgeAvailable,
               folderLinkUiPassed: !!report.folderLinkUiPassed,
               materialUiError: report.materialUiError || "",
               credentialsRecoveredAfterRestart:

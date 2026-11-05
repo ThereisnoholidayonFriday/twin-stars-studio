@@ -77,7 +77,7 @@ app
     await evaluate(`(async()=>{
     const {initialState,makeProject}=await import('/src/data.ts'),{saveWorkspace}=await import('/src/storage.ts');
     const s=initialState(),p=makeProject('灯具视觉项目','set'),c=makeProject('独立画布项目','quick');
-    p.id='memory';p.mode='workbench';p.autoRunPaused=true;p.participantModelIds=['text'];delete p.skillBinding;
+    p.id='memory';p.mode='workbench';p.autoRunPaused=true;p.participantModelIds=['text'];
     p.messages=[{id:'source',role:'user',text:'产品灯珠排列不可改变',time:new Date().toISOString()}];
     c.id='canvas-memory';c.mode='canvas';c.autoRunPaused=true;c.participantModelIds=['text'];
     s.projects=[p,c];s.models=[{id:'text',name:'设计助理',provider:'test',protocol:'openai',baseUrl:'https://example.invalid/v1',modelId:'text',category:'reasoning',capabilities:['text'],status:'unverified',concurrency:1}];s.personas=[];s.view='workbench';s.activeMode='workbench';s.activeProjectId=p.id;

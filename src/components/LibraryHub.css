@@ -81,8 +81,8 @@
   border: 1px solid #e5e5e5;
   background: #fff;
   border-radius: 10px;
-  overflow: hidden;
-  cursor: pointer;
+  overflow: visible;
+  position: relative;
 }
 .library-project-card:hover {
   border-color: #999;
@@ -106,6 +106,10 @@
   color: #777;
 }
 .library-project-cover {
+  border: 0;
+  border-radius: 10px 10px 0 0;
+  padding: 0;
+  cursor: pointer;
   height: 150px;
   flex: 0 0 150px;
   overflow: hidden;
@@ -114,6 +118,21 @@
   display: grid;
   place-items: center;
   color: #aaa;
+}
+.library-project-cover:disabled { cursor: default; opacity: .65; }
+.library-project-name-row { display: flex; align-items: center; gap: 6px; margin: 0 12px 0 16px; min-width: 0; }
+.library-project-name { border: 0; background: transparent; padding: 0; color: inherit; text-align: left; font: inherit; }
+.library-project-name-row .library-project-name { font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-project-card:has(.lifecycle-menu[open]) { z-index: 3; }
+.library-open-project { align-self: flex-start; margin: 4px 16px 0; }
+.library-hub .asset-library-card { overflow: visible; position: relative; }
+.library-hub .asset-library-card:has(.lifecycle-menu[open]) { z-index: 3; }
+.library-hub .asset-library-image { overflow: hidden; border-radius: 10px 10px 0 0; }
+@media (hover: hover) and (pointer: fine) {
+  .library-project-name-row .lifecycle-menu > summary { opacity: 0; transition: opacity 120ms ease; }
+  .library-project-card:hover .lifecycle-menu > summary,
+  .library-project-card:focus-within .lifecycle-menu > summary,
+  .library-project-card .lifecycle-menu[open] > summary { opacity: 1; }
 }
 .library-project-cover img {
   height: 150px;

@@ -80,6 +80,8 @@ import {
 import { projectSets } from "../designSets";
 import { formatLatency, type ChatInput } from "../modelApi";
 import { requestWorkbenchModel, workbenchModelAction } from "../workbenchModel";
+import { projectFolders } from "../projectResources";
+import { ResourceSources } from "./ProjectResources";
 import ModelCallDetails from "./ModelCallDetails";
 import ImageGenerationProgress from "./ImageGenerationProgress";
 import RequestElapsed from "./RequestElapsed";
@@ -484,7 +486,7 @@ export default function Workbench({
     const activeId = projectRef.current.id;
     setUploading(true);
     try {
-      const result = await bridge.choose(initialPath);
+      const result = await bridge.choose(initialPath, activeId);
       if (!mountedRef.current || activeId !== projectRef.current.id) return;
       if (result.ok && result.session)
         setMaterialSelection({
@@ -511,13 +513,18 @@ export default function Workbench({
       const result = await bridge.choose(initialPath);
       if (!mountedRef.current || activeId !== projectRef.current.id) return;
       if (result.ok && result.folder) {
-        patch({ linkedFolder: result.folder, folderMemories: {} });
-        if (window.studioDesktop?.services)
-          void studioCall("materials.prepare", {
-            folderId: result.folder.id,
-          }).catch((e) => onNotify(e.message));
+        patch({
+          linkedFolders: [
+            ...projectFolders(projectRef.current).filter(
+              (f) => f.id !== result.folder!.id,
+            ),
+            result.folder,
+          ],
+          linkedFolder: undefined,
+          folderMemories: {},
+        });
         addMessage(
-          `已关联「${result.folder.name}」。软件正在本机解析；发送任务后分批分析全部支持资料，并显示未完成项。`,
+          `已关联「${result.folder.name}」，可直接提问，助手会按需读取文件。`,
           "system",
         );
         return true;
@@ -708,7 +715,7 @@ export default function Workbench({
       return;
     }
     try {
-      if (!window.studioDesktop?.services) materialContext(referenceDocuments);
+      if (!window.studioDesktop?.services || !projectRef.current.skillBinding) materialContext(referenceDocuments);
     } catch (cause) {
       onNotify((cause as Error).message);
       return;
@@ -890,7 +897,7 @@ export default function Workbench({
           taskPrompt = prepared.text;
         }
         const result =
-          window.studioDesktop?.services &&
+          window.studioDesktop?.services && active.skillBinding &&
           workbenchModelAction(model) === "chat"
             ? await requestPreparedChat(
                 model,
@@ -904,71 +911,71 @@ export default function Workbench({
                 reportProgress,
                 text,
               )
-            : (active.linkedFolder ||
-                  window.studioDesktop?.folder ||
-                  window.studioDesktop?.web) &&
-                workbenchModelAction(model) === "chat"
-              ? await requestFolderAgent(
-                  model,
-                  active.linkedFolder,
-                  taskPrompt,
-                  controller.signal,
-                  projectMemory(active).enabled ? projectRef.current.folderMemories?.[model.id] : undefined,
-                  reportProgress,
-                  (memory) => {
-                    if (
-                      mountedRef.current &&
-                      projectRef.current.id === active.id
-                    )
-                      patch({
-                        folderMemories: {
-                          ...projectRef.current.folderMemories,
-                          [model.id]: memory,
-                        },
-                      });
-                  },
-                  {
-                    references,
-                    documents: referenceDocuments,
-                    projectAssets: activeAssets(active),
-                    history: [],
-                    projectContext: buildProjectContext(active, taskPrompt),
-                    scopeId: active.id,
-                    allowWeb: true,
-                    identity: `你的项目身份：${actor.name}，职责：${actor.role}。${persona?.tone || ""}`,
-                  },
-                )
-              : await requestWorkbenchModel(
-                  model,
-                  taskPrompt,
-                  messages,
-                  controller.signal,
+            :           (projectFolders(active).length ||
+            window.studioDesktop?.folder ||
+            window.studioDesktop?.web) &&
+          workbenchModelAction(model) === "chat"
+            ? await requestFolderAgent(
+                model,
+                projectFolders(active)[0],
+                taskPrompt,
+                controller.signal,
+                projectMemory(active).enabled
+                  ? projectRef.current.folderMemories?.[model.id]
+                  : undefined,
+                reportProgress,
+                (memory) => {
+                  if (mountedRef.current && projectRef.current.id === active.id)
+                    patch({
+                      folderMemories: {
+                        ...projectRef.current.folderMemories,
+                        [model.id]: memory,
+                      },
+                    });
+                },
+                {
                   references,
-                  active.skillBinding && active.skillBinding.id !== 'twin-stars-agent-max' ? [] : referenceDocuments,
-                  (progress) => {
-                    if (
-                      mountedRef.current &&
-                      projectRef.current.id === active.id
-                    )
-                      patch({
-                        messages: projectRef.current.messages.map((message) =>
-                          message.id === responses[index].id
-                            ? { ...message, text: progress }
-                            : message,
-                        ),
-                      });
-                  },
-                  (progress) => {
-                    if (
-                      !controller.signal.aborted &&
-                      mountedRef.current &&
-                      projectRef.current.id === active.id
-                    )
-                      setGenerationProgress(imageProgressKey, progress);
-                  },
-                  generationSettings.enabled ? generationSettings : undefined,
-                  active,
-                );
+                  documents: referenceDocuments,
+                  projectAssets: activeAssets(active),
+                  history: [],
+                  projectContext: buildProjectContext(active, taskPrompt),
+                  scopeId: active.id,
+                  folders: projectFolders(active),
+                  readingMemories: projectMemory(active).enabled
+                    ? Object.values(projectRef.current.folderMemories || {})
+                    : [],
+                  allowWeb: true,
+                  identity: `你的项目身份：${actor.name}，职责：${actor.role}。${persona?.tone || ""}`,
+                },
+              )
+            : await requestWorkbenchModel(
+                model,
+                taskPrompt,
+                messages,
+                controller.signal,
+                references,
+                active.skillBinding ? [] : referenceDocuments,
+                (progress) => {
+                  if (mountedRef.current && projectRef.current.id === active.id)
+                    patch({
+                      messages: projectRef.current.messages.map((message) =>
+                        message.id === responses[index].id
+                          ? { ...message, text: progress }
+                          : message,
+                      ),
+                    });
+                },
+                (progress) => {
+                  if (
+                    !controller.signal.aborted &&
+                    mountedRef.current &&
+                    projectRef.current.id === active.id
+                  )
+                    setGenerationProgress(imageProgressKey, progress);
+                },
+                generationSettings.enabled ? generationSettings : undefined,
+                active,
+              );
         if (result.delivery !== "complete") dependencyFailed = true;
         else if (result.action === "chat") priorAnalysis += `\n${result.text}`;
         if (result.action === "image")
@@ -988,6 +995,10 @@ export default function Workbench({
               ? {
                   ...m,
                   text: result.text,
+                  sourceRecords:
+                    "sourceRecords" in result
+                      ? result.sourceRecords
+                      : undefined,
                   action: result.action,
                   assetIds: result.assets.map((asset) => asset.id),
                   delivery: result.delivery,
@@ -1172,9 +1183,6 @@ export default function Workbench({
           </div>
         )}
         <div className="wb-chat-top">
-          <div className="wb-chat-topic">
-            <strong>{project.name}</strong>
-          </div>
           <div className="wb-project-actions">
             <button onClick={() => go("intake")}>
               <FolderOpen size={14} />
@@ -1232,9 +1240,7 @@ export default function Workbench({
           )}
         </div>
         <div className="wb-chat-messages">
-          {project.skillBinding?.id === "twin-stars-agent-max" && (
-            <SkillRunPanel project={project} models={models} onChange={patch} />
-          )}
+          {project.skillBinding?.id === "twin-stars-agent-max" && <SkillRunPanel project={project} models={models} onChange={patch} />}
           {!project.messages.length && (
             <div className="wb-empty-chat">
               <h1>从这里开始设计</h1>
@@ -1331,6 +1337,10 @@ export default function Workbench({
                     <div>{failureDetail}</div>
                   </details>
                 )}
+                <ResourceSources
+                  project={project}
+                  sources={entry.sourceRecords}
+                />
                 <ModelCallDetails
                   details={entry.callDetails}
                   prompt={entry.requestPrompt}
@@ -1633,67 +1643,6 @@ export default function Workbench({
                 )}
               </button>
             </div>
-            <div className="wb-composer-header">
-              {!project.linkedFolder && (
-                <button
-                  type="button"
-                  className="wb-link-folder"
-                  disabled={chatBusy || uploading}
-                  onClick={() => void linkFolder()}
-                  title="选择一次文件夹，助手按需查找、读取文档和图片，无需逐个上传"
-                >
-                  <FolderOpen size={14} />
-                  关联文件夹
-                </button>
-              )}
-              {project.linkedFolder && (
-                <details className="wb-folder-chip" aria-label="关联文件夹">
-                  <summary title={project.linkedFolder.path}>
-                    <FolderOpen size={14} />
-                    <span className="wb-folder-name">
-                      {project.linkedFolder.name}
-                    </span>
-                    <ChevronDown size={12} />
-                  </summary>
-                  <div className="wb-folder-details">
-                    <div className="wb-folder-path">
-                      {project.linkedFolder.path}
-                    </div>
-                    <div className="wb-folder-actions">
-                      <button
-                        disabled={chatBusy || uploading}
-                        onClick={() => void linkFolder()}
-                      >
-                        更换文件夹
-                      </button>
-                      <button
-                        disabled={chatBusy || uploading}
-                        onClick={() =>
-                          patch({
-                            linkedFolder: undefined,
-                            folderMemories: undefined,
-                          })
-                        }
-                      >
-                        断开
-                      </button>
-                    </div>
-                    <details>
-                      <summary>读取记录</summary>
-                      {[
-                        ...new Set(
-                          Object.values(project.folderMemories || {}).flatMap(
-                            (memory) => memory.sources,
-                          ),
-                        ),
-                      ].map((source) => (
-                        <div key={source}>{source}</div>
-                      ))}
-                    </details>
-                  </div>
-                </details>
-              )}
-            </div>
             {referencePickerOpen && (
               <div
                 className="wb-reference-picker"
@@ -1749,7 +1698,8 @@ export default function Workbench({
                 ))}
               </div>
             )}
-            {(!project.linkedFolder || referenceDocuments.length > 0) &&
+            {(!projectFolders(project).length ||
+              referenceDocuments.length > 0) &&
               project.documents.some((document) =>
                 document.content?.trim(),
               ) && (

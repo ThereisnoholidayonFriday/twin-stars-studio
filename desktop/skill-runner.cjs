@@ -58,8 +58,8 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
   async function intake(job) {
     await mark(job, '完整读取项目资料');
     const notes = [], evidenceImages = [], coverage = [];
-    if (job.input.linkedFolder) {
-      const readout = await materials.analyze(job.input.linkedFolder.id, job.models.filter(m => [job.settings.analysisModelId, job.settings.visionModelId].includes(m.id)).map(m => [m.id, m.baseUrl, m.modelId, m.protocol]), async fragment => {
+    for (const folder of job.input.linkedFolders?.length ? job.input.linkedFolders : job.input.linkedFolder ? [job.input.linkedFolder] : []) {
+      const readout = await materials.analyze(folder.id, job.models.filter(m => [job.settings.analysisModelId, job.settings.visionModelId].includes(m.id)).map(m => [m.id, m.baseUrl, m.modelId, m.protocol]), async fragment => {
         check(job);
         if (fragment.kind === 'image') {
           const image = fragment.image;
@@ -74,7 +74,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
       notes.push(...readout.notes); coverage.push(...readout.coverage);
       if (readout.warnings?.length) coverage.push({ file: '文件夹扫描', status: 'partial', warnings: readout.warnings });
       // Cached observations still need their actual source images staged for generation.
-      const manifest = await materials.status(job.input.linkedFolder.id);
+      const manifest = await materials.status(folder.id);
       for (const file of manifest.files) for (let i = 0; i < (file.fragments || 0); i++) {
         check(job); const fragment = await materials.fragment(manifest.id, file.id, i);
         if (fragment.kind !== 'image') continue;

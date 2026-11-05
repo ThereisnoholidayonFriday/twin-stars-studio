@@ -1,4 +1,4 @@
-import type { Asset, SharedAsset, StudioState } from "./types";
+import type { Asset, Project, SharedAsset, StudioState } from "./types";
 import {
   isActiveItem,
   lifecyclePatch,
@@ -106,4 +106,30 @@ export function addSharedAssets(
   assets: SharedAsset[],
 ): StudioState {
   return { ...state, sharedAssets: [...(state.sharedAssets || []), ...assets] };
+}
+
+export function renameSharedAsset(state: StudioState, id: string, name: string): StudioState {
+  const trimmed = name.trim().slice(0, 120);
+  if (!trimmed) return state;
+  return { ...state, sharedAssets: (state.sharedAssets || []).map(a =>
+    a.id === id && !a.deletedAt ? { ...a, name: trimmed } : a) };
+}
+
+export function renameProjectAsset(project: Project, id: string, name: string): Project {
+  const trimmed = name.trim().slice(0, 120);
+  if (!trimmed || project.deletedAt || !project.assets.some(a => a.id === id && !a.deletedAt)) return project;
+  return { ...project, updatedAt: now(),
+    assets: project.assets.map(a => a.id === id ? { ...a, name: trimmed } : a),
+    nodes: project.nodes.map(n => n.data.assetId === id ? { ...n, data: { ...n.data, label: trimmed } } : n),
+  };
+}
+
+export function saveSharedAssetVersion(state: StudioState, sourceId: string, edited: Asset): StudioState {
+  const source = state.sharedAssets?.find(a => a.id === sourceId && isActiveItem(a));
+  if (!source || (state.sharedAssets || []).some(a => a.id === edited.id)) return state;
+  const version: SharedAsset = { ...edited, parentId: source.id, version: source.version + 1,
+    archivedAt: undefined, deletedAt: undefined,
+    sourceProjectId: source.sourceProjectId, sourceProjectName: source.sourceProjectName,
+    sourceAssetId: source.sourceAssetId, layers: edited.layers ? structuredClone(edited.layers) : undefined };
+  return { ...state, sharedAssets: [...(state.sharedAssets || []), version] };
 }

@@ -105,6 +105,7 @@ type EditSnapshot = { layers: EditorLayer[]; width: number; height: number };
 
 export default function ImageEditor({
   asset,
+  destination = "project",
   onSave,
   onClose,
   onNotify,
@@ -1132,7 +1133,7 @@ export default function ImageEditor({
             </div>
             <div className="editor-save-note">
               <span />
-              保存后作为 v{asset.version + 1} 返回项目，审核状态重置为待检查。
+              {destination === "shared" ? `保存为资产库新版本 v${asset.version + 1}，原图及项目副本保留。` : `保存后作为 v${asset.version + 1} 返回项目，审核状态重置为待检查。`}
             </div>
           </aside>
         </div>

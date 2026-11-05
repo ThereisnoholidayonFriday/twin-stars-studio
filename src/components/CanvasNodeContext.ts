@@ -17,8 +17,8 @@ export const NodeContext = createContext<{
   savingImages?: string[];
   configure?: (id: string) => void;
   patch?: (id: string, data: Partial<CanvasNodeData>) => void;
-  importForNode?: (id: string, files: File[]) => void;
-  chooseReferences?: (id: string) => void;
+  importForNode?: (id: string, files: File[], role?: string) => void;
+  chooseReferences?: (id: string, role?: string) => void;
   removeReference?: (id: string, referenceId: string) => void;
   translate?: (id: string, language: string) => void;
   detail?: () => void;

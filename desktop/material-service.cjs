@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { parseMaterial, supported } = require('./local-materials.cjs');
 const { hash, id, within, atomic, read } = require('./service-storage.cjs');
-const PARSER_VERSION = 'studio-materials-2';
+const PARSER_VERSION = 'studio-materials-3';
 function createMaterialService(profile, folders, notify = () => {}) {
   const base = path.join(profile, 'material-tasks'), running = new Map(), stopped = new Set();
   const manifestPath = key => path.join(base, id(key), 'manifest.json');

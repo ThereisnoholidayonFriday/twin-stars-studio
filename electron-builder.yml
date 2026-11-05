@@ -9,13 +9,19 @@ electronDist: node_modules/electron/dist
 directories:
   output: release
 extraResources:
+  - from: docs/semantic-model-license.txt
+    to: semantic-model/LICENSE.txt
+  - from: resources/semantic-model
+    to: semantic-model
   - from: resources
     to: studio-resources
     filter:
       - '**/*'
       - '!**/__pycache__/**'
       - '!**/*.pyc'
+      - '!semantic-model/**'
 asarUnpack:
+  - '**/onnxruntime-node/**'
   - '**/tesseract.js*/**'
   - '**/tesseract.js-core*/**'
   - '**/@napi-rs/**'

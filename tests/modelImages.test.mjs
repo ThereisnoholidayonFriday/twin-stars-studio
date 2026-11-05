@@ -182,7 +182,7 @@ it("resolves generated image URLs without exposing model keys or following redir
 it("rejects invalid, oversized, too many or credentialed references before contacting a model", async () => {
   for (const values of [
     ["data:image/png;base64,SGVsbG8="],
-    Array(17).fill(image),
+    Array(41).fill(image),
     ["data:image/png;base64," + "A".repeat(12 * 1024 * 1024)],
   ])
     expect(() => parseImages(values)).toThrow();
@@ -328,10 +328,10 @@ it("accepts sixteen references across messages and rejects seventeen before any 
   expect(result.messages.flatMap((m) => m.images)).toHaveLength(16);
   await expect(
     resolveReferenceImages(
-      { images: Array(17).fill("https://images.example/ref.png") },
+      { images: Array(41).fill("https://images.example/ref.png") },
       fetcher,
     ),
-  ).rejects.toThrow("16 张");
+  ).rejects.toThrow("40 张");
   expect(fetcher).not.toHaveBeenCalled();
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   FolderOpen,
@@ -11,7 +11,7 @@ import type { Asset, SharedAsset, StudioState } from "../types";
 import {
   addSharedAssets,
   manageSharedAsset,
-  reuseAsset,
+  reuseAsset, renameSharedAsset, saveSharedAssetVersion,
 } from "../assetLibrary";
 import {
   isActiveItem,
@@ -27,6 +27,8 @@ import {
   useConfirm,
 } from "./LifecycleControls";
 import "./LibraryHub.css";
+import RenameProjectDialog from "./RenameProjectDialog";
+const ImageEditor = lazy(() => import("./ImageEditor"));
 
 export type LibrarySection = "projects" | "shared";
 export default function LibraryHub({
@@ -37,6 +39,8 @@ export default function LibraryHub({
   onProject,
   onUpdate,
   onNotify,
+  onRenameProject,
+  onManageProject,
   children,
 }: {
   state: StudioState;
@@ -46,8 +50,13 @@ export default function LibraryHub({
   onProject: (id: string) => void;
   onUpdate: (change: (state: StudioState) => StudioState) => void;
   onNotify: (message: string) => void;
+  onRenameProject: (id: string) => void;
+  onManageProject: (id: string, action: LifecycleAction) => void;
   children: ReactNode;
 }) {
+  const [editing, setEditing] = useState<SharedAsset | null>(null);
+  const [renaming, setRenaming] = useState<SharedAsset | null>(null);
+  const [projectStatus, setProjectStatus] = useState<ItemStatus>("active");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<ItemStatus>("active");
   const [limit, setLimit] = useState(60);
@@ -59,8 +68,8 @@ export default function LibraryHub({
   const projects = state.projects.filter(isActiveItem);
   const shared = state.sharedAssets || [];
   const selectedProject = projects.find((p) => p.id === selectedProjectId);
-  const filteredProjects = projects.filter((p) =>
-    p.name.toLowerCase().includes(query.toLowerCase()),
+  const filteredProjects = state.projects.filter((p) =>
+    itemStatus(p) === projectStatus && p.name.toLowerCase().includes(query.toLowerCase()),
   );
   const assets = shared.filter(
     (a) =>
@@ -146,7 +155,8 @@ export default function LibraryHub({
               <ArrowLeft size={15} />
               全部项目
             </button>
-            <span>{selectedProject.name}</span>
+            <button className="library-project-name" title="双击重命名项目" onDoubleClick={() => onRenameProject(selectedProject.id)}>{selectedProject.name}</button>
+            <LifecycleActions item={selectedProject} name={`项目 ${selectedProject.name}`} onRename={() => onRenameProject(selectedProject.id)} onAction={action => onManageProject(selectedProject.id, action)} />
           </div>
           {children}
         </>
@@ -195,14 +205,11 @@ export default function LibraryHub({
           </label>
           {section === "projects" ? (
             <>
+              <LifecycleTabs items={state.projects} value={projectStatus} onChange={setProjectStatus} />
               <div className="library-project-grid">
                 {filteredProjects.map((p) => (
-                  <button
-                    key={p.id}
-                    className="library-project-card"
-                    onClick={() => onProject(p.id)}
-                  >
-                    <div className="library-project-cover">
+                  <article key={p.id} className="library-project-card">
+                    <button className="library-project-cover" disabled={!isActiveItem(p)} aria-label={`打开项目素材 ${p.name}`} onClick={() => onProject(p.id)}>
                       {p.assets.find(isActiveItem)?.url ? (
                         <img
                           loading="lazy"
@@ -213,21 +220,25 @@ export default function LibraryHub({
                       ) : (
                         <FolderOpen size={36} />
                       )}
+                    </button>
+                    <div className="library-project-name-row">
+                      <button className="library-project-name" disabled={projectStatus === 'deleted'} title="双击重命名项目" onDoubleClick={() => onRenameProject(p.id)}>{p.name}</button>
+                      <LifecycleActions item={p} name={`项目 ${p.name}`} onRename={() => onRenameProject(p.id)} onAction={action => onManageProject(p.id, action)} />
                     </div>
-                    <strong>{p.name}</strong>
                     <small>{projectModeNames[resolveProjectMode(p)]}</small>
                     <span>
                       {p.assets.filter(isActiveItem).length} 张素材 ·{" "}
                       {p.documents.length} 份文件
                     </span>
-                  </button>
+                    {isActiveItem(p) && <button className="button secondary library-open-project" onClick={() => onProject(p.id)}>管理素材</button>}
+                  </article>
                 ))}
               </div>
               {!filteredProjects.length && (
                 <div className="empty-state">
                   <FolderOpen size={32} />
                   <h3>{query ? "没有匹配的项目" : "还没有使用中的项目"}</h3>
-                  <p>在工作空间创建项目；已归档或删除的项目可在那里恢复。</p>
+                  <p>可切换使用中、已归档与回收站，查看或恢复项目。</p>
                 </div>
               )}
             </>
@@ -244,8 +255,8 @@ export default function LibraryHub({
                     <button
                       className="asset-library-image"
                       disabled={status !== "active"}
-                      onClick={() => openAsset(a)}
-                      aria-label={`查看资产 ${a.name}`}
+                      onClick={() => setEditing(a)}
+                      aria-label={`编辑资产 ${a.name}`}
                     >
                       <img
                         loading="lazy"
@@ -255,7 +266,7 @@ export default function LibraryHub({
                       />
                     </button>
                     <div>
-                      <h3 title={a.name}>{a.name}</h3>
+                      <h3 title="双击重命名资产" onDoubleClick={() => { if (status !== "deleted") setRenaming(a); }}>{a.name}</h3>
                       <p>
                         {a.width} × {a.height}
                       </p>
@@ -268,6 +279,7 @@ export default function LibraryHub({
                           : "直接导入"}
                       </p>
                       <div className="asset-actions">
+                        <button className="button secondary" disabled={status !== "active"} onClick={() => setEditing(a)}>编辑图片</button>
                         <button
                           className="button secondary"
                           disabled={status !== "active"}
@@ -278,6 +290,7 @@ export default function LibraryHub({
                         <LifecycleActions
                           item={a}
                           name={`公共资产 ${a.name}`}
+                          onRename={() => setRenaming(a)}
                           onAction={(action) => void manage(a, action)}
                         />
                       </div>
@@ -310,6 +323,12 @@ export default function LibraryHub({
           )}
         </div>
       )}
+      {renaming && <RenameProjectDialog subject="资产" name={renaming.name} onClose={() => setRenaming(null)} onSave={name => {
+        onUpdate(s => renameSharedAsset(s, renaming.id, name)); setRenaming(null); onNotify("资产已重命名。");
+      }} />}
+      {editing && <Suspense fallback={<div role="status">正在打开图片编辑器…</div>}><ImageEditor key={editing.id} asset={editing} destination="shared" onClose={() => setEditing(null)} onNotify={onNotify} onSave={asset => {
+        onUpdate(s => saveSharedAssetVersion(s, editing.id, asset)); setEditing(null); onNotify("已保存到资产库的新版本，原图和项目副本保留。");
+      }} /></Suspense>}
       <dialog
         className="asset-reuse-dialog"
         aria-labelledby="asset-reuse-title"

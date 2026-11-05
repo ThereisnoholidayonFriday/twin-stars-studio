@@ -1,3 +1,4 @@
+import { projectFolders } from "./projectResources";
 import type { ModelConfig, Persona, Project } from "./types";
 import { modelRequest } from "./modelApi";
 import type { ChatActor } from "./projectChat";
@@ -201,7 +202,7 @@ export async function routeProjectTask(
   if (intent === "edit" && !imageCount)
     throw new TaskRoutingIssue("请先拖入或引用要修改的图片，再发送修改要求。");
   const chatTask: MemberTask =
-    imageCount || project.linkedFolder ? "vision" : "chat";
+    imageCount || projectFolders(project).length ? "vision" : "chat";
   const tasks: MemberTask[] =
     intent === "analyze-generate"
       ? [chatTask, imageCount ? "edit" : "generate"]

@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 
 export default function RenameProjectDialog({
   name,
+  subject = "项目",
   onSave,
   onClose,
 }: {
   name: string;
+  subject?: string;
   onSave: (name: string) => void;
   onClose: () => void;
 }) {
@@ -32,9 +34,9 @@ export default function RenameProjectDialog({
           if (value.trim()) onSave(value.trim());
         }}
       >
-        <h2 id="project-rename-title">重命名项目</h2>
+        <h2 id="project-rename-title">重命名{subject}</h2>
         <label>
-          项目名称
+          {subject}名称
           <input
             ref={input}
             autoFocus

@@ -908,3 +908,14 @@
     justify-content: flex-start;
   }
 }
+@media (hover: hover) and (pointer: fine) {
+  .studio-shell.apple-ui .recent-project-row > .lifecycle-menu > summary {
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+  .studio-shell.apple-ui .recent-project-row:hover > .lifecycle-menu > summary,
+  .studio-shell.apple-ui .recent-project-row:focus-within > .lifecycle-menu > summary,
+  .studio-shell.apple-ui .recent-project-row > .lifecycle-menu[open] > summary {
+    opacity: 1;
+  }
+}

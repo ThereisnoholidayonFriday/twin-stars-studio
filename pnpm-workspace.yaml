@@ -3,4 +3,8 @@ allowBuilds:
   electron: true
   electron-winstaller: false
   tesseract.js: false
+  onnxruntime-node: false
+  protobufjs: false
 verifyDepsBeforeRun: false
+overrides:
+  ip-address: 10.7.5

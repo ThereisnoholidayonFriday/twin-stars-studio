@@ -10,6 +10,9 @@ import {
   type MemoryEntry,
 } from "../projectMemory";
 import "./ProjectMemoryDialog.css";
+import { readingNotes, removeReadingNotes, sourceKey } from "../readingMemory";
+import { projectFolders, validResourceSources } from "../projectResources";
+import { ResourceSources } from "./ProjectResources";
 
 export default function ProjectMemoryDialog({
   project,
@@ -29,6 +32,43 @@ export default function ProjectMemoryDialog({
   const [enabled, setEnabled] = useState(memory.enabled);
   const [clearReadings, setClearReadings] = useState(false);
   const [error, setError] = useState("");
+  const [removed, setRemoved] = useState<Set<string>>(new Set());
+  const [validNotes, setValidNotes] = useState<Set<string>>();
+  const readings = useMemo(
+    () => [
+      ...new Map(
+        Object.values(project.folderMemories || {})
+          .flatMap(readingNotes)
+          .map((n) => [n.id, n]),
+      ).values(),
+    ],
+    [project.folderMemories],
+  );
+  useEffect(() => {
+    let active = true;
+    void validResourceSources(
+      projectFolders(project),
+      [
+        ...new Map(
+          readings.flatMap((n) => n.sources).map((s) => [sourceKey(s), s]),
+        ).values(),
+      ],
+      project.id,
+    ).then((sources) => {
+      const keys = new Set(sources.map(sourceKey));
+      if (active)
+        setValidNotes(
+          new Set(
+            readings
+              .filter((n) => n.sources.every((s) => keys.has(sourceKey(s))))
+              .map((n) => n.id),
+          ),
+        );
+    });
+    return () => {
+      active = false;
+    };
+  }, [readings, project.id, project.linkedFolders, project.linkedFolder]);
   const active = useMemo(
     () => new Set(activeMemoryEntries(project).map((e) => e.id)),
     [project],
@@ -55,7 +95,14 @@ export default function ProjectMemoryDialog({
       enabled !== memory.enabled ||
       JSON.stringify(entries) !== JSON.stringify(memory.entries)
         ? { folderMemories: undefined }
-        : {}),
+        : removed.size
+          ? {
+              folderMemories: removeReadingNotes(
+                project.folderMemories,
+                removed,
+              ),
+            }
+          : {}),
     });
     onClose();
   }
@@ -202,12 +249,42 @@ export default function ProjectMemoryDialog({
           </details>
           <details>
             <summary>资料阅读记录</summary>
-            <p>已读笔记可供不同成员参考；文件更新后仍需重新读取。</p>
+            <p>
+              笔记逐条核对来源，仅供当前项目成员参考；不会自动变成固定要求。文件更新或解除关联后停用对应笔记。
+            </p>
+            {readings
+              .filter((n) => !removed.has(n.id))
+              .map((note) => (
+                <article className="project-memory-entry" key={note.id}>
+                  <p>{note.text}</p>
+                  <small>
+                    {!validNotes
+                      ? "正在核对来源…"
+                      : validNotes.has(note.id)
+                        ? "来源有效 · 调用前再次校验"
+                        : "已停用 · 来源已变更或无法访问"}
+                  </small>
+                  <ResourceSources project={project} sources={note.sources} />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRemoved((ids) => new Set([...ids, note.id]))
+                    }
+                  >
+                    <Trash2 size={14} /> 移除阅读笔记
+                  </button>
+                </article>
+              ))}
+            {!readings.length && (
+              <p className="project-memory-empty">尚无带来源的阅读笔记。</p>
+            )}
             <ul>
               {[
                 ...new Set(
-                  Object.values(project.folderMemories || {}).flatMap(
-                    (m) => m.sources,
+                  Object.values(project.folderMemories || {}).flatMap((m) =>
+                    m.readingNotes === undefined
+                      ? m.sources.filter((s) => !s.includes("undefined"))
+                      : [],
                   ),
                 ),
               ].map((source) => (
