@@ -304,6 +304,7 @@ export type CanvasProps = {
 };
 export type EditorProps = {
   asset: Asset;
+  destination?: "project" | "shared";
   onSave: (asset: Asset) => void;
   onClose: () => void;
   onNotify: (text: string) => void;

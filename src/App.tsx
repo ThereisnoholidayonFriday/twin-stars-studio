@@ -20,7 +20,7 @@ import {
 } from "./lifecycle";
 import { editedSetVersion } from "./designSets";
 import LibraryHub, { type LibrarySection } from "./components/LibraryHub";
-import { collectAsset } from "./assetLibrary";
+import { collectAsset, renameProjectAsset } from "./assetLibrary";
 import { collectCanvasNode } from "./canvasSidebar";
 import { useMaxWorkflow } from "./useMaxWorkflow";
 import { restoreModelKeys } from "./modelApi";
@@ -1195,6 +1195,10 @@ function Studio() {
                   setState((prev) => (prev ? change(prev) : prev))
                 }
                 onNotify={notify}
+                onRenameProject={setRenameProjectId}
+                onManageProject={(id, action) => { void manageProject(id, action).then(() => {
+                  setLibraryProjectId(""); setState(previous => previous ? { ...previous, view: "assets" } : previous);
+                }); }}
               >
                 {project && project.id === libraryProjectId && (
                   <AssetLibrary
@@ -1691,6 +1695,7 @@ function AssetLibrary({
   onCanvas: (a: Asset) => void;
   onNotify: (s: string) => void;
 }) {
+  const [renameAsset, setRenameAsset] = useState<Asset | null>(null);
   const [filter, setFilter] = useState("all");
   const [limit, setLimit] = useState(60);
   const [status, setStatus] = useState<ItemStatus>("active");
@@ -1838,7 +1843,7 @@ function AssetLibrary({
               <span>V{a.version}</span>
             </button>
             <div>
-              <h3>{a.name}</h3>
+              <h3 title="双击重命名素材" onDoubleClick={() => { if (status !== "deleted") setRenameAsset(a); }}>{a.name}</h3>
               <p>
                 {a.width} × {a.height}
                 <span>
@@ -1884,6 +1889,7 @@ function AssetLibrary({
                 <LifecycleActions
                   item={a}
                   name={`素材 ${a.name}`}
+                  onRename={() => setRenameAsset(a)}
                   onAction={(action) => void manageAsset(a, action)}
                 />
               </div>
@@ -1891,6 +1897,10 @@ function AssetLibrary({
           </article>
         ))}
       </div>
+      {renameAsset && <RenameProjectDialog subject="素材" name={renameAsset.name} onClose={() => setRenameAsset(null)} onSave={name => {
+        const changed = renameProjectAsset(latest.current, renameAsset.id, name);
+        onChange({ assets: changed.assets, nodes: changed.nodes }); setRenameAsset(null); onNotify("素材已重命名。");
+      }} />}
       {assets.length > limit && (
         <button
           className="button secondary library-more"
