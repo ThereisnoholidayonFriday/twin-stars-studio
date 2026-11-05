@@ -1,0 +1,910 @@
+/* Apple-inspired web styling, not Apple's native Liquid Glass implementation.
+   One light palette; 10px controls, 16px panels, 20px bubbles; restrained motion. */
+.studio-shell.apple-ui
+  :is(
+    .cc-submit,
+    .canvas-header .canvas-run-workflow,
+    .studio-operation-action,
+    .editor-save,
+    .editor-primary,
+    .settings-shell button.primary
+  ) {
+  background: #0066d6;
+  color: #fff;
+  border-color: #0066d6;
+}
+.studio-shell.apple-ui
+  :is(
+    .cc-submit,
+    .canvas-header .canvas-run-workflow,
+    .studio-operation-action,
+    .editor-save,
+    .editor-primary,
+    .settings-shell button.primary
+  ):hover:not(:disabled) {
+  background: #005abe;
+  color: #fff;
+}
+.studio-shell.apple-ui .editor-shell {
+  color: var(--canvas-text);
+  border-radius: 20px;
+  box-shadow: 0 24px 80px #18244530;
+}
+.studio-shell.apple-ui .editor-overlay {
+  color: var(--canvas-text);
+  background: #1d263b60;
+  backdrop-filter: none;
+}
+.studio-shell.apple-ui .editor-art-container {
+  background: #e3e5eb;
+}
+.studio-shell.apple-ui .studio-operation-action small {
+  color: #fff;
+}
+:root {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI",
+    "Microsoft YaHei", sans-serif;
+  --text: #1d1d1f;
+  --muted: #63636c;
+  --line: #e2e4e9;
+  --border: #e2e4e9;
+  --blue: #0066d6;
+  --accent: #0066d6;
+  --panel: #fff;
+  --background: #f5f5f7;
+  --radius: 16px;
+  --ui-accent-soft: #e8f1ff;
+  --ui-shadow: 0 8px 28px #1824450b, 0 1px 3px #18244508;
+  --canvas-surface: #fff;
+  --canvas-muted-surface: #f1f3f7;
+  --canvas-text: #25252a;
+  --canvas-muted: #63636c;
+  --canvas-line: #dfe2e8;
+  color: var(--text);
+  background: var(--background);
+  color-scheme: light;
+}
+.studio-shell.apple-ui {
+  font-size: 14px;
+}
+.studio-shell.apple-ui button,
+.studio-shell.apple-ui summary {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.studio-shell.apple-ui .button {
+  min-height: 34px;
+  border-radius: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.studio-shell.apple-ui .button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: none;
+}
+.studio-shell.apple-ui .button.primary:hover {
+  background: #005abe;
+}
+.studio-shell.apple-ui .button.secondary {
+  background: #fff;
+  border-color: var(--line);
+  color: var(--text);
+}
+.studio-shell.apple-ui .icon-button {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: var(--muted);
+}
+.studio-shell.apple-ui .icon-button:hover {
+  background: #e9edf4;
+  color: var(--text);
+}
+.studio-shell.apple-ui :is(button, summary):focus-visible {
+  outline: 3px solid #0066d677;
+  outline-offset: 2px;
+}
+.studio-shell.apple-ui :is(input, textarea, select) {
+  accent-color: var(--accent);
+}
+.studio-shell.apple-ui :is(input, textarea, select):focus {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px #0066d614;
+}
+.studio-shell.apple-ui button {
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.studio-shell.apple-ui .sidebar {
+  width: 236px;
+  flex-basis: 236px;
+  background: #f1f2f6;
+  border-color: var(--line);
+  padding: 28px 14px 16px;
+}
+.studio-shell.apple-ui.sidebar-collapsed .sidebar {
+  width: 72px;
+  flex-basis: 72px;
+}
+.studio-shell.apple-ui .brand {
+  font-size: 18px;
+  color: var(--text);
+}
+.studio-shell.apple-ui .brand small {
+  color: var(--muted);
+  letter-spacing: 3px;
+}
+.studio-shell.apple-ui .new-project-button {
+  border-radius: 12px;
+  min-height: 40px;
+  box-shadow: 0 1px 3px #18244506;
+  background: #fff;
+}
+.studio-shell.apple-ui .nav-item {
+  min-height: 42px;
+  border-radius: 11px;
+  font-size: 13px;
+  color: #4d4d57;
+}
+.studio-shell.apple-ui .nav-item.active {
+  background: #e0eafb;
+  color: #004eac;
+  border-color: transparent;
+  font-weight: 600;
+}
+.studio-shell.apple-ui .nav-item.active svg {
+  color: var(--accent);
+}
+.studio-shell.apple-ui .sidebar-section-label {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.studio-shell.apple-ui .sidebar-recent {
+  overflow: visible;
+}
+.studio-shell.apple-ui .recent-project-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  min-width: 0;
+  margin: 3px 0;
+  color: #54545d;
+}
+.studio-shell.apple-ui .recent-project-row.selected {
+  background: #e3e8f0;
+  color: var(--text);
+}
+.studio-shell.apple-ui .recent-project-row:hover {
+  background: #e7eaf0;
+}
+.studio-shell.apple-ui .recent-project-row .recent-nav {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 10px;
+  font-size: 12px;
+  color: inherit;
+  background: transparent;
+}
+.studio-shell.apple-ui .recent-project-row .recent-nav span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-shell.apple-ui .recent-project-row .lifecycle-menu {
+  margin-right: 3px;
+}
+.studio-shell.apple-ui .recent-project-row .lifecycle-menu summary {
+  color: #65656e;
+}
+.studio-shell.apple-ui .recent-project-row .lifecycle-menu-items {
+  left: 8px;
+  right: auto;
+  z-index: 100;
+}
+.studio-shell.apple-ui .sidebar-bottom {
+  border-color: var(--line);
+}
+.studio-shell.apple-ui .profile {
+  border-color: var(--line);
+}
+.studio-shell.apple-ui .topbar {
+  height: 64px;
+  flex-basis: 64px;
+  padding: 0 24px;
+  background: #ffffffed;
+  border-color: var(--line);
+}
+.studio-shell.apple-ui .breadcrumb {
+  font-size: 12px;
+  color: var(--text);
+}
+.studio-shell.apple-ui .project-title-rename {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+.studio-shell.apple-ui .project-title-rename svg {
+  flex-shrink: 0;
+}
+.studio-shell.apple-ui .project-title-rename:hover,
+.studio-shell.apple-ui .project-rename-shortcut:hover {
+  background: #e8eef8;
+  color: var(--accent);
+}
+.studio-shell.apple-ui .project-title-rename:focus-visible,
+.studio-shell.apple-ui .project-rename-shortcut:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.studio-shell.apple-ui .recent-project-row .project-rename-shortcut {
+  width: 28px;
+  height: 30px;
+  flex: 0 0 28px;
+  color: #65656e;
+}
+.studio-shell.apple-ui .mode-switch {
+  background: #eceef2;
+  border: 0;
+  padding: 4px;
+  border-radius: 12px;
+  gap: 2px;
+}
+.studio-shell.apple-ui .mode-switch button {
+  border-radius: 9px;
+  padding: 7px 15px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.studio-shell.apple-ui .mode-switch button.active {
+  background: #fff;
+  color: var(--text);
+  box-shadow: 0 1px 4px #18244518;
+}
+.studio-shell.apple-ui
+  :is(.home-scroll, .library-page, .bl-page, .settings-main) {
+  background: var(--background);
+}
+.studio-shell.apple-ui :is(.page-heading h1, .home-heading h1, .bl-heading h1) {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.7px;
+}
+.studio-shell.apple-ui :is(.page-heading p, .home-heading p, .bl-heading p) {
+  font-size: 13px;
+  color: var(--muted);
+}
+.studio-shell.apple-ui
+  :is(.project-card, .asset-library-card, .library-project-card) {
+  border-radius: 16px;
+  border-color: var(--line);
+  box-shadow: 0 2px 8px #18244504;
+}
+.studio-shell.apple-ui :is(.project-card, .library-project-card):hover {
+  border-color: #b7c5dc;
+  box-shadow: var(--ui-shadow);
+}
+.studio-shell.apple-ui .asset-library-image {
+  border-radius: 15px 15px 0 0;
+}
+.studio-shell.apple-ui .library-sections {
+  background: var(--background);
+  border-color: var(--line);
+}
+.studio-shell.apple-ui .library-sections button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.studio-shell.apple-ui .library-search {
+  background: #eaecef;
+  border: 0;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.studio-shell.apple-ui
+  .library-search
+  input:not([type="checkbox"]):not([type="range"]):not([type="color"]) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.studio-shell.apple-ui .lifecycle-tabs {
+  gap: 4px;
+}
+.studio-shell.apple-ui .lifecycle-tabs button.active {
+  color: #0057bd;
+  background: var(--ui-accent-soft);
+  border-color: transparent;
+}
+.studio-shell.apple-ui
+  :is(
+    .lifecycle-menu-items,
+    .wb-folder-details,
+    .wb-persona-menu,
+    .wb-project-model-menu,
+    .wb-attachment-options
+  ) {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text);
+  border-radius: 14px;
+  box-shadow: 0 10px 40px #1824451a;
+  padding: 6px;
+}
+.studio-shell.apple-ui .lifecycle-menu-items button {
+  border-radius: 8px;
+  min-height: 36px;
+}
+.studio-shell.apple-ui .lifecycle-menu-items button:hover {
+  background: var(--ui-accent-soft);
+}
+.studio-shell.apple-ui .lifecycle-menu-items button:last-child {
+  color: #bc3037;
+}
+.studio-shell.apple-ui :is(.settings-nav, .bl-summary) {
+  background: #f0f1f5;
+  border-color: var(--line);
+}
+.studio-shell.apple-ui .settings-nav-item {
+  min-height: 40px;
+  border-radius: 10px;
+}
+.studio-shell.apple-ui .settings-nav-item.is-active {
+  background: var(--ui-accent-soft);
+  color: #0057bd;
+}
+.studio-shell.apple-ui
+  :is(
+    .settings-card,
+    .settings-section,
+    .bl-source,
+    .lf-library,
+    .wb-content-card,
+    .wb-requirement-card
+  ) {
+  border-color: var(--line);
+  border-radius: 16px;
+}
+.studio-shell.apple-ui .settings-shell {
+  color: var(--text);
+}
+.studio-shell.apple-ui .wb {
+  background: var(--background);
+  --wb-ink: var(--text);
+  --wb-muted: var(--muted);
+}
+.studio-shell.apple-ui .wb-chat {
+  background: #fafafc;
+}
+.studio-shell.apple-ui .wb-chat-top {
+  min-height: 54px;
+  border-color: var(--line);
+  background: #fff;
+}
+.studio-shell.apple-ui .wb-chat-topic strong {
+  font-size: 14px;
+  color: var(--text);
+}
+.studio-shell.apple-ui .wb-project-actions button {
+  font-size: 12px;
+  min-height: 32px;
+  color: var(--muted);
+}
+.studio-shell.apple-ui .wb-project-models {
+  background: #fff;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.studio-shell.apple-ui .wb-project-models :is(button, span) {
+  font-size: 12px;
+}
+.studio-shell.apple-ui .wb-chat > .management-actions {
+  background: #fff;
+  padding: 4px 24px 8px !important;
+  gap: 8px;
+}
+.studio-shell.apple-ui .wb-chat > .management-actions .button {
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  font-size: 11px;
+  color: var(--muted);
+}
+.studio-shell.apple-ui .max-flow-compact {
+  padding: 10px 24px;
+  background: #fff;
+  border-color: var(--line);
+}
+.studio-shell.apple-ui .max-flow-compact .max-flow-bar {
+  gap: 10px;
+}
+.studio-shell.apple-ui .wb-focus-chat .wb-chat-messages {
+  padding: 28px max(28px, calc((100% - 940px) / 2)) 16px;
+}
+.studio-shell.apple-ui .wb-focus-chat .wb-composer-wrap {
+  width: min(100%, 996px);
+  padding: 0 28px 18px;
+}
+.studio-shell.apple-ui .wb-chat-messages {
+  scrollbar-color: #cdd1d9 transparent;
+}
+.studio-shell.apple-ui .wb-conversation .wb-message {
+  position: relative;
+  margin: 0 0 26px;
+  width: fit-content;
+  max-width: 88%;
+}
+.studio-shell.apple-ui .wb-conversation .wb-user-message {
+  margin-left: auto;
+  max-width: 80%;
+}
+.studio-shell.apple-ui .wb-conversation .wb-message-text {
+  font-size: 15px;
+  line-height: 1.8;
+  padding: 14px 18px;
+  color: var(--text);
+  background: #eceef3;
+  border-radius: 20px 20px 20px 6px;
+  overflow-wrap: anywhere;
+}
+.studio-shell.apple-ui .wb-conversation .wb-user-message .wb-message-text {
+  background: #0066d6;
+  color: #fff;
+  border-radius: 20px 20px 6px 20px;
+  padding: 12px 18px;
+}
+.studio-shell.apple-ui .wb-conversation .wb-message-who {
+  margin: 0 0 9px 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.studio-shell.apple-ui .wb-conversation .wb-message-who strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: #454550;
+}
+.studio-shell.apple-ui .wb-conversation .wb-message-who > span:last-of-type {
+  color: var(--muted);
+  font-size: 11px;
+}
+.studio-shell.apple-ui .wb-conversation .wb-message-avatar {
+  height: 26px;
+  width: 26px;
+  border-radius: 9px;
+  background: #e3eaf7 !important;
+  color: #0057bd !important;
+}
+.studio-shell.apple-ui .wb-conversation .wb-user-message .wb-message-who {
+  display: flex;
+  justify-content: flex-end;
+}
+.studio-shell.apple-ui .wb-user-message .wb-message-who .wb-message-avatar {
+  display: none;
+}
+.studio-shell.apple-ui .wb-conversation .wb-system-message {
+  margin: 10px auto 22px;
+  max-width: 90%;
+}
+.studio-shell.apple-ui .wb-conversation .wb-system-message .wb-message-text {
+  padding: 8px 12px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.studio-shell.apple-ui .wb-message > small {
+  display: block;
+  margin: 7px 4px 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.studio-shell.apple-ui .wb-error-details {
+  margin: 8px 4px;
+  color: #9d3b31;
+  font-size: 12px;
+}
+.studio-shell.apple-ui .wb-message-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 5px 0 0;
+  min-height: 30px;
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms;
+}
+.studio-shell.apple-ui .wb-message-actions time {
+  font-size: 11px;
+  margin: 0 7px;
+}
+.studio-shell.apple-ui .wb-user-message .wb-message-actions {
+  justify-content: flex-end;
+}
+.studio-shell.apple-ui .wb-message-actions .icon-button {
+  width: 30px;
+  height: 30px;
+}
+.studio-shell.apple-ui .wb-message:hover .wb-message-actions,
+.studio-shell.apple-ui .wb-message:focus-within .wb-message-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.studio-shell.apple-ui .wb-message-actions button[aria-label="删除消息"]:hover {
+  background: #ffe9e8;
+  color: #bc3037;
+}
+.studio-shell.apple-ui .wb-composer {
+  border-radius: 22px;
+  border: 1px solid #dfe2e9;
+  background: #fff;
+  box-shadow: var(--ui-shadow);
+  padding: 12px 14px 9px;
+}
+.studio-shell.apple-ui .wb-composer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+.studio-shell.apple-ui .wb-composer-mode {
+  margin: 0;
+  padding: 3px;
+  background: #eff1f5;
+  border-radius: 10px;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.studio-shell.apple-ui .wb-composer-mode button {
+  padding: 6px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: #555560;
+  border-radius: 8px;
+  margin: 0;
+}
+.studio-shell.apple-ui .wb-composer-mode button[aria-pressed="true"] {
+  background: #fff;
+  color: var(--text);
+  box-shadow: 0 1px 4px #18244514;
+}
+.studio-shell.apple-ui .wb-folder-chip {
+  margin: 0;
+  min-width: 0;
+  font-size: 12px;
+}
+.studio-shell.apple-ui .wb-folder-chip summary {
+  background: #f0f2f6;
+  color: #555560;
+  border-radius: 9px;
+  padding: 7px 9px;
+  max-width: 220px;
+  white-space: nowrap;
+}
+.studio-shell.apple-ui .wb-folder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.studio-shell.apple-ui .wb-folder-details {
+  left: auto;
+  right: 0;
+  padding: 14px;
+}
+.studio-shell.apple-ui .wb-composer textarea {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  font-size: 15px;
+  padding: 10px 4px;
+  line-height: 1.7;
+  min-height: 65px;
+  color: var(--text);
+}
+.studio-shell.apple-ui .wb-composer textarea:focus {
+  box-shadow: none;
+}
+.studio-shell.apple-ui .wb-composer-tools {
+  padding: 4px 0 0;
+  gap: 8px;
+}
+.studio-shell.apple-ui .wb-composer-tools > .icon-button {
+  width: 32px;
+  height: 32px;
+}
+.studio-shell.apple-ui .wb-attachment-menu {
+  position: relative;
+}
+.studio-shell.apple-ui .wb-attachment-menu > summary {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #eff1f5;
+  color: #555560;
+  cursor: pointer;
+  list-style: none;
+}
+.studio-shell.apple-ui .wb-attachment-menu summary::-webkit-details-marker {
+  display: none;
+}
+.studio-shell.apple-ui .wb-attachment-options {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0;
+  width: 215px;
+  z-index: 90;
+}
+.studio-shell.apple-ui .wb-attachment-options button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 10px;
+  width: 100%;
+  text-align: left;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.studio-shell.apple-ui .wb-attachment-options button:hover {
+  background: var(--ui-accent-soft);
+}
+.studio-shell.apple-ui .wb-send {
+  background: var(--accent);
+  color: #fff;
+  border-radius: 50%;
+}
+.studio-shell.apple-ui .wb-reference-picker button[aria-pressed="true"] {
+  background: var(--ui-accent-soft);
+  border-color: var(--accent);
+}
+.studio-shell.apple-ui .wb-reference-strip > div {
+  border-color: var(--line);
+  border-radius: 10px;
+}
+.studio-shell.apple-ui .wb-project-gallery {
+  margin-top: 8px;
+}
+.studio-shell.apple-ui .wb-chat-gallery header button {
+  font-size: 12px;
+  color: var(--muted);
+}
+.studio-shell.apple-ui .wb-chat-gallery article {
+  border-radius: 14px;
+  border-color: var(--line);
+  background: #fff;
+}
+.studio-shell.apple-ui .wb-composer-note {
+  color: var(--muted);
+}
+.studio-shell.apple-ui
+  :is(
+    .canvas-header,
+    .canvas-toolbar,
+    .cc-composer,
+    .canvas-inspector,
+    .canvas-assistant,
+    .studio-operation
+  ) {
+  border-color: var(--line);
+}
+.studio-shell.apple-ui
+  :is(.cc-composer, .canvas-toolbar, .canvas-zoom-controls) {
+  border-radius: 16px;
+  box-shadow: var(--ui-shadow);
+}
+.studio-shell.apple-ui .canvas-workspace {
+  background: #f3f4f7;
+}
+.studio-shell.apple-ui .canvas-assistant-history article {
+  max-width: 94%;
+}
+.studio-shell.apple-ui .canvas-assistant-history article.user {
+  margin-left: auto;
+  padding: 0;
+  background: transparent;
+}
+.studio-shell.apple-ui .canvas-assistant-history article > p {
+  background: #eceef3;
+  border-radius: 16px 16px 16px 5px;
+  padding: 12px;
+  color: var(--text);
+  font-size: 14px;
+}
+.studio-shell.apple-ui .canvas-assistant-history article.user > p {
+  background: var(--accent);
+  color: #fff;
+  border-radius: 16px 16px 5px 16px;
+}
+.studio-shell.apple-ui .canvas-message-actions {
+  display: flex;
+  gap: 5px;
+  opacity: 0;
+  pointer-events: none;
+}
+.studio-shell.apple-ui
+  .canvas-assistant-history
+  article:hover
+  .canvas-message-actions,
+.studio-shell.apple-ui
+  .canvas-assistant-history
+  article:focus-within
+  .canvas-message-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.studio-shell.apple-ui .canvas-message-actions button {
+  background: transparent;
+  border: 0;
+  padding: 6px;
+}
+.studio-shell.apple-ui
+  .canvas-assistant-history
+  article.user
+  .canvas-message-actions {
+  justify-content: flex-end;
+}
+.studio-shell.apple-ui .modal,
+.asset-reuse-dialog,
+.confirmation-dialog {
+  border-radius: 20px;
+  border-color: var(--line);
+  box-shadow: 0 20px 70px #18244524;
+}
+.studio-shell.apple-ui .toast {
+  background: #ffffffed;
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 14px;
+  box-shadow: 0 12px 40px #18244520;
+}
+@media (hover: none), (pointer: coarse) {
+  .studio-shell.apple-ui .wb-message-actions,
+  .studio-shell.apple-ui .canvas-message-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .studio-shell.apple-ui .wb-message-actions .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+}
+@media (min-width: 1800px) {
+  .studio-shell.apple-ui .wb-focus-chat .wb-chat-messages {
+    padding-left: max(32px, calc((100% - 1040px) / 2));
+    padding-right: max(32px, calc((100% - 1040px) / 2));
+  }
+  .studio-shell.apple-ui .wb-focus-chat .wb-composer-wrap {
+    width: min(100%, 1096px);
+  }
+}
+@media (max-width: 1024px) {
+  .studio-shell.apple-ui .sidebar {
+    width: 204px;
+    flex-basis: 204px;
+  }
+  .studio-shell.apple-ui .topbar {
+    padding: 0 14px;
+    gap: 8px;
+  }
+  .studio-shell.apple-ui .topbar-right {
+    gap: 5px;
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+  .studio-shell.apple-ui .topbar-left {
+    min-width: 0;
+    gap: 6px;
+  }
+  .studio-shell.apple-ui .project-title-rename {
+    min-width: 0;
+    padding-inline: 4px;
+  }
+  .studio-shell.apple-ui .mode-switch {
+    flex: 0 0 auto;
+  }
+  .studio-shell.apple-ui .mode-switch button {
+    padding-inline: 8px;
+  }
+  .studio-shell.apple-ui .wb-focus-chat .wb-chat-messages {
+    padding: 20px 24px 12px;
+  }
+}
+@media (max-width: 700px) {
+  .studio-shell.apple-ui .wb-composer-header {
+    gap: 6px;
+  }
+  .studio-shell.apple-ui .wb-folder-chip summary {
+    max-width: 130px;
+  }
+  .studio-shell.apple-ui .wb-composer-mode button {
+    font-size: 11px;
+    padding: 6px;
+  }
+  .studio-shell.apple-ui .wb-focus-chat .wb-composer-wrap {
+    padding: 0 12px 12px;
+  }
+  .studio-shell.apple-ui .wb-conversation .wb-message {
+    max-width: 95%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .studio-shell.apple-ui *,
+  .studio-shell.apple-ui *::before,
+  .studio-shell.apple-ui *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .studio-shell.apple-ui .topbar,
+  .studio-shell.apple-ui .toast {
+    background: #fff;
+    backdrop-filter: none;
+  }
+}
+/* Project navigation is shared by the workbench and canvas. */
+.studio-shell.apple-ui .sidebar-all-projects {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 12px;
+  color: #777d89;
+  font-size: 11px;
+  border-radius: 8px;
+}
+.studio-shell.apple-ui .sidebar-all-projects:hover {
+  background: #e7eaf1;
+  color: #365e9f;
+}
+.project-rename-dialog label {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+  color: #6f7580;
+  margin: 20px 0;
+}
+.project-rename-dialog input {
+  width: 100%;
+}
+@media (max-width: 1000px) {
+  .studio-shell.apple-ui:not(.sidebar-collapsed) .sidebar-recent {
+    display: block;
+  }
+  .studio-shell.apple-ui:not(.sidebar-collapsed) .brand > span:last-child,
+  .studio-shell.apple-ui:not(.sidebar-collapsed) .new-project-button span,
+  .studio-shell.apple-ui:not(.sidebar-collapsed) .nav-item span,
+  .studio-shell.apple-ui:not(.sidebar-collapsed) .local-note span,
+  .studio-shell.apple-ui:not(.sidebar-collapsed)
+    .profile
+    > div:not(.user-avatar) {
+    display: block;
+  }
+  .studio-shell.apple-ui:not(.sidebar-collapsed) .nav-item,
+  .studio-shell.apple-ui:not(.sidebar-collapsed) .profile {
+    justify-content: flex-start;
+  }
+}

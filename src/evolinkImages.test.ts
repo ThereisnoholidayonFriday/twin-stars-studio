@@ -24,6 +24,37 @@ const json = (data: unknown) =>
     headers: { "content-type": "application/json" },
   });
 const read = (r: Response) => r.json();
+it("reports actual task progress, including absent percentages, while submitting only once", async () => {
+  const updates = vi.fn();
+  const tasks = [
+    { id: "progress-task", status: "pending", progress: 0 },
+    { id: "progress-task", status: "processing", progress: 47 },
+    { id: "progress-task", status: "processing" },
+    {
+      id: "progress-task",
+      status: "completed",
+      progress: 100,
+      results: ["https://example.com/result.png"],
+    },
+  ];
+  const fetcher = vi.fn(async () => json(tasks.shift()));
+  await runEvolinkImage(
+    input,
+    buildModelRequest(input),
+    fetcher,
+    new AbortController().signal,
+    read,
+    0,
+    updates,
+  );
+  expect(updates.mock.calls.map(([p]) => p)).toEqual([
+    { stage: "queued", percent: 0, taskId: "progress-task" },
+    { stage: "generating", percent: 47, taskId: "progress-task" },
+    { stage: "generating", taskId: "progress-task" },
+    { stage: "receiving", taskId: "progress-task" },
+  ]);
+  expect(fetcher.mock.calls).toHaveLength(4);
+});
 const run = (
   data: typeof input,
   fetcher: unknown,

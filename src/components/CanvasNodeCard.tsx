@@ -1,4 +1,5 @@
-import { useContext, useRef, useState } from "react";
+import { memo, useContext, useRef, useState } from "react";
+import ModelCallDetails from "./ModelCallDetails";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import {
   ArrowUp,
@@ -44,7 +45,7 @@ import {
 } from "./CanvasFields";
 import "./CanvasNodeCard.css";
 import { NodeContext } from "./CanvasNodeContext";
-export default function CanvasNodeCard({
+function CanvasNodeCard({
   id,
   data,
   selected,
@@ -143,7 +144,12 @@ export default function CanvasNodeCard({
           title="IN · 拖到空白添加上游"
         />
         {data.url ? (
-          <img src={data.url} alt={data.label} draggable={false} />
+          <img
+            src={data.url}
+            alt={data.label}
+            draggable={false}
+            decoding="async"
+          />
         ) : (
           <button
             className="sn-empty-picture nodrag"
@@ -341,6 +347,16 @@ export default function CanvasNodeCard({
         >
           {data.executionMessage}
         </div>
+      )}
+      {runState !== "running" && typeof data.callDetails === "string" && (
+        <ModelCallDetails
+          details={data.callDetails}
+          prompt={
+            typeof data.requestPrompt === "string"
+              ? data.requestPrompt
+              : undefined
+          }
+        />
       )}
       {prompt && !!data.generatedByModelId && data.status && (
         <div className="sn-execution-message" role="status">
@@ -600,3 +616,5 @@ export default function CanvasNodeCard({
     </div>
   );
 }
+
+export default memo(CanvasNodeCard);

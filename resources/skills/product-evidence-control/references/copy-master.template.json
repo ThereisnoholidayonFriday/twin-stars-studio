@@ -1,0 +1,20 @@
+{
+  "schema_version": "5.0",
+  "project_id": "PROJECT_ID",
+  "status": "pending",
+  "entries": [
+    {
+      "copy_id": "COPY-001",
+      "exact_text": "",
+      "source_locator": {"file": "", "sheet_or_page": "", "cell_or_range": ""},
+      "status": "approved",
+      "authority": "requirements_reference",
+      "asset_ids": ["ASSET_ID"],
+      "required_occurrences": 1,
+      "allow_rewrite": false,
+      "language": "source_language"
+    }
+  ],
+  "blank_copy_assets": [],
+  "blockers": []
+}

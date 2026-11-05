@@ -1,0 +1,19 @@
+{
+  "schema_version": "6.0",
+  "project_id": "PROJECT_ID",
+  "assets": [
+    {
+      "asset_id": "D1-ASSET_ID",
+      "logical_asset_id": "LOGICAL_ASSET_ID",
+      "output_path": "",
+      "sha256": "",
+      "native_path": "",
+      "native_sha256": "",
+      "producer_id": "",
+      "tool_result_evidence": "",
+      "prompt_sha256": "",
+      "delivery_status": "pending",
+      "postprocess_history": []
+    }
+  ]
+}

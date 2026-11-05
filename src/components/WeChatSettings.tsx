@@ -28,7 +28,7 @@ export default function WeChatSettings({
   state,
   onChange,
   onNotify,
-}: SettingsProps) {
+}: Pick<SettingsProps, "state" | "onChange" | "onNotify">) {
   const [config, setConfig] = useState<HermesConnection>(() => ({
     ...defaultHermesConnection,
     ...state.hermes,

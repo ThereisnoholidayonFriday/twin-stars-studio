@@ -1,0 +1,30 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+async function verifyRuntime(output, profile) {
+  const sharp = require('sharp');
+  const { ocr, officePreview } = require('./material-formats.cjs');
+  const resources = require('./resource-path.cjs')();
+  await fs.mkdir(output, { recursive: true });
+  const checks = [];
+  await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading OCR');
+  const png = await sharp(Buffer.from('<svg width="600" height="160"><rect width="600" height="160" fill="white"/><text x="30" y="100" font-size="60">READ 12345</text></svg>')).png().toBuffer();
+  const recognized = await ocr(png); assert.match(recognized.text, /12345/); checks.push('bundled OCR reads real image');
+  await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading Office/PDF');
+  const document = await officePreview(Buffer.from('{\\rtf1\\ansi Local document FACT 87654}'), 'fixture.rtf');
+  assert.equal(document.images.length, 1); assert.match(document.content, /87654/); checks.push('bundled Office converter and PDF.js render real page');
+  await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading pinned Python/skills');
+  const { createMaxController } = require('./max-controller.cjs'), controller = createMaxController(profile);
+  const runId = 'runtime-verification-' + Date.now();
+  await controller.command(runId, 'init', undefined, { projectId: 'runtime-test' });
+  const state = await controller.snapshot(runId);
+  assert.equal(state.controls.policy.workflow_profile, 'streamlined'); assert.equal(state.controls.policy.commercial_workflow.version, 1);
+  await assert.rejects(controller.command(runId, 'reserve-attempt', undefined, { asset: 'unauthorized', producerId: 'test' })); checks.push('bundled Python executes pinned Max and rejects unauthorized generation');
+  const registry = require('./skill-registry.cjs').createSkillRegistry(profile), list = await registry.list();
+  const content = await registry.content(list[0]); assert.equal(content.missing.length, 0); checks.push('complete bundled skill dependency graph');
+  // Loading actual packaged native modules catches ASAR/native ABI mistakes.
+  require('ag-psd'); await import('@modelcontextprotocol/sdk/client/index.js'); checks.push('PSD parser and real MCP client load');
+  const report = { ok: true, resources, checks, ocr: recognized.text, officeText: document.content, completedAt: new Date().toISOString() };
+  await fs.writeFile(path.join(output, 'runtime-report.json'), JSON.stringify(report, null, 2)); return report;
+}
+module.exports = { verifyRuntime };

@@ -18,6 +18,16 @@ export type DesktopUpdateState = {
   error: string;
 };
 export type DesktopBridge = {
+  services?: {
+    call(action: string, input?: unknown): Promise<{ ok: boolean; data?: any; error?: string }>;
+    onEvent(listener: (event: { service: string; id: string; label?: string; error?: string; projectId?: string }) => void): () => void;
+  };
+  web?: {
+    tool(id: string, input: Record<string, unknown>): Promise<{
+      ok: boolean; error?: string; image?: string; [key: string]: unknown;
+    }>;
+    cancel(id: string): Promise<{ ok: boolean }>;
+  };
   clipboard?: { writeText(text: string): Promise<{ ok: boolean }> };
   folder?: {
     choose(initialPath?: string): Promise<{

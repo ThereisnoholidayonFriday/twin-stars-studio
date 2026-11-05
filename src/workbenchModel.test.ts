@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { requestWorkbenchModel } from "./workbenchModel";
 import type { ModelConfig } from "./types";
+import { makeProject } from "./data";
 
 const model: ModelConfig = {
   id: "image-model",
@@ -14,6 +15,67 @@ const model: ModelConfig = {
   concurrency: 1,
 };
 afterEach(() => vi.unstubAllGlobals());
+it("sends shared project requirements and the selected image lineage to generation without changing the current request", async () => {
+  const fetcher = mockResult({
+    ok: true,
+    images: ["data:image/png;base64,output"],
+    elapsedMs: 1,
+  });
+  const p = makeProject("memory");
+  p.memory = {
+    version: 1,
+    enabled: true,
+    entries: [
+      {
+        id: "m",
+        text: "保持灯珠数量与排列",
+        updatedAt: new Date().toISOString(),
+      },
+    ],
+  };
+  await requestWorkbenchModel(
+    model,
+    "只把背景改为蓝色",
+    [],
+    new AbortController().signal,
+    [{ ...reference, prompt: "红色背景，保持金属质感" }],
+    [],
+    undefined,
+    undefined,
+    undefined,
+    p,
+  );
+  const sent = JSON.parse(
+    (fetcher.mock.calls as unknown as [string, RequestInit][])[0][1]
+      .body as string,
+  );
+  expect(sent.prompt).toContain("保持灯珠数量与排列");
+  expect(sent.prompt).toContain("保持金属质感");
+  expect(sent.prompt).toContain(
+    "本次用户要求（优先于历史）：\n只把背景改为蓝色",
+  );
+  expect(sent.images).toEqual([reference.url]);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+it("shows a truncated answer as partial without retrying or claiming completion", async () => {
+  const fetcher = mockResult({
+    ok: false,
+    outputTruncated: true,
+    partialText: "已完成第一部分",
+    error: "回答达到单次输出长度上限，尚未完成。",
+    elapsedMs: 30,
+  });
+  const result = await requestWorkbenchModel(
+    { ...model, category: "reasoning", capabilities: ["text"] },
+    "分析",
+    [{ role: "user", content: "分析" }],
+    new AbortController().signal,
+  );
+  expect(result.delivery).toBe("failed");
+  expect(result.text).toContain("已完成第一部分");
+  expect(result.text).toContain("未完成");
+  expect(fetcher).toHaveBeenCalledOnce();
+});
 const reference = {
   id: "original",
   name: "原图",

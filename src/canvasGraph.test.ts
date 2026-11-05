@@ -234,42 +234,19 @@ describe("connected function outputs", () => {
   });
 });
 
-describe("insertable workflows", () => {
-  it("creates connected, configurable nodes and a real upload placeholder when no source was selected", () => {
-    for (const preset of CANVAS_PRESETS) {
-      const graph = createPreset(
-        preset.id,
-        { x: 0, y: 0 },
-        [],
-        undefined,
-        ids(),
-      );
-      expect(graph.nodes[0].data.kind).toBe("image");
-      expect(graph.edges).toHaveLength(preset.operations.length);
-      expect(
-        graph.edges.every(
-          (link) =>
-            graph.nodes.some((item) => item.id === link.source) &&
-            graph.nodes.some((item) => item.id === link.target),
-        ),
-      ).toBe(true);
-      expect(
-        graph.nodes.slice(1).every((item) => item.data.resolution === "2K"),
-      ).toBe(true);
-    }
-  });
-  it("reuses an existing source and creates three independent output formats", () => {
-    const graph = createPreset("formats", { x: 10, y: 20 }, [], "image", ids());
-    expect(graph.nodes).toHaveLength(3);
-    expect(graph.edges.every((link) => link.source === "image")).toBe(true);
-    expect(graph.nodes.map((item) => item.data.params?.ratio)).toEqual([
-      "1:1",
-      "3:4",
-      "16:9",
-    ]);
-    expect(createPreset("missing", { x: 0, y: 0 }, [])).toEqual({
-      nodes: [],
-      edges: [],
-    });
+describe("retired workflows", () => {
+  it("does not insert removed templates or templates depending on retired operations", () => {
+    expect(CANVAS_PRESETS).toEqual([]);
+    for (const id of [
+      "formats",
+      "reference",
+      "batch-prepare",
+      "prepare",
+      "missing",
+    ])
+      expect(createPreset(id, { x: 10, y: 20 }, [], "image", ids())).toEqual({
+        nodes: [],
+        edges: [],
+      });
   });
 });

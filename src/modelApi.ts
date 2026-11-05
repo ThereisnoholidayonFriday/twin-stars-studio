@@ -1,4 +1,56 @@
+import { acquireModelSlot } from "./modelRequestQueue";
 import type { ModelConfig } from "./types";
+import { resolveModelProfile } from "../server/modelProfile.mjs";
+import {
+  parseGenerationProgress,
+  type GenerationProgress,
+} from "./generationProgress";
+
+export async function readModelResponse(
+  response: Response,
+  onProgress?: (progress: GenerationProgress) => void,
+) {
+  if (!response.headers.get("content-type")?.includes("application/x-ndjson"))
+    return response.json();
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("模型进度连接已中断。");
+  const decoder = new TextDecoder();
+  let pending = "",
+    result: ModelResult | undefined;
+  const parse = (line: string) => {
+    if (!line.trim()) return;
+    const frame = JSON.parse(line);
+    if (frame.type === "progress") {
+      const progress = parseGenerationProgress(frame.progress);
+      if (progress) onProgress?.(progress);
+    } else if (frame.type === "result") result = frame.data;
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      pending += done
+        ? decoder.decode()
+        : decoder.decode(value, { stream: true });
+      let end;
+      while ((end = pending.indexOf("\n")) >= 0) {
+        parse(pending.slice(0, end));
+        pending = pending.slice(end + 1);
+      }
+      if (done) {
+        parse(pending);
+        break;
+      }
+    }
+    if (!result)
+      throw new Error(
+        "模型连接已中断，未收到最终结果；请核对服务商记录后再重试。",
+      );
+    return { data: result };
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
 
 export const protocolLabels = {
   openai: "OpenAI 兼容 · Chat Completions",
@@ -6,11 +58,17 @@ export const protocolLabels = {
   anthropic: "Claude · Messages",
   gemini: "Gemini · 原生接口",
 };
-export type ModelAction = "models" | "test" | "chat" | "image";
+export type ModelAction = "models" | "connection" | "test" | "chat" | "image";
 export type ModelResult = {
+  connectionOnly?: boolean;
+  modelAvailable?: boolean;
+  requestDetails?: string;
+  requestPrompt?: string;
+  providerDetail?: string;
   ok: boolean;
   error?: string;
   httpStatus?: number;
+  errorCategory?: string;
   elapsedMs: number;
   checkedAt: string;
   text?: string;
@@ -18,6 +76,7 @@ export type ModelResult = {
   models?: { id: string; name: string }[];
   outputTokens?: number;
   outputTruncated?: boolean;
+  partialText?: string;
   taskId?: string;
 };
 export type ChatInput = {
@@ -103,10 +162,10 @@ export function clearModelKey(id: string) {
 export function modelFingerprint(model: ModelConfig, token: string) {
   return JSON.stringify([
     model.baseUrl.trim(),
+    model.connectionMode,
     model.modelId.trim(),
     model.protocol || "openai",
-    model.timeoutSeconds ?? 60,
-    model.maxOutputTokens ?? 2048,
+    model.maxOutputTokens ?? 8192,
     model.modelsPath,
     model.chatPath,
     model.imagePath,
@@ -124,6 +183,21 @@ export function modelIsImage(model: ModelConfig) {
       model.capabilities.some((c) => ["image", "edit", "mask"].includes(c)))
   );
 }
+export function usesApilioBanana(model: ModelConfig) {
+  if (model.imageAdapter === "apilio-banana") return true;
+  try {
+    return (
+      (!model.imageAdapter || model.imageAdapter === "standard") &&
+      (model.protocol || "openai") === "openai" &&
+      new URL(model.baseUrl).hostname === "api.apilio.ai" &&
+      /^(?:gemini-nano-banana|nano-banana|gemini-[\w.-]*image)[\w.-]*$/i.test(
+        model.modelId.trim(),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
 export async function modelRequest(
   model: ModelConfig,
   action: ModelAction,
@@ -133,16 +207,25 @@ export async function modelRequest(
     prompt?: string;
     size?: string;
     imageResolution?: "1K" | "2K" | "4K";
+    aspectRatio?: "auto";
     images?: string[];
     signal?: AbortSignal;
+    onProgress?: (progress: GenerationProgress) => void;
   } = {},
 ): Promise<ModelResult> {
+  model = resolveModelProfile(model);
   const start = performance.now();
+  let release: (() => void) | undefined;
   try {
     if (options.token === undefined) await restoreModelKeys();
-    const timeout = AbortSignal.timeout(
-      ((model.timeoutSeconds || 60) + 5) * 1000,
+    if (action === "image") options.onProgress?.({ stage: "queued" });
+    release = await acquireModelSlot(
+      `${model.id}:${model.baseUrl}:${model.modelId}`,
+      model.concurrency,
+      options.signal,
     );
+    options.signal?.throwIfAborted();
+    if (action === "image") options.onProgress?.({ stage: "generating" });
     const response = await fetch("/api/studio/model", {
       method: "POST",
       headers: {
@@ -151,21 +234,23 @@ export async function modelRequest(
       },
       cache: "no-store",
       credentials: "same-origin",
-      signal: options.signal
-        ? AbortSignal.any([options.signal, timeout])
-        : timeout,
+      signal: options.signal,
       body: JSON.stringify({
         config: model,
         action,
+        ...(action === "image" && options.onProgress
+          ? { streamProgress: true }
+          : {}),
         token: options.token ?? getModelKey(model),
         messages: options.messages,
         prompt: options.prompt,
         size: options.size,
         imageResolution: options.imageResolution,
+        aspectRatio: options.aspectRatio,
         images: options.images,
       }),
     });
-    const payload = await response.json();
+    const payload = await readModelResponse(response, options.onProgress);
     if (!response.ok || !payload.data || typeof payload.data.ok !== "boolean")
       throw new Error(
         payload.error || "本机模型服务未返回有效结果，请重启软件或预览服务",
@@ -179,11 +264,15 @@ export async function modelRequest(
       error:
         error instanceof Error &&
         ["AbortError", "TimeoutError"].includes(error.name)
-          ? "请求已取消或超时；服务端可能仍在处理"
+          ? options.signal?.aborted
+            ? "请求已停止；服务端可能仍在处理"
+            : "连接已中断或服务商超时；请核对服务商记录后再重试"
           : error instanceof Error && error.message !== "Failed to fetch"
             ? error.message
             : "无法连接本机模型服务，请重启软件或预览服务",
     };
+  } finally {
+    release?.();
   }
 }
 export const formatLatency = (ms: number) =>

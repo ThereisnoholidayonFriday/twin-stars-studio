@@ -30,6 +30,17 @@ function fixture(enabled = true) {
   return { service, updater, savePreferences };
 }
 describe("desktop update lifecycle", () => {
+  it("keeps release notes readable for GitHub HTML and full changelog responses", () => {
+    const { service, updater } = fixture();
+    updater.emit('update-available', { version: '0.1.2', releaseNotes: [
+      { version: '0.1.2', note: '<p>新增画布 &amp; 更新弹窗</p><ul><li>修复保存</li></ul>' },
+    ] });
+    expect(service.snapshot().releaseNotes).toBe('0.1.2\n新增画布 & 更新弹窗\n• 修复保存');
+    expect(updater.downloadUpdate).not.toHaveBeenCalled();
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    updater.emit('update-not-available');
+    expect(service.snapshot().releaseNotes).toBe('');
+  });
   it("checks once at a time and never silently downloads or installs on quit", async () => {
     const { service, updater } = fixture();
     expect(updater.autoDownload).toBe(false);

@@ -65,8 +65,9 @@ export function makeProject(
           ? "精细制作 · 保留每一处细节"
           : "快速出图 · 从一个灵感开始",
     category,
+    ...(!demo && category === 'set' ? { skillBinding: { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' } } : {}),
     updatedAt: now(),
-    cover: "/images/chair.jpg",
+    cover: demo ? "/images/chair.jpg" : "",
     platform: demo ? "天猫" : "亚马逊",
     brand: demo ? "LOOM" : "",
     language: "简体中文",
@@ -104,7 +105,7 @@ export function makeProject(
           {
             id: uid("msg"),
             role: "director",
-            text: "从你的产品与需求开始。上传产品图片和图需，或直接描述希望完成的设计。你也可以载入示例资料体验完整流程。",
+            text: "从你的产品与需求开始。上传产品图片和图需，或直接描述希望完成的设计。",
             time: "刚刚",
           },
         ],
@@ -181,118 +182,17 @@ export function makeProject(
   };
 }
 export function initialState(): StudioState {
-  const main = makeProject("LOOM · 春日的松弛感", "set", true);
-  const fine = makeProject("留白之间 · 产品精修", "fine", true);
-  fine.stage = "intake";
-  const quick = makeProject("一个舒适的角落", "quick", true);
-  quick.cover = "/images/interior.jpg";
-  quick.stage = "intake";
   return {
     version: 1,
     view: "home",
-    activeProjectId: main.id,
-    projects: [main, fine, quick],
+    activeProjectId: "",
+    projects: [],
     sidebarCollapsed: false,
-    teamName: "我的设计团队",
+    teamName: "我的工作空间",
     updateChannel: "stable",
     autoUpdate: true,
-    models: [
-      {
-        id: "demo-reasoning",
-        name: "Studio Reasoner",
-        provider: "演示服务",
-        baseUrl: "",
-        modelId: "demo-reasoner",
-        capabilities: ["text", "vision"],
-        status: "demo",
-        concurrency: 3,
-      },
-      {
-        id: "demo-image",
-        name: "Studio Image",
-        provider: "演示服务",
-        baseUrl: "",
-        modelId: "demo-image",
-        capabilities: ["image", "edit", "vision"],
-        status: "demo",
-        concurrency: 2,
-      },
-    ],
-    personas: [
-      {
-        id: "director",
-        name: "星序",
-        role: "主控",
-        tone: "清晰、简洁，主动归纳下一步",
-        avatar: "星",
-        color: "#4767a6",
-        modelId: "demo-reasoning",
-        enabled: true,
-      },
-      {
-        id: "strategy",
-        name: "知予",
-        role: "策划",
-        tone: "善于分析，注重用户与卖点",
-        avatar: "知",
-        color: "#ad8564",
-        modelId: "demo-reasoning",
-        enabled: true,
-      },
-      {
-        id: "visual",
-        name: "予白",
-        role: "视觉",
-        tone: "温暖，有审美判断，用具体画面表达",
-        avatar: "予",
-        color: "#658674",
-        modelId: "demo-reasoning",
-        enabled: true,
-      },
-      {
-        id: "review",
-        name: "明察",
-        role: "审核",
-        tone: "客观、准确，对照证据提出可修复问题",
-        avatar: "明",
-        color: "#8b779f",
-        modelId: "demo-reasoning",
-        enabled: true,
-      },
-    ],
-    connectors: [
-      {
-        id: "lovart",
-        name: "Lovart",
-        type: "MCP",
-        endpoint: "",
-        enabled: false,
-        status: "unconfigured",
-      },
-      {
-        id: "liblib",
-        name: "Liblib",
-        type: "API",
-        endpoint: "",
-        enabled: false,
-        status: "unconfigured",
-      },
-      {
-        id: "dingtalk",
-        name: "钉钉",
-        type: "MCP",
-        endpoint: "",
-        enabled: false,
-        status: "unconfigured",
-      },
-      {
-        id: "wechat",
-        name: "微信 ClawBot",
-        type: "Channel",
-        endpoint: "",
-        enabled: false,
-        status: "unconfigured",
-      },
-    ],
+    models: [],
+    personas: [],
+    connectors: [],
   };
 }

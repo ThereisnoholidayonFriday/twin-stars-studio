@@ -1,0 +1,73 @@
+const { id, atomic, read } = require('./service-storage.cjs');
+const path = require('node:path');
+function createLovartAdapter(profile, credentials) {
+  const file = path.join(profile, 'lovart-connection.json');
+  async function connect(config, action) {
+    const endpoint = new URL(config.endpoint);
+    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) throw new Error('Lovart MCP 需要 HTTPS 服务地址');
+    const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([import('@modelcontextprotocol/sdk/client/index.js'), import('@modelcontextprotocol/sdk/client/streamableHttp.js')]);
+    const key = (await credentials.list()).find(k => k.id === 'studio-lovart' && k.baseUrl === config.endpoint)?.key;
+    const client = new Client({ name: 'twin-stars-studio', version: '0.1.28' });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers: key ? { Authorization: `Bearer ${key}` } : {} } }));
+      return await action(client);
+    } finally { await client.close().catch(() => {}); }
+  }
+  async function configure(value) {
+    if (value.token) await credentials.save({ id: 'studio-lovart', baseUrl: value.endpoint, key: value.token });
+    const result = await connect(value, client => client.listTools());
+    const selected = result.tools.find(t => t.name === value.toolName);
+    if (value.toolName && !selected) throw new Error('指定生成工具不存在');
+    if (selected && !/image|图片|图像|generate/i.test(selected.name + ' ' + selected.description)) throw new Error('请选择图片生成工具');
+    const queryTool = result.tools.find(t => t.name === value.queryTool);
+    if (value.queryTool && (!queryTool || !queryTool.annotations?.readOnlyHint && !/get|query|status|查询/i.test(queryTool.name))) throw new Error('任务查询必须选择实际的只读查询工具');
+    const config = { endpoint: value.endpoint, toolName: value.toolName || '', queryTool: value.queryTool || '', queryField: value.queryField || 'task_id', resultPaths: value.resultPaths || {}, fields: value.fields || {}, defaults: value.defaults || {}, tools: result.tools, verifiedAt: new Date().toISOString() };
+    await atomic(file, config); return config;
+  }
+  async function generate(input) {
+    const config = await read(file);
+    if (!config?.toolName || !config.fields.prompt || !config.fields.image) throw new Error('请先连接 Lovart 并配置生成工具的提示词、参考图字段');
+    return connect(config, async client => {
+      const tools = await client.listTools();
+      const tool = tools.tools.find(t => t.name === config.toolName);
+      if (!tool) throw new Error('Lovart 生成工具已不可用');
+      const args = { ...config.defaults };
+      for (const [key, value] of Object.entries({ prompt: input.prompt, image: input.image, width: input.width, height: input.height, model: 'vertex/nano-banana-2-1', resolution: '2K', project: input.projectId })) if (config.fields[key] && value !== undefined) {
+        const field = config.fields[key], schema = tool.inputSchema?.properties?.[field];
+        if (!schema) throw new Error('配置字段不在真实工具定义中：' + field);
+        args[field] = schema.type === 'array' ? [value] : value;
+      }
+      if (!config.fields.model && !Object.values(args).includes('vertex/nano-banana-2-1')) throw new Error('Lovart 必须明确配置 Nano Banana 2.1 模型字段');
+      if (!config.fields.resolution && !Object.values(args).includes('2K')) throw new Error('Lovart 必须明确配置 2K 分辨率字段');
+      const result = await client.callTool({ name: config.toolName, arguments: args }, undefined, { timeout: 300000 });
+      if (result.isError) throw new Error('Lovart 返回工具错误：' + JSON.stringify(result.content));
+      return normalizeLovartResult(result, config);
+    });
+  }
+  async function query(taskId) {
+    const config = await read(file);
+    if (!taskId || !config?.queryTool) throw new Error('Lovart 未配置任务查询工具或未返回任务 ID，请核对服务商；不会重新生图');
+    return connect(config, async client => {
+      const schema = config.tools.find(t => t.name === config.queryTool)?.inputSchema;
+      const args = { [config.queryField]: taskId, ...(schema?.properties?.include_images ? { include_images: true } : {}) };
+      return normalizeLovartResult(await client.callTool({ name: config.queryTool, arguments: args }, undefined, { timeout: 30000 }), config);
+    });
+  }
+  return { configure, generate, query, status: () => read(file) };
+}
+function normalizeLovartResult(result, config) {
+  if (result.isError) throw new Error('Lovart 查询返回错误：' + JSON.stringify(result.content));
+  let structured = result.structuredContent;
+  if (!structured) for (const block of result.content || []) if (block.type === 'text') { try { structured = JSON.parse(block.text); break; } catch {} }
+  const readPath = field => {
+    const keys = (config.resultPaths?.[field] || field).split('.');
+    if (keys.some(k => ['__proto__', 'prototype', 'constructor'].includes(k))) throw new Error('无效结果字段');
+    return keys.reduce((value, key) => value?.[key], structured);
+  };
+  const lovartResult = Object.fromEntries(['task_id', 'artifact_id', 'tool_result_reference', 'status', 'url', 'project_id', 'model', 'resolution'].map(k => [k, readPath(k)]));
+  const images = (result.content || []).filter(c => c.type === 'image').map(c => `data:${c.mimeType};base64,${c.data}`);
+  const imageUrl = readPath('image_url');
+  if (!images.length && typeof imageUrl === 'string' && /^https:\/\//.test(imageUrl)) images.push(imageUrl);
+  return { raw: result, images, lovartResult, status: lovartResult.status, taskId: lovartResult.task_id, toolName: config.toolName, verifiedAt: config.verifiedAt };
+}
+module.exports = { createLovartAdapter, normalizeLovartResult };

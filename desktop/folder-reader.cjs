@@ -196,6 +196,6 @@ function createFolderReader(profile) {
       "不支持的文件工具；只允许列目录、搜索文件名、读取文件和查看图片。",
     );
   }
-  return { grant, tool };
+  return { grant, tool, resolve };
 }
 module.exports = { createFolderReader };

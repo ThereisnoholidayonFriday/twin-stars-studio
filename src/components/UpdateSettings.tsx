@@ -42,7 +42,7 @@ export default function UpdateSettings({
     setInstalling(true);
     try {
       await backupWorkspaceBeforeUpdate();
-      await bridge.install();
+      if (!await bridge.install()) throw new Error("install-not-ready");
     } catch {
       onNotify("更新前备份未完成，请稍后重试。应用尚未重启。");
       setInstalling(false);
@@ -119,7 +119,7 @@ export default function UpdateSettings({
             <span style={{ width: `${state.progress}%` }} />
           </div>
         )}
-        {state.status === "available" && (
+        {(state.status === "available" || (state.status === "error" && state.availableVersion)) && (
           <div className="settings-update-actions">
             <button
               className="primary settings-action"

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { makeProject } from "./data";
 import {
   canvasModelPrompt,
   requestCanvasModel,
@@ -37,6 +38,25 @@ const imageInput: CanvasModelInput = {
   model: { ...input.model, category: "image", capabilities: ["image", "edit"] },
 };
 const signal = () => new AbortController().signal;
+it("uses project memory for generation but keeps image observation independent of remembered style", async () => {
+  const project = makeProject("shared memory");
+  project.memory = {
+    version: 1,
+    enabled: true,
+    entries: [
+      { id: "m", text: "不添加品牌水印", updatedAt: new Date().toISOString() },
+    ],
+  };
+  expect(canvasModelPrompt({ ...imageInput, project })).toContain(
+    "不添加品牌水印",
+  );
+  expect(
+    canvasModelPrompt({ ...input, project, operation: "prompt-reverse" }),
+  ).not.toContain("不添加品牌水印");
+  const fetcher = mock({ ok: true, images: [png], elapsedMs: 1 });
+  await requestCanvasModel({ ...imageInput, count: 1, project }, signal());
+  expect(JSON.stringify(body(fetcher))).toContain("不添加品牌水印");
+});
 it("angle reference sends actual pixels and returns a reusable angle prompt", async () => {
   const fetcher = mock({
     ok: true,
@@ -68,6 +88,44 @@ it("angle reference sends actual pixels and returns a reusable angle prompt", as
   ).toBe(false);
 });
 afterEach(() => vi.unstubAllGlobals());
+it("product migration sends two ordered references through the image adapter", async () => {
+  const fetcher = mock({ ok: true, images: [png], elapsedMs: 20 });
+  const migration = {
+    ...imageInput,
+    operation: "migrate" as const,
+    count: 1,
+    references: [
+      { url: png, name: "product" },
+      { url: png, name: "scene" },
+    ],
+  };
+  const result = await requestCanvasModel(migration, signal());
+  expect(result.ok).toBe(true);
+  expect(body(fetcher).action).toBe("image");
+  expect(body(fetcher).prompt).toContain(
+    "第 1 张是产品参考，第 2 张是目标场景",
+  );
+  expect(body(fetcher).images).toHaveLength(2);
+});
+it("product migration rejects missing references or edit capability before sending a request", async () => {
+  const fetcher = mock();
+  const result = await requestCanvasModel(
+    { ...imageInput, operation: "migrate", count: 1 },
+    signal(),
+  );
+  expect(result.ok).toBe(false);
+  const unsupported = await requestCanvasModel(
+    {
+      ...imageInput,
+      operation: "migrate",
+      references: [input.references[0], input.references[0]],
+      model: { ...imageInput.model, capabilities: ["image"] },
+    },
+    signal(),
+  );
+  expect(unsupported.ok).toBe(false);
+  expect(fetcher).not.toHaveBeenCalled();
+});
 function mock(...results: Record<string, unknown>[]) {
   const fetcher = vi.fn(
     async () => new Response(JSON.stringify({ data: results.shift() })),

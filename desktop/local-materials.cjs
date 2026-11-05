@@ -4,13 +4,14 @@ const crypto = require("node:crypto");
 const { unzipSync, strFromU8 } = require("fflate");
 const { XMLParser } = require("fast-xml-parser");
 const sharp = require("sharp");
+const { extra, parseExtra, officePreview } = require('./material-formats.cjs');
 const MAX_FILE = 50 * 1024 * 1024;
 const IMAGE = /\.(png|jpe?g|webp|tiff?|bmp|gif)$/i;
 const OFFICE = /\.(xlsx|pptx|docx)$/i;
 const TEXT = /\.(txt|md|csv|json|ya?ml)$/i;
 const FONT = /\.(otf|ttf)$/i;
 const supported = (name) =>
-  IMAGE.test(name) || OFFICE.test(name) || TEXT.test(name) || FONT.test(name);
+  IMAGE.test(name) || OFFICE.test(name) || TEXT.test(name) || FONT.test(name) || extra.test(name);
 const array = (value) =>
   value == null ? [] : Array.isArray(value) ? value : [value];
 const xml = new XMLParser({
@@ -256,14 +257,20 @@ async function imagePreview(bytes, name) {
     originalHeight: meta.height,
   };
 }
-async function parseMaterial(bytes, name) {
+async function parseMaterial(bytes, name, options = {}) {
   const warnings = [],
     images = [];
   let content = "";
-  if (IMAGE.test(name)) images.push(await imagePreview(bytes, name));
+  if (IMAGE.test(name)) {
+    const metadata = await sharp(bytes, { limitInputPixels: 80_000_000 }).metadata();
+    if (/\.tiff?$/i.test(name) && metadata.pages > 1) {
+      for (let page = 0; page < metadata.pages; page++) {
+        const png = await sharp(bytes, { page, pages: 1, limitInputPixels: 80_000_000 }).png().toBuffer();
+        images.push(await imagePreview(png, `${name} 第 ${page + 1} 页`));
+      }
+    } else images.push(await imagePreview(bytes, name));
+  }
   else if (TEXT.test(name)) {
-    if (bytes.length > 2 * 1024 * 1024)
-      throw new Error("文本超过 2 MB，请拆分后导入。");
     content =
       bytes[0] === 0xff && bytes[1] === 0xfe
         ? bytes.subarray(2).toString("utf16le")
@@ -274,7 +281,7 @@ async function parseMaterial(bytes, name) {
     content = officeText(entries, path.extname(name).toLowerCase());
     const locations = mediaLocations(entries);
     const media = Object.keys(entries).filter((key) => /\/media\//.test(key));
-    for (const entry of media.slice(0, 100)) {
+    for (const entry of media) {
       try {
         images.push(
           await imagePreview(
@@ -286,14 +293,15 @@ async function parseMaterial(bytes, name) {
         warnings.push(`${entry} 内嵌图片无法解码。`);
       }
     }
-    if (media.length > 100) warnings.push("仅提取前 100 张内嵌图片。");
     content +=
       "\n[读取说明：已提取正文/单元格缓存值及可解码的内嵌图片；未渲染版式、图表、形状或重新计算公式。内嵌图片名称中的定位信息表示其锚点或页面；没有定位信息时不能推断其与某单元格/页面的对应关系。]";
-  } else throw new Error("暂不支持解析此格式。");
-  if (content.length > 40000) {
-    content = content.slice(0, 40000);
-    warnings.push("正文超过 40000 字符，仅提取前部，请拆分文件读取其余内容。");
-  }
+    if (options.renderOffice) {
+      try { const preview = await officePreview(bytes, name); images.push(...preview.images); warnings.push(...preview.warnings); }
+      catch (error) { warnings.push(`页面预览未完成：${error.message}`); }
+    }
+  } else if (extra.test(name)) return parseExtra(bytes, name, parseMaterial, options.depth || 0);
+  else throw new Error("暂不支持解析此格式。");
+  if (/\.gif$/i.test(name)) warnings.push('GIF 按静态首帧预览读取，不表示动画全部帧已分析');
   return { content, images, warnings };
 }
 function createMaterialLibrary() {
@@ -386,4 +394,5 @@ module.exports = {
   parseMaterial,
   officeText,
   imagePreview,
+  supported,
 };

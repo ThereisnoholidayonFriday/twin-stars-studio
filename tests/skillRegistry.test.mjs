@@ -1,0 +1,65 @@
+import { it, expect, afterEach } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createSkillRegistry, BUILTIN_VERSION } from '../desktop/skill-registry.cjs';
+const roots = [];
+it('installs a standalone skill, persists its enabled state and keeps project versions pinned', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-skill-md-')); roots.push(root);
+  const input = path.join(root, 'SKILL.md');
+  const profile = path.join(root, 'profile');
+  await fs.writeFile(input, '---\nname: copywriter\ndescription: Write product copy\n---\nUse short sentences.');
+  const registry = createSkillRegistry(profile);
+  const first = await registry.importPackage(input);
+  expect(first.status).toBe('ready');
+  await registry.importPackage(input);
+  expect((await registry.list()).length).toBe(2);
+  await fs.writeFile(input, '---\nname: copywriter\n---\nUse concise paragraphs.');
+  const next = await registry.importPackage(input);
+  expect((await registry.checkVersions(first)).latest).toBe(next.version);
+  expect((await registry.content(first)).documents[0].content).toContain('short sentences');
+  await registry.enable(next, false);
+  const reopened = createSkillRegistry(profile);
+  await expect(reopened.content(next)).rejects.toThrow('停用');
+  await reopened.enable(next, true);
+  expect((await reopened.content(next)).documents[0].content).toContain('concise paragraphs');
+});
+it('does not import adjacent files for a single markdown skill with missing references', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-skill-md-ref-')); roots.push(root);
+  await fs.writeFile(path.join(root, 'SKILL.md'), '---\nname: references\n---\nRead [guide](guide.md).');
+  await fs.writeFile(path.join(root, 'guide.md'), 'Adjacent private content');
+  const registry = createSkillRegistry(path.join(root, 'profile'));
+  const skill = await registry.importPackage(path.join(root, 'SKILL.md'));
+  expect(skill.status).toBe('missing');
+  expect(skill.missing).toContain('guide.md');
+});
+afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }); });
+it('imports immutable versions and identifies missing references and scripts', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-skills-')); roots.push(root);
+  const input = path.join(root, 'input'); await fs.mkdir(input);
+  await fs.writeFile(path.join(input, 'SKILL.md'), '---\nname: example\ndescription: Test\n---\nRead [reference](reference.md).');
+  const registry = createSkillRegistry(path.join(root, 'profile'));
+  const incomplete = await registry.importPackage(input); expect(incomplete.status).toBe('missing');
+  await fs.writeFile(path.join(input, 'reference.md'), 'Run python scripts/run.py');
+  const next = await registry.importPackage(input); expect(next.status).toBe('partial'); expect(next.version).not.toBe(incomplete.version);
+  expect((await registry.list()).length).toBe(3);
+  await registry.enable(next, false); await expect(registry.content(next)).rejects.toThrow('停用');
+});
+it('loads the full pinned Max dependency graph and rejects a missing version', async () => {
+  const registry = createSkillRegistry(os.tmpdir());
+  const result = await registry.content({ id: 'twin-stars-agent-max', version: BUILTIN_VERSION });
+  expect(result.missing).toEqual([]);
+  expect(result.documents.some(d => d.path.endsWith('commercial-workflow.md'))).toBe(true);
+  expect(result.documents.some(d => d.path.includes('prompt-writing-method'))).toBe(true);
+  await expect(registry.content({ id: 'twin-stars-agent-max', version: 'old' })).rejects.toThrow('版本');
+});
+it('never marks an imported package with an unreferenced executable script as fully supported', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-skill-script-')); roots.push(root);
+  const input = path.join(root, 'input'); await fs.mkdir(input);
+  await fs.writeFile(path.join(input, 'SKILL.md'), '---\nname: scripted\n---\nSummarize supplied data.');
+  await fs.writeFile(path.join(input, 'run.py'), 'raise RuntimeError("must not execute")');
+  const registry = createSkillRegistry(path.join(root, 'profile'));
+  const imported = await registry.importPackage(input);
+  expect(imported.status).toBe('partial'); expect(imported.scripts).toContain('run.py');
+  expect((await registry.content(imported)).status).toBe('partial');
+});

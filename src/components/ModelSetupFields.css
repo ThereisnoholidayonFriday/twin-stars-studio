@@ -1,0 +1,188 @@
+/* Apple-inspired web controls using the application's existing system font/blue. */
+.api-setup {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.api-model-search {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 24px;
+  color: #69717d;
+  font-size: 12px;
+}
+.api-model-search input {
+  border: 1px solid #e0e4ea;
+  background: white;
+  border-radius: 10px;
+  padding: 11px 13px;
+  width: 100%;
+}
+.api-category {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  background: #f0f1f4;
+  border-radius: 12px;
+}
+.api-category button {
+  border: 0;
+  border-radius: 9px;
+  padding: 10px;
+  background: transparent;
+  color: #667085;
+  font-weight: 500;
+  cursor: pointer;
+}
+.api-category button[aria-pressed="true"] {
+  background: white;
+  color: #1c1c1e;
+  box-shadow: 0 1px 4px #10182815;
+}
+.api-fields,
+.api-advanced-body {
+  display: grid;
+  gap: 16px;
+}
+.api-fields label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+}
+.api-fields label > span {
+  display: inline !important;
+  margin-left: 4px;
+}
+.api-fields label > input,
+.api-secret {
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+}
+.api-advanced-body > label,
+.api-advanced-body > .settings-form-grid > label {
+  display: grid;
+  gap: 7px;
+}
+.settings-modal-backdrop:has(.api-setup) {
+  backdrop-filter: none;
+  background: rgb(24 35 52 / 25%);
+}
+.api-setup label {
+  color: #363a43;
+}
+.api-setup label > span {
+  font-weight: 400;
+  color: #767b84;
+  font-size: 11px;
+}
+.api-setup input:not([type="checkbox"]),
+.api-setup select {
+  min-height: 42px;
+  background: #fafbfc;
+  border-radius: 10px;
+}
+.api-secret {
+  position: relative;
+}
+.api-secret input {
+  width: 100%;
+  padding-right: 42px !important;
+}
+.api-secret button {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+}
+.api-key-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  color: #69717d;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.api-key-note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.api-advanced {
+  border: 1px solid #e6e8ec;
+  border-radius: 12px;
+}
+.api-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 13px;
+  cursor: pointer;
+  list-style: none;
+}
+.api-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.api-advanced > summary small {
+  margin-left: auto;
+  color: #707783;
+  font-size: 11px;
+}
+.api-advanced-body {
+  padding: 16px;
+  border-top: 1px solid #eceef1;
+}
+.api-setup .model-connection {
+  background: #f6f8fb;
+  border: 0;
+  border-radius: 12px;
+  padding: 14px;
+}
+.api-setup .model-connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.api-setup .model-connection-actions .secondary {
+  background: white;
+  border-radius: 8px;
+  padding: 9px 12px;
+  color: #0066d9;
+  border: 1px solid #e0e6ee;
+}
+.api-setup .model-test-result {
+  overflow-wrap: anywhere;
+}
+.api-setup .model-test-result pre {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.settings-modal:has(.api-setup) {
+  width: min(580px, calc(100vw - 32px));
+  border-radius: 20px;
+}
+.settings-modal:has(.api-setup) .settings-modal-heading {
+  padding-bottom: 16px;
+}
+.settings-modal:has(.api-setup) .settings-form {
+  gap: 0;
+}
+.settings-modal:has(.api-setup) .settings-modal-footer {
+  position: sticky;
+  bottom: -24px;
+  background: white;
+  margin-top: 20px;
+  padding-top: 16px;
+  z-index: 1;
+}
+@media (max-width: 600px) {
+  .api-setup .settings-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .api-advanced > summary {
+    flex-wrap: wrap;
+  }
+  .api-advanced > summary small {
+    margin-left: 24px;
+  }
+}

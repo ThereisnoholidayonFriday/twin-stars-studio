@@ -1,8 +1,21 @@
 import { prepareModelImages } from "./modelReferences";
 import { cacheProjectImage } from "./imageDownloads";
-import { modelIsImage, modelRequest, type ChatInput } from "./modelApi";
+import {
+  modelIsImage,
+  modelRequest,
+  type ChatInput,
+  type ModelResult,
+} from "./modelApi";
+import {
+  workbenchImageSettings,
+  workbenchImageSize,
+  type WorkbenchImageSettings,
+} from "./workbenchImageSettings";
 import type { Asset, DocumentAsset, ModelConfig } from "./types";
 import { materialContext } from "./materialContext";
+import { buildProjectContext, imageReferenceContext } from "./projectMemory";
+import type { Project } from "./types";
+import type { GenerationProgress } from "./generationProgress";
 
 // The same routing drives both the composer hint and the actual request.
 export function workbenchModelAction(model: ModelConfig): "image" | "chat" {
@@ -17,12 +30,19 @@ export async function requestWorkbenchModel(
   references: Asset[] = [],
   documents: DocumentAsset[] = [],
   onProgress?: (text: string) => void,
+  onImageProgress?: (progress: GenerationProgress) => void,
+  generation?: WorkbenchImageSettings,
+  project?: Project,
 ) {
   const action = workbenchModelAction(model);
   const started = performance.now();
   const observations: string[] = [];
   try {
     const context = materialContext(documents);
+    const projectContext = project
+      ? buildProjectContext(project, prompt, action)
+      : "";
+    const imageContext = projectContext + imageReferenceContext(references);
     if (references.length > 128)
       throw new Error("本轮最多读取 128 张图片，请分轮分析。");
     if (action === "chat" && references.length > 4) {
@@ -45,7 +65,7 @@ export async function requestWorkbenchModel(
             },
             {
               role: "user",
-              content: `用户要求：${prompt.slice(0, 10000)}${context}\n\n本批图片依次为：${batch.map((asset) => asset.name).join("；")}`,
+              content: `${projectContext}\n\n用户要求：${prompt}${context}\n\n本批图片依次为：${batch.map((asset) => asset.name).join("；")}`,
               images,
             },
           ],
@@ -72,7 +92,7 @@ export async function requestWorkbenchModel(
             role: "user" as const,
             content,
           })),
-          { role: "user", content: prompt.slice(0, 10000) + context },
+          { role: "user", content: prompt + context },
         ],
       });
       if (!reply.ok || !reply.text?.trim())
@@ -91,7 +111,7 @@ export async function requestWorkbenchModel(
         ? {
             ...message,
             content:
-              message.content.slice(0, 10000) +
+              message.content +
               context +
               (references.length
                 ? `\n引用图片依次为：${references.map((asset) => asset.name).join("；")}`
@@ -100,14 +120,66 @@ export async function requestWorkbenchModel(
           }
         : message,
     );
-    const result = await modelRequest(model, action, {
-      ...(action === "image"
-        ? { prompt: prompt + context, images }
-        : { messages: withImages }),
-      signal,
-    });
+    const settings = generation
+      ? workbenchImageSettings(generation)
+      : undefined;
+    const requestedCount = action === "image" ? settings?.count || 1 : 1;
+    const generated: string[] = [];
+    let result!: ModelResult;
+    for (let index = 0; index < requestedCount; index++) {
+      if (action === "image")
+        onProgress?.(`正在生成第 ${index + 1}/${requestedCount} 张图片…`);
+      result = await modelRequest(model, action, {
+        ...(action === "image" ? { onProgress: onImageProgress } : {}),
+        ...(action === "image"
+          ? {
+              prompt:
+                (imageContext
+                  ? imageContext + "\n\n本次用户要求（优先于历史）：\n"
+                  : "") +
+                prompt +
+                context +
+                (settings
+                  ? `\n输出要求：${settings.ratio === "auto" ? "自动决定画幅比例，不限定固定比例" : `比例 ${settings.ratio}`}，清晰度 ${settings.resolution}。本次只生成一张完整图片，不要拼图。以这些输出参数为准。`
+                  : ""),
+              images,
+              ...(settings
+                ? {
+                    size: workbenchImageSize(settings),
+                    ...(settings.ratio === "auto"
+                      ? { aspectRatio: "auto" as const }
+                      : {}),
+                    imageResolution: settings.resolution,
+                  }
+                : {}),
+            }
+          : { messages: withImages }),
+        signal,
+      });
+      if (action === "image" && result.ok) {
+        const returned = [...new Set(result.images || [])];
+        const fresh = returned.filter((url) => !generated.includes(url));
+        generated.push(...fresh);
+        if (settings && (returned.length !== 1 || fresh.length !== 1)) {
+          result = {
+            ...result,
+            ok: false,
+            error: `本次请求 1 张图片，接口返回 ${returned.length} 张，其中新增 ${fresh.length} 张。已停止后续请求。`,
+          };
+        }
+      }
+      if (!result.ok) break;
+    }
+    if (action === "image")
+      result = {
+        ...result,
+        images: generated,
+        elapsedMs: settings
+          ? Math.round(performance.now() - started)
+          : result.elapsedMs,
+      };
     const assets: Asset[] =
-      result.ok && action === "image"
+      action === "image"
         ? (result.images || []).map((url, index) => ({
             id: crypto.randomUUID(),
             name: `${model.name} · 生成图片 ${index + 1}`,
@@ -147,11 +219,17 @@ export async function requestWorkbenchModel(
       assets,
       delivery: complete ? ("complete" as const) : ("failed" as const),
       latencyMs: result.elapsedMs,
+      callDetails: [result.requestDetails, result.providerDetail]
+        .filter(Boolean)
+        .join("\n\n"),
+      requestPrompt: result.requestPrompt,
       text: complete
         ? action === "image"
           ? `已${references.length ? "按引用图片修改并生成" : "生成"} ${assets.length} 张图片，已加入项目图库。可继续输入修改要求。${cacheWarning}`
           : result.text!
-        : `调用失败：${result.error || "接口未返回有效内容，请核对服务商任务记录后再试。"}`,
+        : result.outputTruncated
+          ? `${result.error}\n\n${result.partialText ? `以下是已返回的部分回答（未完成）：\n\n${result.partialText}` : "模型未返回可展示的正文。"}`
+          : `调用失败：${result.error || "接口未返回有效内容，请核对服务商任务记录后再试。"}${assets.length ? ` 已保留 ${assets.length} 张已完成图片（计划 ${requestedCount} 张）。${cacheWarning}` : ""}`,
     };
   } catch (error) {
     return {

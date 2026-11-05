@@ -1,3 +1,4 @@
+import { isActiveItem } from "../lifecycle";
 import { useRef } from "react";
 import { Plus, X } from "lucide-react";
 import type { WorkbenchProps } from "../types";
@@ -78,7 +79,7 @@ export default function ResearchPanel({
                 {
                   id: uid("message"),
                   role: "assistant",
-                  text: "研究需求已记录。当前原型尚未执行联网搜索或店铺分析。",
+                  text: "研究需求已记录。请上传店铺页面截图或文字资料后，在对话中提交分析要求。",
                   time: now(),
                 },
               ],
@@ -187,7 +188,7 @@ export default function ResearchPanel({
                   {
                     id: uid("message"),
                     role: "assistant",
-                    text: "参考链接已加入研究需求。当前原型尚未读取网页内容。",
+                    text: "参考链接已加入研究需求。链接保存在项目中；请上传页面内容以进行分析。",
                     time: now(),
                   },
                 ],
@@ -201,6 +202,7 @@ export default function ResearchPanel({
       </LocalFiles>
       <div className="ds-reference-grid">
         {project.assets
+          .filter(isActiveItem)
           .filter((a) => project.researchAssetIds?.includes(a.id))
           .map((asset) => (
             <figure key={asset.id}>

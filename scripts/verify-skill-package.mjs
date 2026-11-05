@@ -1,0 +1,31 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import assert from 'node:assert/strict';
+const require = createRequire(import.meta.url);
+const builderRequire = createRequire(require.resolve('electron-builder'));
+const asar = createRequire(builderRequire.resolve('app-builder-lib'))('@electron/asar');
+const root = path.resolve(process.argv[2] || 'release/skill-beta-final/win-unpacked');
+const archive = path.join(root, 'resources', 'app.asar');
+let checked = 0;
+async function verifyTree(directory) {
+  for (const item of await fs.readdir(directory, { withFileTypes: true })) {
+    const file = path.join(directory, item.name);
+    if (item.isDirectory()) await verifyTree(file);
+    else {
+      assert.equal(Buffer.compare(asar.extractFile(archive, file), await fs.readFile(file)), 0, `Stale packaged file: ${file}`);
+      checked++;
+    }
+  }
+}
+await verifyTree('desktop');
+await verifyTree('dist');
+const manifest = JSON.parse(await fs.readFile('resources/skills-manifest.json', 'utf8'));
+const installed = JSON.parse(await fs.readFile(path.join(root, 'resources', 'studio-resources', 'skills-manifest.json'), 'utf8'));
+assert.deepEqual(installed, manifest);
+const metadata = JSON.parse(asar.extractFile(archive, 'package.json').toString());
+assert.equal(metadata.version, process.argv[3] || '0.1.28-beta.1');
+const result = { ok: true, root, checkedFiles: checked, skillVersion: manifest.version, appVersion: metadata.version };
+await fs.mkdir('build-cache', { recursive: true });
+await fs.writeFile('build-cache/skill-package-report.json', JSON.stringify(result, null, 2));
+console.log(JSON.stringify(result));

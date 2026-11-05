@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "project_id": "PROJECT_ID",
+  "agent_name": "Twin Stars",
+  "items": [
+    {
+      "selling_point_id": "SP-001",
+      "source_fact": "",
+      "evidence_ids": [],
+      "evidence_status": "blocked",
+      "confidence": "low",
+      "feature": "",
+      "advantage": "",
+      "benefit": "",
+      "buyer_objection_resolved": "",
+      "audience": "",
+      "visual_proof": "",
+      "copy_ids": [],
+      "recommended_asset_types": [],
+      "priority": 1,
+      "risk_notes": [],
+      "prohibited_exaggerations": []
+    }
+  ]
+}

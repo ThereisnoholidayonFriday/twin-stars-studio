@@ -14,3 +14,7 @@ docs/screenshots/
 *.pem
 *.p12
 *.pfx
+resources/runtime/
+resources/ocr/
+resources/**/__pycache__/
+resources/**/*.pyc

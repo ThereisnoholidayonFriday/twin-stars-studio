@@ -4,6 +4,8 @@ import { saveOriginalImage } from "../imageDownloads";
 import type { Project } from "../types";
 import { maxInputKey, newMaxWorkflow } from "../maxWorkflow";
 import "./MaxWorkflowPanel.css";
+import ImageGenerationProgress from "./ImageGenerationProgress";
+import { generationKey } from "../generationProgress";
 
 export default function MaxWorkflowPanel({
   project,
@@ -25,7 +27,12 @@ export default function MaxWorkflowPanel({
       <div className="max-flow-bar">
         <span>
           <b>Max 自动流程</b>
-          <small role="status">{flow?.label || "添加资料后自动开始"}</small>
+          <small role="status">
+            {flow?.label ||
+              (project.autoRunPaused
+                ? "已暂停，点击继续开始"
+                : "添加资料后自动开始")}
+          </small>
         </span>
         <button
           className="button secondary"
@@ -49,6 +56,23 @@ export default function MaxWorkflowPanel({
         </button>
       </div>
       {flow?.error && <p role="alert">{flow.error}</p>}
+      {running && flow?.jobs.some((job) => job.status === "reserved") && (
+        <div className="max-generation-placeholders">
+          {flow.jobs
+            .filter((job) => job.status === "reserved")
+            .map((job) => (
+              <ImageGenerationProgress
+                key={job.id}
+                progressKey={generationKey("max", project.id, job.id)}
+                label={
+                  flow.items?.find((item) => item.id === job.itemId)?.title ||
+                  "生成图片"
+                }
+                fallback="preparing"
+              />
+            ))}
+        </div>
+      )}
       {!running && flow?.jobs.some((job) => job.status === "reserved") && (
         <button
           className="button secondary"

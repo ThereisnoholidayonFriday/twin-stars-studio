@@ -1,0 +1,7 @@
+extends: ./electron-builder.yml
+directories:
+  output: release/local-skills-0.1.44
+extraMetadata:
+  version: 0.1.44
+nsis:
+  runAfterFinish: false

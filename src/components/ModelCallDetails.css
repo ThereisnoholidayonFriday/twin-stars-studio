@@ -1,0 +1,39 @@
+.model-call-details {
+  margin-top: 8px;
+  max-width: 100%;
+  color: #566075;
+  font-size: 12px;
+  line-height: 1.65;
+  text-align: left;
+}
+.model-call-details summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 4px 0;
+}
+.model-call-details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+  margin: 6px 0;
+  padding: 12px;
+  background: #f3f5f9;
+  border: 1px solid #e3e7ef;
+  border-radius: 10px;
+  font: inherit;
+  user-select: text;
+}
+.model-call-details button {
+  padding: 5px 9px;
+  border: 1px solid #dce2ec;
+  border-radius: 7px;
+  color: #0066cc;
+  background: #fff;
+  cursor: pointer;
+}
+.model-call-details small {
+  display: block;
+  margin-top: 5px;
+  color: #778196;
+}

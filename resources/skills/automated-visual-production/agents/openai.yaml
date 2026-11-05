@@ -1,0 +1,6 @@
+interface:
+  display_name: "Twin Stars Automated Production"
+  short_description: "批准范围内全画面生成，按原因修复并保护已通过内容与逻辑资产预算"
+  default_prompt: "Use $automated-visual-production to generate approved integrated samples and assets, diagnose failed attempts, and revise affected images while protecting passing features."
+policy:
+  allow_implicit_invocation: true

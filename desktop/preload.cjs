@@ -2,9 +2,21 @@ const { ipcRenderer, contextBridge } = require("electron");
 contextBridge.exposeInMainWorld(
   "studioDesktop",
   Object.freeze({
+    services: Object.freeze({
+      call: (action, input) => ipcRenderer.invoke('studio:services:call', { action, input }),
+      onEvent: (listener) => {
+        const handler = (_event, value) => listener(value);
+        ipcRenderer.on('studio:services:event', handler);
+        return () => ipcRenderer.removeListener('studio:services:event', handler);
+      },
+    }),
     clipboard: Object.freeze({
       writeText: (text) =>
         ipcRenderer.invoke("studio:clipboard:write-text", text),
+    }),
+    web: Object.freeze({
+      tool: (id, input) => ipcRenderer.invoke("studio:web:tool", { id, input }),
+      cancel: (id) => ipcRenderer.invoke("studio:web:cancel", id),
     }),
     folder: Object.freeze({
       choose: (initialPath) =>
@@ -203,6 +215,7 @@ if (process.argv.includes("--studio-smoke")) {
         workbench?.click();
         (await waitFor('button[title="新建项目"]')).click();
         (await waitFor('.new-project-modal button[type="submit"]')).click();
+        (await waitFor(".wb-attachment-menu > summary")).click();
         const folderButton = await waitFor(
           'button[aria-label="关联本地文件夹"]',
         );
@@ -216,8 +229,9 @@ if (process.argv.includes("--studio-smoke")) {
           !document.querySelector(".material-dialog") &&
           !document.querySelector(".wb-reference-strip img") &&
           !document.querySelector('[aria-label="关联文件夹"]').open;
-        [...document.querySelectorAll("button")]
-          .find((button) => button.textContent === "保存资料副本")
+        document.querySelector(".wb-attachment-menu > summary").click();
+        [...document.querySelectorAll(".wb-attachment-options button")]
+          .find((button) => button.textContent.trim() === "导入资料")
           .click();
         await waitFor(".material-dialog");
         [...document.querySelectorAll(".material-dialog button")]

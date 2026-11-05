@@ -1,13 +1,18 @@
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-const repository = "ThereisnoholidayonFriday/twin-stars-studio-releases";
+import { createRequire } from 'node:module';
+import { readRelease, assertNewerVersion, releaseRepository, validateManifest } from './release-policy.mjs';
+const requireUpdater = createRequire(import.meta.resolve('electron-updater'));
+const { load } = requireUpdater('js-yaml');
+const repository = releaseRepository;
+if (process.env.RELEASE_APPROVED !== 'true')
+  throw new Error('发布未获明确触发；请使用 release:push 或确认手动发布工作流。');
 const token = process.env.GH_TOKEN;
 if (!token)
   throw new Error(
     "Missing RELEASE_TOKEN Actions secret. Set a fine-grained token for the public releases repository with Contents read/write permission.",
   );
-const pkg = JSON.parse(await readFile("package.json", "utf8")),
-  tag = `v${pkg.version}`;
+const { version, tag, notes: releaseNotes } = await readRelease();
 const headers = {
   Authorization: `Bearer ${token}`,
   Accept: "application/vnd.github+json",
@@ -25,7 +30,7 @@ async function request(url, options = {}) {
 }
 const names = (await readdir("release")).filter(
   (name) =>
-      name.endsWith(".exe") && name.includes(`-${pkg.version}-`) &&
+      name.endsWith(".exe") && name.includes(`-${version}-`) &&
     name.includes("Setup") &&
     !name.includes("__uninstaller"),
 );
@@ -33,6 +38,8 @@ if (names.length !== 1)
   throw new Error("Expected exactly one Windows installer");
 const installer = names[0];
 const installerData = await readFile(`release/${installer}`);
+const manifest = load(await readFile('release/latest.yml', 'utf8'));
+validateManifest(manifest, { version, notes: releaseNotes, installer, data: installerData });
 await writeFile(
   "release/SHA256SUMS.txt",
   `${createHash("sha256").update(installerData).digest("hex")}  ${installer}\n`,
@@ -54,18 +61,24 @@ if (lookup.ok) {
     process.exit(0);
   }
 } else if (lookup.status === 404) {
+  release = null;
+} else throw new Error(`Cannot inspect release: HTTP ${lookup.status}`);
+const latest = await fetch(`${api}/releases/latest`, { headers });
+if (latest.ok) assertNewerVersion(version, (await latest.json()).tag_name);
+else if (latest.status !== 404) throw new Error(`Cannot inspect latest release: HTTP ${latest.status}`);
+if (!release) {
   release = await request(`${api}/releases`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       tag_name: tag,
-      name: `Twin Stars Studio ${pkg.version}`,
+      name: `Twin Stars Studio ${version}`,
       draft: true,
       prerelease: false,
-      body: "Windows x64 安装版。包含最新的功能改进与修复。\n\n项目与素材保留在本机。安装包内不包含源码仓库访问令牌。\n\n内部测试版尚未进行 Windows 代码签名。",
+      body: releaseNotes,
     }),
   });
-} else throw new Error(`Cannot inspect release: HTTP ${lookup.status}`);
+}
 for (const name of files) {
   const existing = release.assets?.find((asset) => asset.name === name);
   if (existing)
@@ -86,6 +99,6 @@ for (const name of files) {
 await request(`${api}/releases/${release.id}`, {
   method: "PATCH",
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ draft: false, make_latest: "true" }),
+  body: JSON.stringify({ draft: false, make_latest: "true", body: releaseNotes }),
 });
 console.log(`Published https://github.com/${repository}/releases/tag/${tag}`);

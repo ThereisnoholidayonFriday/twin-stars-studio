@@ -1,3 +1,4 @@
+import { validProjectMemory } from "./projectMemory";
 import type { Asset, DocumentAsset, Project, StudioState } from "./types";
 export const uid = (prefix = "id") => `${prefix}-${crypto.randomUUID()}`;
 export const now = () => new Date().toISOString();
@@ -151,6 +152,8 @@ export function createProjectExport(project: Project) {
     version: 1,
     project: {
       ...project,
+      skillRunId: undefined,
+      linkedFolder: undefined,
       documents,
       ...(brandDocuments ? { brandDocuments } : {}),
       ...(researchDocuments ? { researchDocuments } : {}),
@@ -343,6 +346,16 @@ export function validateImportedProject(data: unknown): Project {
     if (!Array.isArray(list) || list.length > 10000) fail();
     uniqueIds(list);
   }
+  for (const item of [p, ...p.assets, ...p.messages]) {
+    for (const key of ["archivedAt", "deletedAt"] as const) {
+      const value = (item as unknown as Record<string, unknown>)[key];
+      if (
+        value !== undefined &&
+        (!str(value, 100) || !Number.isFinite(Date.parse(value as string)))
+      )
+        fail();
+    }
+  }
   for (const asset of p.assets) {
     if (
       !str(asset.name) ||
@@ -392,8 +405,9 @@ export function validateImportedProject(data: unknown): Project {
     }
   }
   const nodeIds = new Set(p.nodes.map((n) => n.id));
+  if (p.memory !== undefined && !validProjectMemory(p.memory)) fail();
   if (p.canvasChat !== undefined) {
-    if (!Array.isArray(p.canvasChat) || p.canvasChat.length > 100) fail();
+    if (!Array.isArray(p.canvasChat) || p.canvasChat.length > 10000) fail();
     uniqueIds(p.canvasChat);
     for (const message of p.canvasChat) {
       if (
@@ -587,8 +601,14 @@ export function validateImportedProject(data: unknown): Project {
   return {
     ...p,
     id: uid("project"),
+    archivedAt: undefined,
+    deletedAt: undefined,
+    autoRunPaused: true,
     // Imported project files cannot authorize automatic paid execution.
     maxWorkflow: undefined,
+    skillRunId: undefined,
+    skillBinding: undefined,
+    linkedFolder: undefined,
     documents,
     ...(brandDocuments ? { brandDocuments } : {}),
     ...(researchDocuments ? { researchDocuments } : {}),
@@ -601,6 +621,15 @@ export function recoverState(state: StudioState): StudioState {
     ...state,
     projects: state.projects.map((p) => ({
       ...p,
+      messages: p.messages.map((message) =>
+        message.delivery === "pending"
+          ? {
+              ...message,
+              delivery: "failed" as const,
+              errorDetail: "软件已重启，上次请求已中断。",
+            }
+          : message,
+      ),
       tasks: p.tasks.map((t) =>
         t.status === "running" || t.status === "queued"
           ? { ...t, status: "paused", error: "演示已暂停，可继续运行" }

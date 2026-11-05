@@ -767,6 +767,25 @@ export const OPERATIONS: OperationDefinition[] = [
   }),
 ];
 
+// Keep retired definitions for saved projects; only this catalogue creates new tasks.
+const RETIRED_OPERATIONS = new Set<OperationId>([
+  "image-collect",
+  "image-select",
+  "color-adjust",
+  "upscale",
+  "crop",
+  "rotate",
+  "split",
+  "layer-separate",
+  "grid",
+]);
+export const AVAILABLE_OPERATIONS = OPERATIONS.filter(
+  (operation) => !RETIRED_OPERATIONS.has(operation.id),
+);
+export function isAvailableOperation(id: string): id is OperationId {
+  return AVAILABLE_OPERATIONS.some((operation) => operation.id === id);
+}
+
 export const OPERATION_MAP = Object.fromEntries(
   OPERATIONS.map((operation) => [operation.id, operation]),
 ) as Record<OperationId, OperationDefinition>;

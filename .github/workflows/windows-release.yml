@@ -1,8 +1,14 @@
 name: Windows release
 on:
   push:
-    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      confirm_release:
+        description: '确认向所有用户推送此版本（须先更新版本号和更新说明）'
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -10,6 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
+    if: github.event_name == 'push' || inputs.confirm_release == true
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -30,8 +37,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Test
         run: pnpm test
-      - name: Assign increasing release version
-        run: node scripts/set-ci-version.mjs
+      - name: Validate explicit release version and notes
+        run: node scripts/release-policy.mjs
       - name: Build Windows installer
         run: pnpm desktop:dist
       - name: Verify packaged application
@@ -39,11 +46,24 @@ jobs:
         run: |
           $out = Join-Path $PWD 'release/smoke-ci'
           $exe = Join-Path $PWD 'release/win-unpacked/Twin Stars Studio.exe'
-          $process = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', ('"--smoke-output=' + $out + '"')) -PassThru -Wait
+          $process = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', ('"--smoke-output=' + $out + '"')) -WindowStyle Hidden -PassThru -Wait
           if ($process.ExitCode -ne 0) { throw 'Packaged application smoke test failed' }
           $report = Get-Content (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
           if (-not $report.ok) { throw 'Packaged application readiness failed' }
+      - name: Preserve verified installer and update files
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            release/*Setup.exe
+            release/*.blockmap
+            release/latest.yml
+            release/smoke-ci/report.json
+            docs/release-notes.md
+          if-no-files-found: error
+          retention-days: 14
       - name: Publish installer to public releases repository
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_APPROVED: 'true'
         run: node scripts/publish-release.mjs

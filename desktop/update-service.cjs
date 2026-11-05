@@ -1,5 +1,16 @@
 const { EventEmitter } = require("node:events");
 
+function releaseNotesText(notes) {
+  const text = Array.isArray(notes)
+    ? notes.map(item => typeof item?.note === 'string' ? `${item.version || ''}\n${item.note}` : '').join('\n\n')
+    : typeof notes === 'string' ? notes : '';
+  return text.replace(/<\/(?:p|div|h[1-6]|li)>|<br\s*\/?\s*>/gi, '\n')
+    .replace(/<li\b[^>]*>/gi, '• ').replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    .trim().slice(0, 12000);
+}
+
 class UpdateService extends EventEmitter {
   constructor(
     updater,
@@ -35,10 +46,7 @@ class UpdateService extends EventEmitter {
       this.patch({
         status: "available",
         availableVersion: info.version,
-        releaseNotes:
-          typeof info.releaseNotes === "string"
-            ? info.releaseNotes.slice(0, 12000)
-            : "",
+        releaseNotes: releaseNotesText(info.releaseNotes),
         progress: 0,
         error: "",
         lastChecked: new Date().toISOString(),
@@ -48,6 +56,8 @@ class UpdateService extends EventEmitter {
       this.patch({
         status: "up-to-date",
         availableVersion: "",
+        releaseNotes: "",
+        progress: 0,
         error: "",
         lastChecked: new Date().toISOString(),
       }),

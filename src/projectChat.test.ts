@@ -1,6 +1,55 @@
 import { expect, it } from "vitest";
-import { initialState } from "./data";
+import type { ModelConfig, Persona } from "./types";
+function initialState() {
+  const models: ModelConfig[] = ["a", "b"].map((id) => ({
+    id,
+    name: `成员${id}`,
+    modelId: id,
+    provider: "test",
+    baseUrl: "http://localhost/v1",
+    capabilities: ["text"],
+    status: "unverified",
+    concurrency: 1,
+  }));
+  const personas: Persona[] = [
+    {
+      id: "persona",
+      name: "策划",
+      role: "分析",
+      tone: "",
+      avatar: "",
+      color: "",
+      modelId: "a",
+      enabled: true,
+    },
+  ];
+  return { models, personas };
+}
 import { projectChatActors } from "./projectChat";
+it("quick call uses only the selected model unless others are explicitly mentioned", () => {
+  const s = initialState(),
+    [m, n] = s.models;
+  const options = {
+    models: s.models,
+    personas: [],
+    activeModelId: m.id,
+    participantModelIds: [m.id, n.id],
+    scope: "current" as const,
+  };
+  expect(
+    projectChatActors({ ...options, text: "分析产品" }).map((a) => a.modelId),
+  ).toEqual([m.id]);
+  expect(
+    projectChatActors({ ...options, text: `@${n.name} 一起分析` }).map(
+      (a) => a.modelId,
+    ),
+  ).toEqual([m.id, n.id]);
+  expect(
+    projectChatActors({ ...options, scope: "team", text: "分析产品" }).map(
+      (a) => a.modelId,
+    ),
+  ).toEqual([m.id, n.id]);
+});
 it("routes mentions and project members as separate actors while deduplicating repeated models", () => {
   const s = initialState();
   const m = s.models[0],

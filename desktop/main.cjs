@@ -17,7 +17,8 @@ const fs = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 
 const traySmoke = process.argv.includes("--tray-smoke");
-const smoke = process.argv.includes("--smoke-test") || traySmoke;
+const verifySkillRuntime = process.argv.includes('--verify-skill-runtime');
+const smoke = process.argv.includes("--smoke-test") || traySmoke || verifySkillRuntime;
 if (smoke) app.disableHardwareAcceleration();
 const smokeArg = process.argv.find((value) =>
   value.startsWith("--smoke-output="),
@@ -25,10 +26,11 @@ const smokeArg = process.argv.find((value) =>
 const smokeRoot = smokeArg
   ? path.resolve(smokeArg.slice("--smoke-output=".length))
   : path.join(app.getPath("temp"), "twin-stars-smoke");
-app.setName("Twin Stars Studio");
+const skillBeta = app.getVersion().includes('-beta');
+app.setName(skillBeta ? 'Twin Stars Studio Beta' : "Twin Stars Studio");
 const profilePath = smoke
   ? path.join(smokeRoot, "profile")
-  : path.join(app.getPath("appData"), "Twin Stars Studio");
+  : path.join(app.getPath("appData"), skillBeta ? 'Twin Stars Studio Beta' : "Twin Stars Studio");
 require("node:fs").mkdirSync(profilePath, { recursive: true });
 app.setPath("userData", profilePath);
 protocol.registerSchemesAsPrivileged([
@@ -113,11 +115,28 @@ else {
   app
     .whenReady()
     .then(async () => {
+      if (verifySkillRuntime) {
+        try { console.log(JSON.stringify(await require('./runtime-verification.cjs').verifyRuntime(smokeRoot, profilePath))); app.exit(0); }
+        catch (error) { await fs.mkdir(smokeRoot, { recursive: true }); await fs.writeFile(path.join(smokeRoot, 'runtime-report.json'), JSON.stringify({ ok: false, error: error.stack }, null, 2)); app.exit(1); }
+        return;
+      }
       const { APP_URL, desktopHandler, isAppUrl, canOpenExternal } =
         await import(pathToFileURL(path.join(__dirname, "protocol.mjs")).href);
+      const { forwardModel } = await import(
+        pathToFileURL(path.join(__dirname, "../server/modelBridge.mjs")).href
+      );
+      const recordCall = require("./model-call-log.cjs").createModelCallLog(
+        profilePath,
+      );
       protocol.handle(
         "twin-stars",
-        desktopHandler(path.join(app.getAppPath(), "dist")),
+        desktopHandler(path.join(app.getAppPath(), "dist"), {
+          callModel: async (...args) => {
+            const result = await forwardModel(...args);
+            await recordCall(result);
+            return result;
+          },
+        }),
       );
       session.defaultSession.setPermissionRequestHandler(
         (_webContents, _permission, callback) => callback(false),
@@ -220,6 +239,28 @@ else {
         clipboard.writeText(value);
         return { ok: true };
       });
+      const webReader = require("./web-reader.cjs").createWebReader({
+        BrowserWindow,
+        session,
+      });
+      for (const action of ["tool", "cancel"])
+        ipcMain.handle(`studio:web:${action}`, async (event, value) => {
+          if (
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            !isAppUrl(event.senderFrame.url)
+          )
+            throw new Error("不允许的网页请求");
+          try {
+            if (action === "cancel") {
+              webReader.cancel(value);
+              return { ok: true };
+            }
+            return await webReader.tool(value?.id, value?.input);
+          } catch (error) {
+            return { ok: false, error: error.message || "网页读取失败" };
+          }
+        });
       const folderReader = require("./folder-reader.cjs").createFolderReader(
         profilePath,
       );
@@ -322,6 +363,17 @@ else {
       }
       const { createCredentialStore } = require("./model-credentials.cjs");
       const credentials = createCredentialStore(profilePath, safeStorage);
+      const studioServices = require('./studio-services.cjs').createStudioServices({
+        profile: profilePath, folders: folderReader, web: webReader, credentials,
+        dialog, window: mainWindow, shell,
+        notify: (value) => { if (!mainWindow.isDestroyed()) mainWindow.webContents.send('studio:services:event', value); },
+      });
+      ipcMain.handle('studio:services:call', async (event, request) => {
+        if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || !isAppUrl(event.senderFrame.url)) throw new Error('不允许的软件工具请求');
+        try { return { ok: true, data: await studioServices.call(request?.action, request?.input) }; }
+        catch (error) { return { ok: false, error: error.message || '软件工具执行失败' }; }
+      });
+      if (!smoke) void studioServices.recover().catch(error => errors.push('skill recovery: ' + error.message));
       for (const action of ["list", "save", "remove"]) {
         ipcMain.handle(`studio:credentials:${action}`, async (event, value) => {
           if (
@@ -400,7 +452,7 @@ else {
       } catch {}
       const updates = new UpdateService(autoUpdater, {
         version: app.getVersion(),
-        enabled: app.isPackaged && !smoke,
+        enabled: app.isPackaged && !smoke && !skillBeta,
         autoCheck: updatePreferences.autoCheck,
         savePreferences: (value) =>
           fs.writeFile(preferencesPath, JSON.stringify(value)),
@@ -424,7 +476,7 @@ else {
       updateIpc("download", () => updates.download());
       updateIpc("preferences", (value) => updates.preferences(value));
       updateIpc("install", () => updates.install());
-      if (!smoke && app.isPackaged) {
+      if (!smoke && app.isPackaged && !skillBeta) {
         const firstCheck = setTimeout(() => {
           if (updates.state.autoCheck) void updates.check();
         }, 6000);
@@ -432,7 +484,7 @@ else {
           () => {
             if (updates.state.autoCheck) void updates.check();
           },
-          4 * 60 * 60 * 1000,
+          15 * 60 * 1000,
         );
         app.on("before-quit", () => {
           clearTimeout(firstCheck);
