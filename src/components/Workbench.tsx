@@ -1126,9 +1126,6 @@ export default function Workbench({
           </div>
         )}
         <div className="wb-chat-top">
-          <div className="wb-chat-topic">
-            <strong>{project.name}</strong>
-          </div>
           <div className="wb-project-actions">
             <button onClick={() => go("intake")}>
               <FolderOpen size={14} />
