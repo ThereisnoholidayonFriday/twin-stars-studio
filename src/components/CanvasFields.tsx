@@ -110,6 +110,7 @@ export function CanvasOutputSettings({
             style={position}
             role="dialog"
             aria-label="输出设置面板"
+            onClick={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
@@ -130,6 +131,7 @@ export function CanvasOutputSettings({
                         ? "active"
                         : ""
                     }
+                    aria-pressed={["auto", "original"].includes(value.sizeMode)}
                     title="跟随参考原图比例"
                     onClick={() =>
                       onChange({
@@ -146,6 +148,7 @@ export function CanvasOutputSettings({
                   {OUTPUT_RATIOS.map((ratio) => (
                     <button
                       key={ratio}
+                      aria-pressed={value.sizeMode === "ratio" && value.ratio === ratio}
                       className={
                         value.sizeMode === "ratio" && value.ratio === ratio
                           ? "active"
@@ -161,6 +164,7 @@ export function CanvasOutputSettings({
                   ))}
                 </div>
                 <button
+                  aria-pressed={value.sizeMode === "custom"}
                   className={`cf-custom-toggle ${value.sizeMode === "custom" ? "active" : ""}`}
                   onClick={() => onChange({ sizeMode: "custom" })}
                 >

@@ -151,7 +151,7 @@ function size(node: CanvasNode) {
   return {
     width:
       Number(node.measured?.width || node.style?.width) ||
-      (node.data.kind === "group" ? 650 : 340),
+      (node.data.kind === "group" ? 650 : 480),
     height:
       Number(node.measured?.height || node.style?.height) ||
       (node.data.kind === "group" ? 480 : 340),
@@ -166,7 +166,7 @@ export function placeOutputNodes(
   const bounds = (node: CanvasNode, all: CanvasNode[]) => {
     const point = worldPosition(node, all);
     const picture = ["image", "result"].includes(node.data.kind);
-    const width = Number(node.measured?.width) || (picture ? 268 : 340);
+    const width = Number(node.measured?.width) || (picture ? 268 : 480);
     const height =
       Number(node.measured?.height) ||
       (picture

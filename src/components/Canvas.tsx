@@ -82,6 +82,7 @@ import type { Asset, CanvasNodeData, CanvasProps } from "../types";
 import { exportProject, resolveSize } from "../utils";
 import "@xyflow/react/dist/style.css";
 import "./Canvas.css";
+import "./CanvasDark.css";
 import StudioCard from "./CanvasNodeCard";
 import { NodeContext, useNodeActions } from "./CanvasNodeContext";
 import { createCanvasRenderer, canvasSnapshot } from "../canvasRendering";
@@ -458,6 +459,8 @@ function CanvasWorkspace({
 }: CanvasProps) {
   const visible = useProjectSessionVisibility();
   const flow = useReactFlow<StudioNode>();
+  const workspaceElement = useRef<HTMLDivElement>(null);
+  const setInteracting = (active: boolean) => workspaceElement.current?.classList.toggle("is-interacting", active);
   const projectRef = useRef(project);
   projectRef.current = project;
   const fileInput = useRef<HTMLInputElement>(null);
@@ -1325,6 +1328,7 @@ function CanvasWorkspace({
       ![
         "generate",
         "migrate",
+        "angle",
         "prompt-reverse",
         "angle-reference",
         "prompt-edit",
@@ -1334,7 +1338,7 @@ function CanvasWorkspace({
         `${definition.label}的模型执行尚未接入，未发送请求。可在图片生成节点连接参考图并输入改图要求。`,
       );
     }
-    const imageOutput = operationId === "generate" || operationId === "migrate";
+    const imageOutput = ["generate", "migrate", "angle"].includes(operationId);
     // An explicitly selected model must never silently fall back to another provider.
     const requestedModelId = node.data.modelId;
     const model = requestedModelId
@@ -3088,6 +3092,7 @@ function CanvasWorkspace({
 
   return (
     <div
+      ref={workspaceElement}
       className="canvas-workspace"
       onPointerDownCapture={(event) => {
         const target = event.target as HTMLElement;
@@ -3399,6 +3404,7 @@ function CanvasWorkspace({
               nodes={renderedNodes}
               edges={renderedEdges}
               nodeTypes={nodeTypes}
+              onlyRenderVisibleElements
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onEdgeClick={() => {
@@ -3454,7 +3460,7 @@ function CanvasWorkspace({
                   connectionDragRef.current?.reconnectId,
                 )
               }
-              onNodeDragStart={history}
+              onNodeDragStart={() => { history(); setInteracting(true); }}
               onNodeContextMenu={(event, node) => {
                 event.preventDefault();
                 const p = projectRef.current;
@@ -3471,7 +3477,7 @@ function CanvasWorkspace({
                 setToolMenu(false);
                 setNodeMenu({ x: event.clientX, y: event.clientY });
               }}
-              onNodeDragStop={(_, node) => attachToGroup(node)}
+              onNodeDragStop={(_, node) => { setInteracting(false); attachToGroup(node); }}
               onNodeClick={(event, n) => {
                 if (
                   (event.target as HTMLElement).closest(
@@ -3541,7 +3547,9 @@ function CanvasWorkspace({
                   });
                 }
               }}
+              onMoveStart={() => setInteracting(true)}
               onMoveEnd={(_, viewport) => {
+                setInteracting(false);
                 setZoom(Math.round(viewport.zoom * 100));
                 onChange({ viewport });
               }}
@@ -3603,7 +3611,7 @@ function CanvasWorkspace({
                 variant={BackgroundVariant.Dots}
                 gap={24}
                 size={1}
-                color="#d0d5df"
+                color="#39414e"
               />
               {showMinimap && (
                 <MiniMap
@@ -3611,7 +3619,7 @@ function CanvasWorkspace({
                   nodeColor={(n) =>
                     n.data.kind === "prompt" ? "#999999" : "#737373"
                   }
-                  maskColor="rgba(230,234,242,.65)"
+                  maskColor="rgba(17,20,26,.72)"
                   pannable
                   zoomable
                 />

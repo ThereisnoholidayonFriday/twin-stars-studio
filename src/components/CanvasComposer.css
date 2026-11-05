@@ -1024,8 +1024,8 @@
   display: none !important;
 }
 .cc-node-follow.cc-v2 textarea.cc-prompt {
-  min-height: 130px !important;
-  height: 150px;
+  min-height: 66px !important;
+  height: 66px;
   max-height: 240px;
   font-size: 14px !important;
   line-height: 1.8;
@@ -1063,8 +1063,8 @@
 }
 @media (max-height: 650px) {
   .cc-node-follow.cc-v2 textarea.cc-prompt {
-    min-height: 100px !important;
-    height: 110px;
+    min-height: 66px !important;
+    height: 66px;
   }
   .cc-node-follow.is-expanded textarea.cc-prompt {
     min-height: 130px !important;
