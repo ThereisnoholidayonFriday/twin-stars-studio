@@ -1,4 +1,4 @@
-Twin Stars Studio 0.1.52
+Twin Stars Studio 0.1.53
 
 本次为完整功能整合更新，包含此前本机迭代和 GitHub 上的项目资料库、画布及检索改进。适用于 Windows x64。
 

@@ -76,7 +76,8 @@ if (process.argv.includes("--studio-smoke")) {
     const observer = new MutationObserver(check);
     async function check() {
       const root = document.getElementById("root");
-      if (!root?.querySelector("button")) return;
+      if (!root?.querySelector(".studio-shell .sidebar") ||
+          !root.textContent.includes("工作空间")) return;
       observer.disconnect();
       let hermesBridgeAvailable = false;
       let modelBridgeAvailable = false;
@@ -91,7 +92,7 @@ if (process.argv.includes("--studio-smoke")) {
       let folderLinkUiPassed = false;
       let materialUiError = "";
       const initialWorkspace = root.textContent.includes("工作空间");
-      const initialCanvas = root.textContent.includes("无限画布");
+      let initialCanvas = false;
       let credentialsRecoveredAfterRestart = false;
       try {
         const result = await fetch("/api/studio/hermes", {
@@ -291,6 +292,7 @@ if (process.argv.includes("--studio-smoke")) {
         (await waitFor('button[title="新建项目"]')).click();
         (await waitFor('.new-project-modal button[type="submit"]')).click();
         (await waitFor(".wb-attachment-menu > summary")).click();
+        initialCanvas = root.textContent.includes("无限画布");
         const folderButton = await waitFor(
           'button[aria-label="关联本地文件夹"]',
         );
@@ -319,8 +321,8 @@ if (process.argv.includes("--studio-smoke")) {
         await waitFor(".wb-reference-strip img");
         materialUiPassed =
           !!document.querySelector(".wb-material-references summary") &&
-          root.textContent.includes("2 份原文件保存到本机") &&
-          document.querySelectorAll(".wb-reference-strip img").length === 1;
+          root.textContent.includes("3 份原文件保存到本机") &&
+          document.querySelectorAll(".wb-reference-strip img").length === 3;
       } catch (error) {
         materialUiError = error.message;
       }

@@ -7,8 +7,9 @@ async function verifyRuntime(output, profile) {
   const resources = require('./resource-path.cjs')();
   await fs.mkdir(output, { recursive: true });
   const checks = [];
-  await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading OCR');
+  await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Rendering OCR fixture');
   const png = await sharp(Buffer.from('<svg width="600" height="160"><rect width="600" height="160" fill="white"/><text x="30" y="100" font-size="60">READ 12345</text></svg>')).png().toBuffer();
+  await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading OCR');
   const recognized = await ocr(png); assert.match(recognized.text, /12345/); checks.push('bundled OCR reads real image');
   await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading Office/PDF');
   const document = await officePreview(Buffer.from('{\\rtf1\\ansi Local document FACT 87654}'), 'fixture.rtf');

@@ -7,7 +7,7 @@ import { createFolderReader } from "../desktop/folder-reader.cjs";
 const roots = [];
 afterEach(async () => {
   for (const root of roots.splice(0))
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-folder-"));

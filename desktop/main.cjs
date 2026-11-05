@@ -116,8 +116,15 @@ else {
     .whenReady()
     .then(async () => {
       if (verifySkillRuntime) {
+        const timeout = setTimeout(async () => {
+          await fs.mkdir(smokeRoot, { recursive: true });
+          const stage = await fs.readFile(path.join(smokeRoot, 'runtime-progress.txt'), 'utf8').catch(() => 'starting');
+          await fs.writeFile(path.join(smokeRoot, 'runtime-report.json'), JSON.stringify({ ok: false, error: `Runtime verification timed out: ${stage}` }, null, 2));
+          app.exit(1);
+        }, 180000);
         try { console.log(JSON.stringify(await require('./runtime-verification.cjs').verifyRuntime(smokeRoot, profilePath))); app.exit(0); }
         catch (error) { await fs.mkdir(smokeRoot, { recursive: true }); await fs.writeFile(path.join(smokeRoot, 'runtime-report.json'), JSON.stringify({ ok: false, error: error.stack }, null, 2)); app.exit(1); }
+        finally { clearTimeout(timeout); }
         return;
       }
       const { APP_URL, desktopHandler, isAppUrl, canOpenExternal } =
