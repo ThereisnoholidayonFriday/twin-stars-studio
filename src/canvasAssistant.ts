@@ -1,3 +1,4 @@
+import { canvasNodeToolSchema, createAgentNodeDrafts, type AgentNodeDraft } from './canvasAgentNodes';
 import { projectFolders, type ResourceSource } from "./projectResources";
 import { requestFolderAgent, type FolderMemory } from "./folderAgent";
 import type { Project, CanvasNodeData, ModelConfig } from "./types";
@@ -22,6 +23,7 @@ export type CanvasReply = {
   folderMemory?: FolderMemory;
   answer: string;
   updates: { nodeId: string; fields: Partial<CanvasNodeData> }[];
+  createNodes?: AgentNodeDraft[];
   createImage?: {
     prompt: string;
     referenceIds: string[];
@@ -114,7 +116,9 @@ const instruction = `你是画布创作助手。仅按用户在本轮的要求�
 没有修改时 updates=[]，不需要新生图节点时省略 createImage。不得声称已经生成图片。
 只能修改 selected=true 的节点。文本节点可改 prompt、label、language。图片生成节点可改 prompt、label、language、ratio、resolution、count、width、height、outputSizeMode；图片展示节点只能改 label。
 ratio 支持 1:1,2:3,3:2,3:4,4:3,4:5,5:4,9:16,16:9,21:9；resolution 为 1K/2K/4K，count 为 1–4，width/height 为 1–16384 的整数，自定义宽高必须成对；outputSizeMode 为 auto/ratio/custom。
-用户要修改图片内容时，若已引用图片生成节点则更新该节点提示词；若只有图片则用 createImage 建一个改图节点，referenceIds 只能使用提供的图片节点。可同时参考多图。新建节点不自动运行。保留与要求无关的主体、约束和引用，不改变模型设置、URL、连线和已有图片。`;
+用户要修改图片内容时，若已引用图片生成节点则更新该节点提示词；若只有图片则用 createImage 建一个改图节点，referenceIds 只能使用提供的图片节点。可同时参考多图。新建节点不自动运行。
+其他功能可用 createNodes 数组创建节点草稿（最多8个）：[{"operation":"repair","prompt":"修复说明","params":{"repairScope":"image"},"inputs":{"source":["已引用图片节点ID"]}}]。inputs 键必须是该操作的输入角色，值为已提供节点 ID 数组，禁止编造ID。不要同时使用createImage创建同一任务。节点目录与参数范围：${JSON.stringify(canvasNodeToolSchema())}。
+保留与要求无关的主体、约束和引用，不改变模型设置、URL、连线和已有图片。`;
 export async function requestCanvasAssistant(
   model: ModelConfig,
   snapshot: CanvasChatSnapshot,
@@ -377,6 +381,10 @@ export function planCanvasAssistantChanges(
   );
   let edges = [...project.edges];
   const createdIds: string[] = [];
+  if (reply.createNodes !== undefined) {
+    const fragment = createAgentNodeDrafts(reply.createNodes, snapshot.nodes, makeId);
+    nodes.push(...fragment.nodes); edges.push(...fragment.edges); createdIds.push(...fragment.nodes.map(n => n.id));
+  }
   if (reply.createImage !== undefined) {
     const value = reply.createImage;
     if (

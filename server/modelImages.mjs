@@ -42,8 +42,8 @@ export function parseImage(value) {
   };
 }
 export function parseImages(values = []) {
-  if (!Array.isArray(values) || values.length > 16)
-    invalid("每次最多引用 16 张图片");
+  if (!Array.isArray(values) || values.length > 40)
+    invalid("每次最多引用 40 张图片");
   const images = values.map(parseImage);
   if (images.reduce((sum, image) => sum + image.bytes.length, 0) > TOTAL_LIMIT)
     invalid("引用图片总大小不能超过 128 MB");
@@ -63,8 +63,8 @@ export async function resolveReferenceImages(
       ? input.messages.map((m) => m?.images)
       : []),
   ].filter((v) => v !== undefined);
-  if (lists.some((v) => !Array.isArray(v)) || lists.flat().length > 16)
-    invalid("每次最多引用 16 张图片");
+  if (lists.some((v) => !Array.isArray(v)) || lists.flat().length > 40)
+    invalid("每次最多引用 40 张图片");
   let total = 0;
   const resolve = async (value) => {
     if (typeof value !== "string") invalid("引用图片地址无效");

@@ -586,3 +586,25 @@
 .sn-execution-message.is-error {
   color: #f3b3a8;
 }
+.sn-role-ports { padding: 8px 0; border-bottom: 1px solid var(--canvas-line, #404754); }
+.sn-role-port { position: relative; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 14px; }
+.sn-role-port > span:first-of-type { display: grid; gap: 3px; min-width: 95px; }
+.sn-role-port strong { font-size: 12px; font-weight: 500; }
+.sn-role-port small, .sn-role-preview, .sn-output-label { font-size: 10px; color: #9ca9bc; }
+.sn-role-preview { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sn-role-port button { height: 26px; width: 26px; display: grid; place-items: center; border: 1px solid #414957; border-radius: 7px; background: transparent; color: inherit; }
+.sn-role-port .react-flow__handle { width: 12px; height: 12px; background: #3b91ed; border: 2px solid #aad0ff; }
+.sn-role-port.kind-text .react-flow__handle, .sn-role-port.kind-document .react-flow__handle, .sn-role-port.kind-brand .react-flow__handle { background: #56b59c; border-color: #c3f7dd; }
+.sn-role-port.kind-mask .react-flow__handle { background: #bec5d3; border-color: #fff; border-radius: 3px; }
+.sn-output-label { padding: 4px 14px 0; text-align: right; }
+.canvas-mask-backdrop { position: fixed; inset: 0; z-index: 1000; background: #0009; display: grid; place-items: center; padding: 24px; }
+.canvas-mask-dialog { width: min(860px, 96vw); max-height: 95vh; overflow: auto; background: #23262d; color: #f1f3f7; border: 1px solid #404754; border-radius: 18px; padding: 20px; }
+.canvas-mask-dialog header, .canvas-mask-dialog footer { display: flex; align-items: center; gap: 14px; justify-content: space-between; }
+.canvas-mask-dialog p { color: #aeb8c8; font-size: 12px; }
+.canvas-mask-dialog button { background: #303844; color: #fff; border: 1px solid #536075; padding: 8px 12px; border-radius: 8px; }
+.canvas-mask-dialog button[aria-pressed=true], .canvas-mask-dialog footer button:last-child { background: #0969da; }
+.canvas-mask-image { position: relative; width: fit-content; margin: 12px auto; }
+.canvas-mask-image img { display: block; max-height: 60vh; max-width: 100%; object-fit: contain; }
+.canvas-mask-image canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+.sn-task-notice { margin: 6px 14px; font-size: 11px; line-height: 1.5; color: #aeb8c8; }
+.sn-clear-mask { margin: 6px 14px; background: transparent; border: 1px solid #465063; border-radius: 6px; color: #bcd8ff; padding: 4px 8px; font-size: 11px; }

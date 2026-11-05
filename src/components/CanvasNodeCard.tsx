@@ -1,4 +1,6 @@
 import { memo, useContext, useRef, useState } from "react";
+import CanvasMaskEditor from './CanvasMaskEditor';
+import { inputHandle, outputHandle, outputKind, portLimit } from '../canvasPorts';
 import ModelCallDetails from "./ModelCallDetails";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import {
@@ -53,6 +55,8 @@ function CanvasNodeCard({
   const actions = useContext(NodeContext),
     [expanded, setExpanded] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const importRole = useRef<string | undefined>(undefined);
+  const [maskOpen, setMaskOpen] = useState(false);
   const operation = getOperation(inferOperation(data)),
     params = { ...createOperationParams(operation.id), ...data.params },
     ui = nodeControls(operation.id, params);
@@ -75,6 +79,8 @@ function CanvasNodeCard({
     label: string;
     assetId?: string;
   }[];
+  const portIds = JSON.parse(String(data.inputPortIds || '{}')) as Record<string, string[]>;
+  const maskSource = refs.find(r => (portIds[operation.id === 'migrate' ? 'target' : 'source'] || []).includes(r.id)) || refs[0];
   const patch = (values: Partial<CanvasNodeData>) =>
     actions.patch?.(id, values);
   const importInput = (
@@ -87,7 +93,8 @@ function CanvasNodeCard({
       multiple
       onChange={(event) => {
         const files = Array.from(event.target.files || []);
-        if (files.length) actions.importForNode?.(id, files);
+        if (files.length) actions.importForNode?.(id, files, importRole.current);
+        importRole.current = undefined;
         event.target.value = "";
       }}
     />
@@ -297,7 +304,8 @@ function CanvasNodeCard({
       <Handle
         type="target"
         position={Position.Left}
-        title="IN · 拖到空白添加上游"
+        title="旧版连接"
+        style={{ opacity: 0, pointerEvents: 'none' }}
       />
       <header className="sn-heading">
         <span>
@@ -363,6 +371,24 @@ function CanvasNodeCard({
           {data.status}
         </div>
       )}
+      {!prompt && <div className="sn-role-ports">
+        {operation.inputs.map(role => {
+          const counts = JSON.parse(String(data.inputPortCounts || '{}')) as Record<string, number>;
+          const labels = JSON.parse(String(data.inputPortLabels || '{}')) as Record<string, string>;
+          const count = (counts?.[role.key] || 0) + (role.kind === 'mask' && data.selectionMask ? 1 : 0);
+          return <div key={role.key} className={`sn-role-port kind-${role.kind}`}>
+            <Handle id={inputHandle(role.key)} type="target" position={Position.Left} title={`${role.label} · ${role.kind === 'mask' ? '黑白蒙版' : role.kind === 'image' ? '图片' : '文本'} · ${role.required ? '必需' : '可选'}`}/>
+            <span><strong>{role.label}</strong><small>{role.required ? '必需' : '可选'} · {count}/{portLimit(role)}</small></span>
+            <span className="sn-role-preview" title={labels?.[role.key]}>{labels?.[role.key] || (role.kind === 'mask' && data.selectionMask ? '已绘制选区' : '连接上游')}</span>
+            {['image', 'mask'].includes(role.kind) && <><button className="nodrag nopan" aria-label={`上传${role.label}`} onClick={() => { importRole.current = role.key; input.current?.click(); }}><Plus size={13}/></button><button className="nodrag nopan" aria-label={`选择${role.label}`} onClick={() => actions.chooseReferences?.(id, role.key)}><MousePointer2 size={13}/></button></>}
+          </div>;
+        })}
+        <div className="sn-output-label">输出 · {operation.output === 'text' ? '文本' : operation.output === 'plan' ? '详情方案与逐屏任务' : operation.output === 'layers' ? '可编辑图层' : operation.output === 'images' ? '图片集合' : '图片'}</div>
+      </div>}
+      {maskOpen && maskSource && <CanvasMaskEditor source={maskSource.url} onClose={() => setMaskOpen(false)} onSave={selectionMask => patch({ selectionMask, selectionMaskSourceId: maskSource.id })}/>}
+      {!!data.selectionMask && <button className="nodrag sn-clear-mask" onClick={() => patch({ selectionMask: undefined, selectionMaskSourceId: undefined })}>清除手绘选区</button>}
+      {!prompt && ['replicate', 'migrate'].includes(operation.id) && <p className="sn-task-notice">每张{operation.id === 'replicate' ? '模板' : '场景'}单独执行一次；失败后停止，不自动重试。</p>}
+      {!prompt && operation.id === 'layer-separate' && <p className="sn-task-notice">主体拆层调用 1 次；语义拆层先分析再逐层提取（最多 6 层）。开启背景补全会额外生成 1 张背景。</p>}
       {prompt ? (
         <textarea
           className="sn-prompt sn-text-only nodrag nowheel"
@@ -459,7 +485,7 @@ function CanvasNodeCard({
                 {ui.mask && (
                   <button
                     disabled={!refs[0]}
-                    onClick={() => refs[0] && actions.edit(refs[0].id)}
+                    onClick={() => refs[0] && setMaskOpen(true)}
                   >
                     <ScanLine size={12} />
                     选区
@@ -507,37 +533,7 @@ function CanvasNodeCard({
                 onChange={(params) => patch({ params })}
                 fields={expanded ? undefined : ui.primaryParams}
               />
-              {expanded &&
-                operation.inputs.filter((role) => role.kind === "image")
-                  .length > 1 &&
-                operation.inputs
-                  .filter((role) => role.kind === "image")
-                  .map((role, index) => (
-                    <label className="cf-param sn-role" key={role.key}>
-                      <span>{role.label}</span>
-                      <select
-                        aria-label={`${role.label}参考`}
-                        value={String(params[`${role.key}AssetId`] || "")}
-                        onChange={(event) =>
-                          patch({
-                            params: {
-                              ...params,
-                              [`${role.key}AssetId`]: event.target.value,
-                            },
-                          })
-                        }
-                      >
-                        <option value="">
-                          {refs[index]?.label || "选择参考"}
-                        </option>
-                        {refs.map((ref) => (
-                          <option key={ref.id} value={ref.assetId}>
-                            {ref.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ))}
+
             </div>
           )}
         </>
@@ -612,7 +608,9 @@ function CanvasNodeCard({
         type="source"
         position={Position.Right}
         title="OUT · 拖到节点或空白"
+        style={{ opacity: 0, pointerEvents: 'none' }}
       />
+      <Handle id={outputHandle(outputKind(data))} type="source" position={Position.Right} title={`输出 · ${prompt ? '文本' : operation.output === 'plan' ? '方案文本' : operation.output === 'layers' ? '图层合成图' : operation.output === 'images' ? '图片集合' : operation.output === 'text' ? '文本' : '图片'}`} />
     </div>
   );
 }

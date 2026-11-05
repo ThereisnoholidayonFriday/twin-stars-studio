@@ -851,17 +851,10 @@ function Studio() {
                   className="recent-nav"
                   title={p.name}
                   onClick={() => openProject(p.id)}
+                  onDoubleClick={() => setRenameProjectId(p.id)}
                 >
                   <Folder size={16} />
                   <span>{p.name}</span>
-                </button>
-                <button
-                  className="icon-button project-rename-shortcut"
-                  title={`重命名 ${p.name}`}
-                  aria-label={`重命名项目 ${p.name}`}
-                  onClick={() => setRenameProjectId(p.id)}
-                >
-                  <Pencil size={14} />
                 </button>
                 <LifecycleActions
                   item={p}
@@ -924,12 +917,16 @@ function Studio() {
               {project && ["workbench", "canvas"].includes(state.view) ? (
                 <button
                   className="project-title-rename"
-                  title="重命名项目"
+                  title="双击重命名项目"
                   aria-label="重命名当前项目"
-                  onClick={() => setRenameProjectId(project.id)}
+                  onDoubleClick={() => setRenameProjectId(project.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === 'F2') {
+                      event.preventDefault(); setRenameProjectId(project.id);
+                    }
+                  }}
                 >
                   <span className="breadcrumb">{project.name}</span>
-                  <Pencil size={14} />
                 </button>
               ) : (
                 <span className="breadcrumb">

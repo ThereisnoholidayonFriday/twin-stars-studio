@@ -69,6 +69,9 @@ import {
   Square,
   ListChecks,
 } from "lucide-react";
+import { resolveNodePorts, validateNodePorts, connectionPortIssue, inputHandle } from '../canvasPorts';
+import { isImageOperation } from '../canvasOperationTasks';
+import { composeGrid } from '../canvasPixels';
 import { requestCanvasModel, selectCanvasModel } from "../canvasModel";
 import {
   checkImageOutputs,
@@ -394,14 +397,14 @@ export function acceptsCanvasSource(
     output === "images" || output === "layers"
       ? "image"
       : output === "plan"
-        ? "document"
+        ? "text"
         : output;
   if (target.kind === "group") return false;
   if (target.kind === "prompt") return input === "text";
   if (target.kind === "image" || target.kind === "result")
     return input === "image";
   return getOperation(inferOperation(target)).inputs.some(
-    (role) => role.kind === input,
+    (role) => role.kind === input || (input === 'image' && role.kind === 'mask') || (input === 'text' && ['document', 'brand'].includes(role.kind)),
   );
 }
 export function canConnectCards(
@@ -410,6 +413,7 @@ export function canConnectCards(
   source: string,
   target: string,
   ignoredEdgeId?: string,
+  targetHandle?: string | null,
 ) {
   const from = nodes.find((n) => n.id === source);
   const to = nodes.find((n) => n.id === target);
@@ -419,8 +423,9 @@ export function canConnectCards(
     !!to &&
     source !== target &&
     acceptsCanvasSource(from.data, to.data) &&
+    !connectionPortIssue(nodes, remaining, source, target, targetHandle) &&
     to.data.kind !== "group" &&
-    !remaining.some((e) => e.source === source && e.target === target) &&
+    !remaining.some((e) => e.source === source && e.target === target && (!targetHandle || e.targetHandle === targetHandle)) &&
     !reachableNodes(remaining, [target], nodes).has(source)
   );
 }
@@ -553,6 +558,7 @@ function CanvasWorkspace({
   const [draftReferenceIds, setDraftReferenceIds] = useState<string[] | null>(
     null,
   );
+  const referenceRole = useRef<string | undefined>(undefined);
   const [referenceTarget, setReferenceTarget] = useState<string | null>(null);
   const [referenceSelection, setReferenceSelection] = useState<string[]>([]);
   const selected =
@@ -798,7 +804,7 @@ function CanvasWorkspace({
     setToolMenu(false);
     return node.id;
   };
-  const importImages = async (files: FileList | File[], targetId?: string) => {
+  const importImages = async (files: FileList | File[], targetId?: string, role?: string) => {
     const imageFiles = Array.from(files).filter((f) =>
       f.type.startsWith("image/"),
     );
@@ -900,6 +906,7 @@ function CanvasWorkspace({
               id: uid(),
               source: node.id,
               target: target.id,
+              targetHandle: role ? inputHandle(role) : undefined,
               type: "default",
             })),
           ]
@@ -974,7 +981,10 @@ function CanvasWorkspace({
           ).length,
       );
     const groups = directSources.filter((n) => n.data.kind === "group");
-    const imageNodes = expandImageSources(p.nodes, directSources);
+    const resolved = resolveNodePorts(p.nodes, p.edges, node);
+    const operationInputs = getOperation(inferOperation(node.data)).inputs;
+    const roleImages = operationInputs.filter(r => ['image', 'mask'].includes(r.kind)).flatMap(r => resolved.ports[r.key].filter(n => !!n.data.url).map(n => ({ node: n, role: r.key })));
+    const imageNodes = ['generate', 'detail'].includes(node.data.kind) ? roleImages.map(r => r.node) : expandImageSources(p.nodes, directSources);
     if (!imageNodes.length && node.data.url) imageNodes.push(node);
     const sources = [
       ...directSources.filter((n) => n.data.kind !== "group" && !n.data.url),
@@ -990,14 +1000,15 @@ function CanvasWorkspace({
       node.data.operation === "angle" && node.data.angle
         ? `${node.data.angle.mode === "subject" ? "主体" : "摄像头"}旋转 ${node.data.angle.rotation}°，倾斜 ${node.data.angle.tilt}°，缩放 ${node.data.angle.zoom}%。`
         : "",
-      ...sources
-        .filter((n) => n.data.kind === "prompt")
-        .map((n) => n.data.prompt),
+      ...operationInputs.filter(role => ['text', 'document', 'brand'].includes(role.kind))
+        .flatMap(role => resolved.ports[role.key].filter(n => n.data.prompt).map(n => `${role.label}：\n${n.data.prompt}`)),
     ]
       .filter(Boolean)
       .join("\n");
     return {
       sources,
+      resolved,
+      roleImages,
       directSources,
       groups,
       imageNodes,
@@ -1044,6 +1055,15 @@ function CanvasWorkspace({
       );
       return false;
     }
+    const portErrors = validateNodePorts(node, input.resolved);
+    if (node.data.selectionMask) {
+      if (input.resolved.ports.mask?.length) portErrors.push('请在接入蒙版和手绘选区中保留一种，避免选区冲突。');
+      const sourceRole = operationId === 'migrate' ? 'target' : 'source';
+      if (node.data.selectionMaskSourceId && !input.resolved.ports[sourceRole]?.some(n => n.id === node!.data.selectionMaskSourceId))
+        portErrors.push('选区对应的原图已更换，请重新绘制选区。');
+      if (operationId === 'migrate' && input.resolved.ports.target.length > 1) portErrors.push('使用手绘选区时每次只能迁移到一张对应场景。');
+    }
+    if (portErrors.length) throw new Error(portErrors.join(' '));
     if (isUtilityOperation(operationId)) {
       try {
         const point = outputPosition(node, p.nodes, p.edges);
@@ -1141,7 +1161,7 @@ function CanvasWorkspace({
         return false;
       }
     }
-    const actualSize = resolveOperationSize({
+    let actualSize = resolveOperationSize({
       sizeMode:
         (node.data.outputSizeMode === "original"
           ? "auto"
@@ -1164,11 +1184,14 @@ function CanvasWorkspace({
           : undefined),
       defaults: { width: p.defaultWidth, height: p.defaultHeight },
     });
-    if (operationId === "detail") {
-      onDetail();
-      return false;
+    if (input.refNode && ['repair', 'retouch', 'compose', 'migrate', 'relight', 'cutout', 'layer-separate', 'upscale', 'outpaint'].includes(operationId)) {
+      const base = (operationId === 'compose' ? input.resolved.ports.background?.[0] : operationId === 'migrate' ? input.resolved.ports.target?.[0] : input.refNode) || input.refNode;
+      const width = base.data.width || actualSize.width, height = base.data.height || actualSize.height;
+      const factor = operationId === 'upscale' ? Number(params.factor || 2) : operationId === 'outpaint' ? 1 + Number(params.expandPercent || 0) / 100 : 1;
+      if (operationId !== 'outpaint' || !['ratio', 'custom'].includes(String(node.data.outputSizeMode)))
+        actualSize = { width: Math.round(width * factor), height: Math.round(height * factor), source: 'original', sourceLabel: '输入图像素', conflict: false, warnings: [] };
     }
-    if (isLocalImageOperation(operationId, params)) {
+    if (isLocalImageOperation(operationId, params) || operationId === 'grid') {
       if (!input.refNode?.data.url) {
         onNotify("先连接一张图片，或在画布上选择图片再使用该工具。");
         return false;
@@ -1181,7 +1204,11 @@ function CanvasWorkspace({
         const outputs: (LocalImageOutput & { parentId?: string })[] = [];
         const sources =
           node.data.batchMode === "first" ? [input.refNode] : input.imageNodes;
-        for (const source of sources) {
+        if (operationId === 'grid') {
+          const url = await composeGrid(sources.map(n => n.data.url!), params, actualSize.width, actualSize.height);
+          outputs.push({ url, ...actualSize, label: '宫格排版', notice: '已完成本地宫格排版。', operation: 'resize', mimeType: 'image/png', aiGenerated: false, sourceRect: { x: 0, y: 0, width: actualSize.width, height: actualSize.height } });
+        }
+        for (const source of operationId === 'grid' ? [] : sources) {
           if (run.cancelled || projectRef.current.id !== run.projectId)
             return false;
           const targetSize =
@@ -1315,42 +1342,12 @@ function CanvasWorkspace({
         return false;
       }
     }
-    const requiredImages = definition.inputs.filter(
-      (role) => role.kind === "image" && role.required,
-    );
-    if (input.imageNodes.length < requiredImages.length) {
-      onNotify(
-        `${definition.label}需要${requiredImages.map((role) => role.label).join("和")}，请先连接参考图片。`,
-      );
-      return false;
-    }
-    if (
-      ![
-        "generate",
-        "migrate",
-        "angle",
-        "prompt-reverse",
-        "angle-reference",
-        "prompt-edit",
-      ].includes(operationId)
-    ) {
-      throw new Error(
-        `${definition.label}的模型执行尚未接入，未发送请求。可在图片生成节点连接参考图并输入改图要求。`,
-      );
-    }
-    const imageOutput = ["generate", "migrate", "angle"].includes(operationId);
+    const imageOutput = isImageOperation(operationId);
     // An explicitly selected model must never silently fall back to another provider.
     const requestedModelId = node.data.modelId;
     const model = requestedModelId
       ? models.find((m) => m.id === requestedModelId)
-      : models.find(
-          (m) =>
-            m.status !== "demo" &&
-            !!m.baseUrl &&
-            modelIsImage(m) === imageOutput &&
-            (!["prompt-reverse", "angle-reference"].includes(operationId) ||
-              m.capabilities.includes("vision")),
-        );
+      : selectCanvasModel(models, operationId, params);
     if (!model)
       throw new Error(
         "请选择已配置的真实模型；图片反推需要支持看图的文本模型。",
@@ -1379,7 +1376,7 @@ function CanvasWorkspace({
         model.imageAdapter === "evolink-gpt" && node.data.resolution === "4K"
           ? 8294400
           : undefined,
-      count: node.data.count || Number(params.count || 1),
+      count: (node.data.count || Number(params.count || 1)) * (operationId === 'migrate' ? Math.max(1, input.resolved.ports.target.length) : operationId === 'replicate' ? Math.max(1, input.resolved.ports.reference.length) : 1),
       resolution:
         node.data.resolution === "1K" || node.data.resolution === "4K"
           ? node.data.resolution
@@ -1417,11 +1414,10 @@ function CanvasWorkspace({
         prompt,
         params,
         language: node.data.language,
-        references: imageNodes.map((n) => ({
-          url: n.data.url!,
-          name: n.data.label,
-        })),
-        count: outputTarget.count,
+        references: [ ...input.roleImages.map(({ node: n, role }) => ({ url: n.data.url!, name: n.data.label, role })),
+          ...(typeof node.data.selectionMask === 'string' ? [{ url: node.data.selectionMask, name: '手绘选区', role: 'mask' }] : []) ],
+        plannerModel: selectCanvasModel(models, 'prompt-reverse'),
+        count: node.data.count || Number(params.count || 1),
         resolution: outputTarget.nativeTier
           ? outputTarget.resolution
           : undefined,
@@ -1450,6 +1446,7 @@ function CanvasWorkspace({
     const outputAssets: Asset[] = reply.images.map((url, index) => ({
       id: uid(),
       name: `${node.data.label} · ${model.name} ${index + 1}`,
+      ...(reply.layers ? { layers: reply.layers } : {}),
       url,
       width: 0,
       height: 0,
@@ -1590,13 +1587,23 @@ function CanvasWorkspace({
                     ? "角度提示词"
                     : operationId === "prompt-reverse"
                       ? "反推提示词"
-                      : "修改后的提示词",
+                      : operationId === 'detail' ? '详情策划 · 待审核' : "修改后的提示词",
                 prompt: reply.text,
                 language: node.data.language,
               },
             },
           ]
         : [];
+    if (reply.ok && reply.pages && !changed) {
+      const imageModel = selectCanvasModel(models, 'generate');
+      for (const [index, page] of reply.pages.entries()) outputs.push({
+        id: uid(), type: 'studio', position: { x: position.x + 560, y: position.y + index * 650 },
+        data: { kind: 'generate', operation: 'generate', label: `${index + 1}. ${page.title}`, prompt: page.prompt,
+          modelId: imageModel?.id, params: createOperationParams('generate'), outputSizeMode: node.data.outputSizeMode,
+          ratio: node.data.ratio, resolution: node.data.resolution, width: node.data.width, height: node.data.height,
+          status: '策划完成 · 待确认生成' },
+      });
+    }
     const message = incomplete
       ? `${reply.error || "已停止请求"} · ${formatLatency(reply.elapsedMs)}`
       : stale
@@ -1638,12 +1645,8 @@ function CanvasWorkspace({
       ],
       edges: [
         ...fresh.edges,
-        ...outputs.map((n) => ({
-          id: uid(),
-          source: id,
-          target: n.id,
-          type: "default",
-        })),
+        ...outputs.filter(n => n.data.kind !== 'generate').map((n) => ({ id: uid(), source: id, target: n.id, type: 'default' })),
+        ...outputs.filter(n => n.data.kind === 'generate').flatMap(n => imageNodes.filter(image => input.roleImages.some(r => r.node.id === image.id && r.role !== 'mask')).map(image => ({ id: uid(), source: image.id, target: n.id, targetHandle: inputHandle('reference'), type: 'default' }))),
       ],
     };
     projectRef.current = { ...fresh, ...patch };
@@ -1657,9 +1660,7 @@ function CanvasWorkspace({
     if (!node || run.cancelled || projectRef.current.id !== run.projectId)
       return false;
     setRunStates((states) => ({ ...states, [id]: "running" }));
-    const imageRun = ["generate", "migrate"].includes(
-      inferOperation(node.data),
-    );
+    const imageRun = isImageOperation(inferOperation(node.data));
     const count = Math.max(
       1,
       Math.min(4, Number(node.data.count || node.data.params?.count || 1)),
@@ -2413,6 +2414,8 @@ function CanvasWorkspace({
       )
     )
       return;
+    const issue = connectionPortIssue(p.nodes, p.edges, connection.source, connection.target, connection.targetHandle);
+    if (issue) { onNotify(issue); return; }
     history();
     const edges = addEdge(
       { ...connection, id: uid(), type: "default" },
@@ -2427,6 +2430,8 @@ function CanvasWorkspace({
     connectionCommittedRef.current = true;
     const p = projectRef.current;
     const remaining = p.edges.filter((e) => e.id !== edge.id);
+    const issue = connectionPortIssue(p.nodes, remaining, connection.source, connection.target, connection.targetHandle);
+    if (issue) { onNotify(issue); return; }
     if (
       connection.source === connection.target ||
       reachableNodes(remaining, [connection.target], p.nodes).has(
@@ -2764,11 +2769,12 @@ function CanvasWorkspace({
     if (id) void runNode(id);
     setDraftReferenceIds(null);
   };
-  const openReferences = (target: string) => {
+  const openReferences = (target: string, role?: string) => {
+    referenceRole.current = role;
     const node = projectRef.current.nodes.find((node) => node.id === target);
     setReferenceSelection(
       node
-        ? getInputs(node).imageNodes.map((node) => node.id)
+        ? (role ? getInputs(node).resolved.ports[role] || [] : getInputs(node).imageNodes).map((node) => node.id)
         : composerSources.map((node) => node.id),
     );
     setReferenceTarget(target);
@@ -2789,14 +2795,15 @@ function CanvasWorkspace({
     const retained = p.edges.filter(
       (edge) =>
         edge.target !== node.id ||
+        (referenceRole.current ? edge.targetHandle !== inputHandle(referenceRole.current) :
         !p.nodes.some(
           (source) =>
             source.id === edge.source &&
             (source.data.url || source.data.kind === "group"),
-        ),
+        )),
     );
     const valid = referenceSelection.filter((source) =>
-      canConnectCards(p.nodes, retained, source, node.id),
+      canConnectCards(p.nodes, retained, source, node.id, undefined, referenceRole.current ? inputHandle(referenceRole.current) : undefined),
     );
     const edges = [
       ...retained,
@@ -2804,9 +2811,12 @@ function CanvasWorkspace({
         id: uid(),
         source,
         target: node.id,
+        targetHandle: referenceRole.current ? inputHandle(referenceRole.current) : undefined,
         type: "default",
       })),
     ];
+    const errors = resolveNodePorts(p.nodes, edges, node).errors;
+    if (errors.length) { onNotify(errors.join(' ')); return; }
     history();
     const nodes = invalidateResults(p.nodes, edges, [node.id], false);
     projectRef.current = { ...p, edges, nodes };
@@ -3076,7 +3086,7 @@ function CanvasWorkspace({
     models,
     busy: runBusy,
     runStates,
-    importForNode: (id, files) => void importImages(files, id),
+    importForNode: (id, files, role) => void importImages(files, id, role),
     chooseReferences: openReferences,
     removeReference: (id, referenceId) => {
       if (runBusy) return;
@@ -3458,6 +3468,7 @@ function CanvasWorkspace({
                   connection.source,
                   connection.target,
                   connectionDragRef.current?.reconnectId,
+                  connection.targetHandle,
                 )
               }
               onNodeDragStart={() => { history(); setInteracting(true); }}
