@@ -1,8 +1,11 @@
+import { isChildConversation } from '../projectConversations';
+import ProjectConversations from './ProjectConversations';
+import ProjectResourcesButton from './ProjectResources';
+import { useConfirm } from './LifecycleControls';
 import { useSessionBusy } from "../projectActivity";
-import { useState } from "react";
-import { Plus, X, Settings2, BookOpen } from "lucide-react";
-import ProjectResourcesButton from "./ProjectResources";
-import ProjectMemoryDialog from "./ProjectMemoryDialog";
+import { useState, useRef, useEffect, type ReactNode } from "react";
+import { Plus, X, Settings2 } from "lucide-react";
+import ProjectCoordinator from './ProjectCoordinator';
 import type { ModelConfig, Project } from "../types";
 import { projectMemberIds } from "../projectMembers";
 import "./ProjectMembers.css";
@@ -13,26 +16,36 @@ export default function ProjectMembers({
   disabled,
   onChange,
   onSettings,
+  coordinatorWorkspace,
 }: {
   project: Project;
   models: ModelConfig[];
   disabled?: boolean;
   onChange: (patch: Partial<Project>) => void;
   onSettings: () => void;
+  coordinatorWorkspace?: ReactNode;
 }) {
+  const confirm = useConfirm();
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { const node = menuRef.current; const close = () => setOpen(false); node?.addEventListener('dismiss-menu', close); return () => node?.removeEventListener('dismiss-menu', close); }, []);
   const [open, setOpen] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const workbenchBusy = useSessionBusy(`workbench:${project.id}`);
-  const canvasBusy = useSessionBusy(`canvas:${project.id}`);
+  const [coordinatorBusy, setCoordinatorBusy] = useState(false);
+  const workbenchBusy = useSessionBusy(isChildConversation(project) ? `workbench:${project.id}:${project.activeConversationId}` : `workbench:${project.id}`);
+  const canvasBusy = useSessionBusy(`canvas:${project.id}:${project.activeCanvasId}`);
   disabled =
     disabled ||
     workbenchBusy ||
     canvasBusy ||
     project.maxWorkflow?.status === "running";
   const ids = projectMemberIds(project);
+  const otherBusy = disabled;
+  disabled = disabled || coordinatorBusy;
   return (
     <div className="project-members">
       <span>项目成员</span>
+      <ProjectConversations project={project}/>
+      {isChildConversation(project) ? null : project.kind === 'chat' ? <button className="project-coordinator-chip" onClick={async () => { if (await confirm({ title: '升级为方案决策？', description: '保留对话、资料和画布，启用 Twin Stars 完整流程。', confirmLabel: '升级为方案决策' })) onChange({ kind: 'decision', category: 'set', skillBinding: { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' } }); }}>升级为方案决策</button> : project.kind === 'canvas' ? null : <ProjectCoordinator project={project} models={models} onChange={onChange} disabled={otherBusy} onBusyChange={setCoordinatorBusy} workspace={coordinatorWorkspace} />}
+      {project.kind !== 'decision' && <ProjectResourcesButton project={project} onChange={onChange}/>}
       {ids.map((id) => (
         <span className="project-member" key={id}>
           {models.find((m) => m.id === id)?.name || "已移除的成员"}
@@ -47,7 +60,7 @@ export default function ProjectMembers({
           </button>
         </span>
       ))}
-      <div className="project-members-picker">
+      <div className="project-members-picker" data-transient-menu ref={menuRef}>
         <button
           disabled={disabled}
           aria-label="选择项目成员"
@@ -109,22 +122,6 @@ export default function ProjectMembers({
           </div>
         )}
       </div>
-      <ProjectResourcesButton project={project} onChange={onChange} />
-      <button
-        className="project-memory-button"
-        disabled={disabled}
-        onClick={() => setMemoryOpen(true)}
-      >
-        <BookOpen size={14} />
-        项目记忆
-      </button>
-      {memoryOpen && (
-        <ProjectMemoryDialog
-          project={project}
-          onChange={onChange}
-          onClose={() => setMemoryOpen(false)}
-        />
-      )}
     </div>
   );
 }

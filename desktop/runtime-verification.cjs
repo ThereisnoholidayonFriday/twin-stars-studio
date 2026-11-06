@@ -25,6 +25,15 @@ async function verifyRuntime(output, profile) {
   const content = await registry.content(list[0]); assert.equal(content.missing.length, 0); checks.push('complete bundled skill dependency graph');
   // Loading actual packaged native modules catches ASAR/native ABI mistakes.
   require('ag-psd'); await import('@modelcontextprotocol/sdk/client/index.js'); checks.push('PSD parser and real MCP client load');
+  await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading isolated Agent process');
+  const agent = require('./agent-process.cjs').createAgentProcess({ profile, notify: () => {} });
+  try {
+    const recovered = await agent.recover();
+    assert.equal(recovered.issues.length, 0);
+    assert.equal(agent.health().state, 'running');
+    assert.notEqual(agent.health().pid, process.pid);
+    checks.push('packaged Agent utility process starts and recovers through real RPC');
+  } finally { await agent.close(); }
   const report = { ok: true, resources, checks, ocr: recognized.text, officeText: document.content, completedAt: new Date().toISOString() };
   await fs.writeFile(path.join(output, 'runtime-report.json'), JSON.stringify(report, null, 2)); return report;
 }

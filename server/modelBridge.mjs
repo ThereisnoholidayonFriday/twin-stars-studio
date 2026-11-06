@@ -190,18 +190,15 @@ export function buildModelRequest(input) {
             !m ||
             !["system", "user", "assistant"].includes(m.role) ||
             typeof m.content !== "string" ||
-            !m.content.trim() ||
-            m.content.length > 60000,
+            !m.content.trim(),
         ))
     )
-      fail("消息格式不正确或内容过长");
+      fail("消息格式不正确");
     if (
       image &&
-      (typeof input.prompt !== "string" ||
-        !input.prompt.trim() ||
-        input.prompt.length > 10000)
+      (typeof input.prompt !== "string" || !input.prompt.trim())
     )
-      fail("请填写图片提示词（最多 10000 字符）");
+      fail("请填写图片提示词");
     if (
       image &&
       input.size !== undefined &&
@@ -530,6 +527,7 @@ export async function forwardModel(
   const start = performance.now();
   let diagnostics;
   let providerDetail;
+  let usage = null;
   const connectionOnly = input?.action === "connection";
   try {
     if (input?.config)
@@ -603,6 +601,7 @@ export async function forwardModel(
     };
     if (input.action === "image") onProgress?.({ stage: "generating" });
     let { data, status } = await fetchJson(url);
+    usage = data.usage || data.usageMetadata || null;
     let result = normalizeModelResult(
       data,
       input.action,
@@ -656,6 +655,7 @@ export async function forwardModel(
       ...result,
       ...diagnostics,
       providerDetail,
+      usage,
       ok: true,
       httpStatus: status,
       elapsedMs: Math.round(performance.now() - start),
@@ -666,6 +666,7 @@ export async function forwardModel(
       error.name === "AbortError" || error.name === "TimeoutError";
     return {
       ok: false,
+      usage,
       ...(connectionOnly ? { connectionOnly: true } : {}),
       ...diagnostics,
       ...(error.providerDetail || providerDetail

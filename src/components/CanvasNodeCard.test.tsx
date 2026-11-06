@@ -22,24 +22,15 @@ function render(extra: Partial<CanvasNodeData>) {
     </ReactFlowProvider>,
   );
 }
-it("shows actual dimensions alongside the request and batch counts when a provider ignores size", () => {
-  const html = render({
-    requestedOutput: "2048 × 2048 px",
-    requestedCount: 1,
-    returnedCount: 2,
-    outputIndex: 1,
-    outputWarning: "尺寸不符",
-    stale: true,
-  });
-  expect(html).toContain("1024 × 1024 px");
-  expect(html).toContain("目标 2048 × 2048 px");
-  expect(html).toContain("本批 1/2 · 要求 1 张");
-  expect(html).toContain("返回结果不符");
-  expect(html).toContain("保存原图");
+it("keeps image cards uncluttered while providing the three named icon actions", () => {
+  const html = render({ requestedOutput: "2048 × 2048 px", requestedCount: 1, returnedCount: 2, outputIndex: 1, outputWarning: "尺寸不符", stale: true });
+  for (const label of ['再次生成', '引用', '在画布打开']) expect(html).toContain(`aria-label="${label}"`);
+  for (const label of ['1024 × 1024', '2048 × 2048', '本批', '尺寸不符', '保存原图']) expect(html).not.toContain(label);
+  expect(html).toContain('react-flow__handle-left');
 });
-it("distinguishes previous outputs both during a new run and after replacement", () => {
-  expect(render({ producerRunning: true })).toContain(
-    "上次结果 · 正在生成新一批",
-  );
-  expect(render({ stale: true })).toContain("历史结果 · 不计入本次生成");
+it("keeps previous image results visible while new generations are running", () => {
+  for (const data of [{producerRunning:true},{stale:true}]) {
+    const html=render(data); expect(html).toContain('data:image/png;base64,AA==');
+    expect(html).not.toContain('历史结果');
+  }
 });

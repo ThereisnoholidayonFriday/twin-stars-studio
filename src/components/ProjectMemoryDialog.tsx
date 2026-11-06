@@ -13,6 +13,7 @@ import "./ProjectMemoryDialog.css";
 import { readingNotes, removeReadingNotes, sourceKey } from "../readingMemory";
 import { projectFolders, validResourceSources } from "../projectResources";
 import { ResourceSources } from "./ProjectResources";
+import BrandMemory from './BrandMemory';
 
 export default function ProjectMemoryDialog({
   project,
@@ -144,7 +145,7 @@ export default function ProjectMemoryDialog({
           <label className="project-memory-toggle">
             <span>
               <strong>使用项目上下文</strong>
-              <small>工作台、画布和生图共享要求与相关历史。</small>
+              <small>工作台、画布、生图和 Agent 资料读取共享要求与相关历史。</small>
             </span>
             <input
               type="checkbox"
@@ -240,6 +241,7 @@ export default function ProjectMemoryDialog({
               移除固定不会删除原对话。需要停止使用某条历史内容，请删除对应消息。
             </p>
           </section>
+          <BrandMemory project={project} />
           <details>
             <summary>历史摘要 · 原文摘录</summary>
             <p>

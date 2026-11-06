@@ -1,4 +1,15 @@
+import { ensureBrandLibrary } from './brandLibrary';
+import { activeConversationId, rootConversationId, conversationProject, patchConversation, addConversation } from './projectConversations';
+import { ProjectConversationContext } from './components/ProjectConversations';
+import { mergeSharedPatch } from './projectSharedPatch';
+import { libraryEntries, promptFromNode, savePromptEntry, type PromptEntry } from './promptLibrary';
+import { PromptEditor } from './components/PromptLibrary';
+import ProjectTree from './components/ProjectTree';
+import { useDismissibleMenus } from './components/DismissibleMenus';
+import './chatstars.css';
+import { normalizeProject, canvasProject, patchCanvas, addCanvas, removeCanvas } from './projectCanvases';
 import { releaseWorkspace } from "./releaseWorkspace";
+import { studioCall } from "./studioServices";
 import ProjectMembers from "./components/ProjectMembers";
 import RenameProjectDialog from "./components/RenameProjectDialog";
 import { projectMemberIds, projectMemberModels } from "./projectMembers";
@@ -97,7 +108,6 @@ import { importLocalDocuments } from "./localLibrary";
 import {
   activeModeProject,
   activateProjectMode,
-  createProjectCopy,
   currentProjectMode,
   normalizeProjectModes,
   openModeProject,
@@ -138,8 +148,9 @@ const stageNames: Record<Project["stage"], string> = {
   review: "待审核",
   complete: "已完成",
 };
-const taskNames = { quick: "快速出图", set: "套图设计", fine: "精细制作" };
+const taskNames = { fine: "创建对话（ChatStars）", set: "创建方案决策（ChatStars）", quick: "创建画布（Infinite Canvas）" };
 export default function App() {
+  useDismissibleMenus();
   return (
     <ErrorBoundary>
       <ConfirmationProvider>
@@ -163,12 +174,16 @@ function Studio() {
   const [editor, setEditor] = useState<{
     asset: Asset;
     projectId: string;
+    canvasId?: string;
   } | null>(null);
   const [detail, setDetail] = useState(false);
+  const [angleRunRequest, setAngleRunRequest] = useState<{id:string;nodeId:string;projectId:string;canvasId?:string} | null>(null);
+  const [promptDraft, setPromptDraft] = useState<PromptEntry | null>(null);
   const [angleTarget, setAngleTarget] = useState<{
     asset: Asset;
     projectId: string;
     nodeId?: string;
+    canvasId?: string;
     initialSettings?: AngleSettings;
   } | null>(null);
   const [help, setHelp] = useState(false);
@@ -222,6 +237,7 @@ function Studio() {
           await backupWorkspaceForRecovery();
           throw new Error("版本不受支持");
         }
+        if (saved?.projects.some(p => p.projectSchema !== 2)) await backupWorkspaceForRecovery();
         const recovered = saved ? recoverState(saved) : initialState();
         let released = releaseWorkspace(recovered);
         if (released !== recovered) {
@@ -231,12 +247,12 @@ function Studio() {
             released = recovered;
           }
         }
-        if (active) setState(normalizeProjectModes(released));
+        if (active) setState(ensureBrandLibrary(normalizeProjectModes(released)));
       })
       .catch(async () => {
         await backupWorkspaceForRecovery().catch(() => {});
         if (active) {
-          setState(normalizeProjectModes(initialState()));
+          setState(ensureBrandLibrary(normalizeProjectModes(initialState())));
           notify("本地记录无法恢复，已尝试保留恢复副本。可导入项目备份。");
         }
       });
@@ -295,16 +311,16 @@ function Studio() {
   }, []);
   const targetProjectId = state?.activeProjectId;
   const updateProjectById = useCallback(
-    (targetProjectId: string | undefined, patch: Partial<Project>) =>
+    (targetProjectId: string | undefined, patch: Partial<Project>, activeOnly = false, base?: Project) =>
       setState((prev) =>
         prev
           ? {
               ...prev,
               projects: prev.projects.map((p) =>
-                p.id === targetProjectId
+                p.id === targetProjectId && (!activeOnly || isActiveItem(p))
                   ? {
                       ...p,
-                      ...patch,
+                      ...mergeSharedPatch(p, patch, base),
                       ...(patch.assets && !patch.designSets
                         ? {
                             designSets: patch.assets
@@ -329,9 +345,23 @@ function Studio() {
       ),
     [],
   );
+  const updateConversationById = useCallback((id: string, conversationId: string, patch: Partial<Project>, base?: Project) => {
+    setState(prev => prev ? {...prev, projects: prev.projects.map(p => p.id === id && isActiveItem(p) ? {
+      ...patchConversation(p, conversationId, patch, base),
+      ...(patch.assets && !patch.designSets ? {designSets:patch.assets.filter(a=>a.parentId&&!p.assets.some(old=>old.id===a.id)).reduce((sets,a)=>editedSetVersion(sets,a.parentId!,a.id),p.designSets)} : {}),
+      updatedAt:now()
+    } : p)} : prev);
+  }, []);
+  const updateCanvasById = useCallback((id: string, canvasId: string, patch: Partial<Project>, base?: Project) => {
+    setState(prev => prev ? { ...prev, projects: prev.projects.map(p => p.id === id && isActiveItem(p) ? { ...patchCanvas(p, canvasId, mergeSharedPatch(p, patch, base)), updatedAt: now() } : p) } : prev);
+  }, []);
   const updateProject = useCallback(
-    (patch: Partial<Project>) => updateProjectById(targetProjectId, patch),
-    [targetProjectId, updateProjectById],
+    (patch: Partial<Project>) => {
+      const current = stateRef.current; const p = current?.projects.find(p => p.id === targetProjectId);
+      if (p && currentProjectMode(current!) === "canvas") updateCanvasById(p.id, normalizeProject(p).activeCanvasId!, patch);
+      else if (p) updateConversationById(p.id, activeConversationId(p), patch);
+    },
+    [targetProjectId, updateConversationById, updateCanvasById],
   );
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -374,14 +404,13 @@ function Studio() {
       </div>
     );
   const mode = currentProjectMode(state);
-  const project = activeModeProject(state);
-  const allModeProjects = state.projects.filter(
-    (p) => resolveProjectMode(p) === mode,
-  );
+  const activeProject = activeModeProject(state);
+  const project = activeProject && (mode === "canvas" ? canvasProject(activeProject) : conversationProject(activeProject));
+  const allModeProjects = state.projects;
   const modeProjects = allModeProjects.filter(isActiveItem);
-  const isCanvas = state.view === "canvas";
+  const isCanvas = mode === "canvas";
   const newCurrentProject = () =>
-    setNewTask(mode === "canvas" ? "quick" : "set");
+    setNewTask(mode === "canvas" ? "quick" : "fine");
   const openProject = (id: string) => {
     setState((prev) => (prev ? openModeProject(prev, id) : prev));
   };
@@ -399,9 +428,15 @@ function Studio() {
       }))
     )
       return;
-    const current = stateRef.current;
-    if (!current) return;
     try {
+      if (action !== "restore" && window.studioDesktop?.services) {
+        const run = await studioCall('coordinator.current', { projectId: id });
+        if (run && !['complete', 'cancelled', 'delivered_unreviewed'].includes(run.status)) {
+          await studioCall(action === 'purge' ? 'runs.cancel' : 'runs.pause', { id: run.id });
+        }
+      }
+      const current = stateRef.current;
+      if (!current) return;
       const next = changeProjectLifecycle(current, id, action);
       stateRef.current = next;
       setState(next);
@@ -423,31 +458,17 @@ function Studio() {
     extraAsset?: Asset,
   ) => {
     if (!project) return;
-    const source =
-      extraAsset && !project.assets.some((a) => a.id === extraAsset.id)
-        ? { ...project, assets: [...project.assets, extraAsset] }
-        : project;
-    const copy = createProjectCopy(source, targetMode);
-    if (extraAsset && targetMode === "canvas") {
-      const focusedAsset =
-        copy.assets[source.assets.findIndex((a) => a.id === extraAsset.id)];
-      copy.nodes = copy.nodes.map((node) => ({
-        ...node,
-        selected: node.data.assetId === focusedAsset?.id,
-      }));
+    const p = normalizeProject(state.projects.find(p => p.id === project.id)!);
+    let next = p;
+    if (extraAsset && targetMode === 'canvas') {
+      const view = canvasProject(p);
+      next = patchCanvas(p, view.activeCanvasId!, {
+        assets: p.assets.some(a => a.id === extraAsset.id) ? p.assets : [...p.assets, extraAsset],
+        nodes: view.nodes.some(n => n.data.assetId === extraAsset.id) ? view.nodes : [...view.nodes, { id: uid('node'), type: 'studio', position: { x: 120 + view.nodes.length * 30, y: 100 + view.nodes.length * 30 }, data: { kind: 'image', label: extraAsset.name, assetId: extraAsset.id, url: extraAsset.url, width: extraAsset.width, height: extraAsset.height, locked: true } }],
+      });
     }
-    setState((prev) =>
-      prev
-        ? openModeProject(
-            { ...prev, projects: [copy, ...prev.projects] },
-            copy.id,
-          )
-        : prev,
-    );
-    notify(
-      `已新建${projectModeNames[targetMode]}副本，原项目保留。需求与图片需重新确认。`,
-    );
-    return copy;
+    setState(prev => prev ? { ...prev, projects: prev.projects.map(item => item.id === p.id ? next : item), activeProjectId: p.id, activeMode: targetMode, view: targetMode, sidebarCollapsed: targetMode === "canvas" ? true : prev.sidebarCollapsed } : prev);
+    return next;
   };
   const sendToCanvas = (asset: Asset) => {
     if (!project) return;
@@ -455,40 +476,8 @@ function Studio() {
       notify("这张图片已归档或移入回收站，请先在素材库恢复后再创建画布副本。");
       return;
     }
-    if (resolveProjectMode(project) !== "canvas") {
-      convertCurrentProject("canvas", asset);
-      return;
-    }
-    const sourceNode = project.nodes.find((n) => n.data.assetId === asset.id);
-    updateProject({
-      assets: project.assets.some((a) => a.id === asset.id)
-        ? project.assets
-        : [...project.assets, asset],
-      nodes: sourceNode
-        ? project.nodes
-        : [
-            ...project.nodes,
-            {
-              id: uid("node"),
-              type: "studio",
-              position: {
-                x: 220 + project.nodes.length * 40,
-                y: 100 + project.nodes.length * 30,
-              },
-              data: {
-                kind: "image",
-                label: asset.name,
-                url: asset.url,
-                assetId: asset.id,
-                width: asset.width,
-                height: asset.height,
-                locked: true,
-              },
-            },
-          ],
-    });
-    navigate("canvas");
-    notify("图片已加入画布，来源与版本已保留");
+    convertCurrentProject('canvas', asset);
+    notify('图片已加入关联画布，共享资料与版本已保留');
   };
   const openAngle = (asset: Asset, nodeId?: string) => {
     if (!project) return;
@@ -499,17 +488,21 @@ function Studio() {
       asset,
       projectId: project.id,
       nodeId: node?.id,
+      canvasId: project.activeCanvasId,
       initialSettings: node?.data.angle as AngleSettings | undefined,
     });
   };
-  const applyAngle = (angle: AngleSettings) => {
+  const applyAngle = (angle: AngleSettings, replacement?: Asset, runImmediately = false) => {
     if (!angleTarget) return;
-    const { asset, projectId, nodeId } = angleTarget;
+    const { projectId, nodeId, canvasId } = angleTarget;
+    const asset = replacement || angleTarget.asset;
+    const angleNodeId = nodeId || uid("angle");
+    const { backReference: _backReference, ...angleParams } = angle;
     setState((prev) => {
       if (!prev) return prev;
       const owner = prev.projects.find((p) => p.id === projectId);
       if (!owner) return prev;
-      const ownerMode = resolveProjectMode(owner);
+      const ownerMode = "canvas" as const;
       return {
         ...prev,
         activeProjectId: projectId,
@@ -519,9 +512,10 @@ function Studio() {
           [ownerMode]: projectId,
         },
         view: ownerMode,
-        projects: prev.projects.map((p) => {
-          if (p.id !== projectId) return p;
-          let nodes = [...p.nodes];
+        projects: prev.projects.map((canonical) => {
+          if (canonical.id !== projectId) return canonical;
+          const p = canvasProject(canonical, canvasId);
+          let nodes: typeof p.nodes = p.nodes.map(n => ({ ...n, selected: false }));
           let source = nodes.find(
             (n) => n.data.assetId === asset.id && n.data.operation !== "angle",
           );
@@ -553,12 +547,13 @@ function Studio() {
             position.y += parent.position.y;
             parentId = parent.parentId;
           }
-          const id = nodeId || uid("angle");
+          const id = angleNodeId;
           const data = {
             kind: "generate" as const,
             operation: "angle",
             angle,
-            params: { ...angle },
+            params: { ...angleParams },
+            primaryReferenceId: source.id,
             sourceAssetId: asset.id,
             assetId: asset.id,
             url: asset.url,
@@ -586,7 +581,8 @@ function Studio() {
                     data: {
                       ...n.data,
                       angle,
-                      params: { ...n.data.params, ...angle },
+                      params: { ...n.data.params, ...angleParams },
+                      assetId: asset.id, sourceAssetId: asset.id, url: asset.url, primaryReferenceId: source.id,
                       status: "参数待执行",
                     },
                   }
@@ -623,12 +619,13 @@ function Studio() {
               selected: true,
             });
           }
-          return {
-            ...p,
+          return patchCanvas(canonical, p.activeCanvasId!, {
+            activeCanvasId: p.activeCanvasId,
             updatedAt: now(),
             nodes,
+            assets: p.assets.some(a => a.id === asset.id) ? p.assets : [...p.assets, asset],
             edges: nodeId
-              ? p.edges
+              ? [...p.edges.filter(e => e.target !== nodeId || (e.targetHandle && e.targetHandle !== "in:source")), { id: uid("edge"), source: source.id, target: nodeId, type: "default" }]
               : [
                   ...p.edges,
                   {
@@ -638,12 +635,13 @@ function Studio() {
                     type: "default",
                   },
                 ],
-          };
+          });
         }),
       };
     });
     setAngleTarget(null);
-    notify("多角度参数已保存为节点，原图保留；当前未执行真实视角生成。");
+    if (runImmediately) setAngleRunRequest({id:uid("run-angle"),nodeId:angleNodeId,projectId,canvasId});
+    notify(runImmediately ? "已应用角度，准备使用项目图片模型生成。" : "多角度参数已保存为节点，原图保留；当前未执行真实视角生成。");
   };
   const saveEdited = (asset: Asset) => {
     if (!editor) return;
@@ -652,8 +650,10 @@ function Studio() {
       prev
         ? {
             ...prev,
-            projects: prev.projects.map((p) => {
-              if (p.id !== pid) return p;
+            projects: prev.projects.map((canonical) => {
+              if (canonical.id !== pid) return canonical;
+              if (!editor.canvasId) return { ...canonical, updatedAt: now(), assets: [...canonical.assets, asset], designSets: editedSetVersion(canonical.designSets, editor.asset.id, asset.id) };
+              const p = canvasProject(canonical, editor.canvasId);
               const sourceNode = p.nodes.find(
                 (n) => n.data.assetId === editor.asset.id,
               );
@@ -672,8 +672,7 @@ function Studio() {
                 parentId = parent.parentId;
               }
               const nodeId = uid("node");
-              return {
-                ...p,
+              return patchCanvas(canonical, editor.canvasId, {
                 updatedAt: now(),
                 assets: [...p.assets, asset],
                 designSets: editedSetVersion(
@@ -712,7 +711,7 @@ function Studio() {
                       },
                     ]
                   : p.edges,
-              };
+              });
             }),
           }
         : prev,
@@ -726,7 +725,7 @@ function Studio() {
     platform: string,
     demo: boolean,
   ) => {
-    const p = makeProject(name, category, demo);
+    const p = normalizeProject({ ...makeProject(name, category, demo), kind: category === "quick" ? "canvas" : category === "set" ? "decision" : "chat" });
     p.platform = platform;
     p.mode = category === "quick" ? "canvas" : "workbench";
     setState((prev) =>
@@ -742,6 +741,7 @@ function Studio() {
       if (file.size > 100 * 1024 * 1024)
         throw new Error("项目文件请小于 100 MB");
       const p = validateImportedProject(JSON.parse(await file.text()));
+      Object.assign(p, normalizeProject(p));
       p.mode = resolveProjectMode(p);
       setState((prev) =>
         prev
@@ -827,6 +827,7 @@ function Studio() {
                   <Star size={15} />
                   <span>资产库</span>
                 </button>
+                <button className={`nav-item ${librarySection === "prompts" ? "active" : ""}`} onClick={() => setLibrarySection("prompts")}><Star size={15}/><span>提示词库</span></button>
               </div>
             )}
             {renderNav("brand", "品牌规范", <Palette size={18} />)}
@@ -842,28 +843,14 @@ function Studio() {
                 <Plus size={13} />
               </button>
             </div>
-            {modeProjects.slice(0, 6).map((p) => (
-              <div
-                key={p.id}
-                className={`recent-project-row ${p.id === project?.id ? "selected" : ""}`}
-              >
-                <button
-                  className="recent-nav"
-                  title={p.name}
-                  onClick={() => openProject(p.id)}
-                  onDoubleClick={() => setRenameProjectId(p.id)}
-                >
-                  <Folder size={16} />
-                  <span>{p.name}</span>
-                </button>
-                <LifecycleActions
-                  item={p}
-                  name={`最近项目 ${p.name}`}
-                  onRename={() => setRenameProjectId(p.id)}
-                  onAction={(action) => void manageProject(p.id, action)}
-                />
-              </div>
-            ))}
+            {modeProjects.slice(0, 12).map(p => <ProjectTree key={p.id} project={p} active={p.id === project?.id} mode={mode}
+              onOpen={(view, canvasId) => setState(prev => prev ? { ...prev, activeProjectId: p.id, activeMode: view, view, sidebarCollapsed: view === "canvas" ? true : prev.sidebarCollapsed, projects: prev.projects.map(item => item.id === p.id && canvasId ? { ...normalizeProject(item), ...(view === 'canvas' ? {activeCanvasId:canvasId} : {activeConversationId:canvasId}) } : item) } : prev)}
+              onAdd={() => setState(prev => prev ? { ...prev, activeProjectId: p.id, activeMode: 'canvas', view: 'canvas', sidebarCollapsed: true, projects: prev.projects.map(item => item.id === p.id ? addCanvas(item, uid('canvas'), `子画布 ${normalizeProject(item).canvases!.length}`) : item) } : prev)}
+              onAddConversation={() => setState(prev => prev ? {...prev,activeProjectId:p.id,activeMode:'workbench',view:'workbench',projects:prev.projects.map(item=>item.id===p.id?addConversation(item,uid('chat'),`子对话 ${(item.conversations?.length||0)+1}`):item)}:prev)}
+              onRenameConversation={(id,name) => setState(prev=>prev?{...prev,projects:prev.projects.map(item=>item.id===p.id?{...item,conversations:item.conversations?.map(c=>c.id===id?{...c,name:name.slice(0,120)}:c)}:item)}:prev)}
+              onRename={(id, name) => updateProjectById(p.id, { canvases: normalizeProject(p).canvases!.map(c => c.id === id ? { ...c, name } : c) })}
+              onRemove={async id => { if (await confirm({ title: '删除子画布？', description: '该画布的布局和画布对话将被删除，共享素材与其他画布保留。' })) setState(prev => prev ? { ...prev, projects: prev.projects.map(item => item.id === p.id ? removeCanvas(item, id) : item) } : prev); }}
+            />)}
             <button
               className="sidebar-all-projects"
               onClick={() => navigate("home")}
@@ -926,7 +913,7 @@ function Studio() {
                     }
                   }}
                 >
-                  <span className="breadcrumb">{project.name}</span>
+                  <span className="breadcrumb">{project.name}</span><span className="project-view-tag">{mode === "canvas" ? "Canvas" : "Chat"}</span>
                 </button>
               ) : (
                 <span className="breadcrumb">
@@ -937,10 +924,15 @@ function Studio() {
                       : state.view === "brand"
                         ? "品牌规范"
                         : state.view === "assets"
-                          ? "项目素材"
+                          ? (librarySection === "prompts" ? "提示词库" : librarySection === "shared" ? "资产库" : "项目素材")
                           : project?.name || projectModeNames[mode]}
                 </span>
               )}
+              {isCanvas && project && <select className="canvas-view-picker" aria-label="切换画布" value={project.activeCanvasId} onChange={e => {
+                const id = e.target.value;
+                if (id === '__new') { setState(prev => prev ? { ...prev, projects: prev.projects.map(p => p.id === project.id ? addCanvas(p, uid('canvas'), `子画布 ${p.canvases?.length || 1}`) : p) } : prev); }
+                else updateProjectById(project.id, { activeCanvasId: id });
+              }}>{project.canvases?.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="__new">＋ 新建子画布</option></select>}
             </div>
             <div className="mode-switch">
               <button
@@ -948,7 +940,7 @@ function Studio() {
                 onClick={() => navigate("workbench")}
               >
                 <MessageSquare size={15} />
-                设计工作台
+                ChatStars
               </button>
               <button
                 className={mode === "canvas" ? "active" : ""}
@@ -982,10 +974,10 @@ function Studio() {
                     返回来源工作台
                   </button>
                 )}
-              {project && (
+              {project && project.kind !== "canvas" && (
                 <button
                   className="button secondary project-convert"
-                  title="复制素材与要求，新建独立项目"
+                  title="打开同一项目的关联视图"
                   onClick={() =>
                     convertCurrentProject(
                       mode === "canvas" ? "workbench" : "canvas",
@@ -993,7 +985,7 @@ function Studio() {
                   }
                 >
                   <ArrowLeftRight size={14} />
-                  {mode === "canvas" ? "回传工作台副本" : "新建画布副本"}
+                  {mode === "canvas" ? "打开 ChatStars" : "打开关联画布"}
                 </button>
               )}
               <span
@@ -1041,16 +1033,16 @@ function Studio() {
                 onImport={importProject}
               />
             )}
-            {state.projects.map((sessionProject) => (
+            {state.projects.filter(isActiveItem).flatMap(p => [conversationProject(p,rootConversationId(p)), ...(p.conversations||[]).filter(c=>!c.archivedAt).map(c=>conversationProject(p,c.id))]).map((sessionProject) => (
               <ProjectSession
-                key={`workbench:${sessionProject.id}`}
-                sessionKey={`workbench:${sessionProject.id}`}
+                key={`workbench:${sessionProject.id}:${sessionProject.activeConversationId}`}
+                sessionKey={sessionProject.activeConversationId === rootConversationId(sessionProject) ? `workbench:${sessionProject.id}` : `workbench:${sessionProject.id}:${sessionProject.activeConversationId}`}
                 visible={
                   state.view === "workbench" &&
-                  project?.id === sessionProject.id
+                  project?.id === sessionProject.id && project.activeConversationId === sessionProject.activeConversationId
                 }
               >
-                <Workbench
+                <ProjectConversationContext.Provider value={state.projects.find(p=>p.id===sessionProject.id)!}><Workbench
                   key={sessionProject.id}
                   initialPanelOpen={
                     workbenchPanelProjectId === sessionProject.id ||
@@ -1060,7 +1052,7 @@ function Studio() {
                   models={state.models}
                   personas={state.personas}
                   onChange={(patch) =>
-                    updateProjectById(sessionProject.id, patch)
+                    updateConversationById(sessionProject.id, sessionProject.activeConversationId!, patch, sessionProject)
                   }
                   onCanvas={sendToCanvas}
                   onEdit={(asset) =>
@@ -1069,15 +1061,15 @@ function Studio() {
                   onAngle={openAngle}
                   onNotify={notify}
                   onSettings={() => navigate("settings")}
-                />
+                /></ProjectConversationContext.Provider>
               </ProjectSession>
             ))}
-            {state.projects.map((sessionProject) => (
+            {state.projects.filter(isActiveItem).flatMap(p => normalizeProject(p).canvases!.map(c => canvasProject(p, c.id))).map((sessionProject) => (
               <ProjectSession
-                key={`canvas:${sessionProject.id}`}
-                sessionKey={`canvas:${sessionProject.id}`}
+                key={`canvas:${sessionProject.id}:${sessionProject.activeCanvasId}`}
+                sessionKey={`canvas:${sessionProject.id}:${sessionProject.activeCanvasId}`}
                 visible={
-                  state.view === "canvas" && project?.id === sessionProject.id
+                  state.view === "canvas" && project?.id === sessionProject.id && project.activeCanvasId === sessionProject.activeCanvasId
                 }
               >
                 <div className="canvas-project-session">
@@ -1085,7 +1077,7 @@ function Studio() {
                     project={sessionProject}
                     models={state.models}
                     onChange={(patch) =>
-                      updateProjectById(sessionProject.id, patch)
+                      updateCanvasById(sessionProject.id, sessionProject.activeCanvasId!, patch, sessionProject)
                     }
                     onSettings={() => navigate("settings")}
                   />
@@ -1094,15 +1086,19 @@ function Studio() {
                     project={sessionProject}
                     models={projectMemberModels(sessionProject, state.models)}
                     onChange={(patch) =>
-                      updateProjectById(sessionProject.id, patch)
+                      updateCanvasById(sessionProject.id, sessionProject.activeCanvasId!, patch, sessionProject)
                     }
                     onEdit={(asset) =>
-                      setEditor({ asset, projectId: sessionProject.id })
+                      setEditor({ asset, projectId: sessionProject.id, canvasId: sessionProject.activeCanvasId })
                     }
                     onAngle={openAngle}
                     onNotify={notify}
                     onSettings={() => navigate("settings")}
                     onDetail={() => setDetail(true)}
+                    requestedRun={angleRunRequest?.projectId === sessionProject.id && (!angleRunRequest.canvasId || angleRunRequest.canvasId === sessionProject.activeCanvasId) ? angleRunRequest : undefined}
+                    onRequestedRunHandled={()=>setAngleRunRequest(null)}
+                    promptTemplates={libraryEntries(state).filter(e => e.kind === "template" && !e.deletedAt)}
+                    onSavePrompt={(nodeId) => { try { setPromptDraft(promptFromNode(sessionProject,nodeId)); } catch (e) { notify((e as Error).message); } }}
                     onCollect={(nodeId) => {
                       const node = sessionProject.nodes.find(
                         (n) => n.id === nodeId,
@@ -1120,7 +1116,7 @@ function Studio() {
                       }
                       setState((prev) =>
                         prev
-                          ? collectCanvasNode(prev, sessionProject.id, nodeId)
+                          ? collectCanvasNode(prev, sessionProject.id, nodeId, sessionProject.activeCanvasId)
                           : prev,
                       );
                       notify("已收藏到公共资产库，可在其他项目中复用。");
@@ -1225,16 +1221,16 @@ function Studio() {
                 )}
               </LibraryHub>
             )}
-            {state.view === "brand" && project && (
+            {state.view === "brand" && (
               <BrandLibrary
-                key={project.id}
-                project={project}
-                onChange={updateProject}
+                state={state}
+                project={activeProject}
+                onUpdate={updater => setState(prev => prev ? updater(prev) : prev)}
                 onNotify={notify}
               />
             )}
             {!project &&
-              ["workbench", "canvas", "brand"].includes(state.view) && (
+              ["workbench", "canvas"].includes(state.view) && (
                 <div className="empty-state mode-empty">
                   <FolderOpen size={35} />
                   <h2>创建你的{projectModeNames[mode]}项目</h2>
@@ -1302,6 +1298,7 @@ function Studio() {
             />
           </Suspense>
         )}
+        {promptDraft && <PromptEditor entry={promptDraft} categories={[...new Set(libraryEntries(state).map(e=>e.category).filter(Boolean))]} onClose={()=>setPromptDraft(null)} onSave={entry=>{setState(s=>s?savePromptEntry(s,entry):s);setPromptDraft(null);notify("已收藏到提示词库。");}}/>}
         {angleTarget && (
           <Suspense fallback={<div role="status">正在打开多角度视图…</div>}>
             <MultiAngle
@@ -1427,7 +1424,7 @@ function Home({
             <p>
               {currentProjectMode(state) === "canvas"
                 ? "无限画布"
-                : "设计工作台"}{" "}
+                : "ChatStars"}{" "}
               · 本机项目
             </p>
           </div>
@@ -1583,7 +1580,7 @@ function NewProject({
 }) {
   const [category, setCategory] = useState(initial);
   const [name, setName] = useState("");
-  const [platform, setPlatform] = useState("亚马逊");
+  const [platform, setPlatform] = useState("");
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
       <form
@@ -1629,7 +1626,7 @@ function NewProject({
         <div className="field">
           <span>这次想做什么？</span>
           <div className="new-task-options">
-            {(["quick", "set", "fine"] as const).map((c) => (
+            {(["fine", "set", "quick"] as const).map((c) => (
               <button
                 type="button"
                 key={c}
@@ -1643,13 +1640,13 @@ function NewProject({
                 ) : (
                   <Palette />
                 )}
-                <b>{taskNames[c]}</b>
+                <b>{c === "fine" ? "01" : c === "set" ? "02" : "03"} {taskNames[c]}</b>
                 <small>
                   {c === "set"
                     ? "完整 Max 流程"
                     : c === "quick"
-                      ? "轻松生成单图"
-                      : "画布与图层编辑"}
+                      ? "独立画布，自由创作"
+                      : "自由对话与生图"}
                 </small>
               </button>
             ))}
@@ -1661,6 +1658,7 @@ function NewProject({
             value={platform}
             onChange={(e) => setPlatform(e.target.value)}
           >
+            <option value="">未设置</option>
             <option>天猫</option>
             <option>淘宝</option>
             <option>京东</option>

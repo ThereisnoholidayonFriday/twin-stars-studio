@@ -1,3 +1,10 @@
+import { useState } from "react";
+import {
+  applyBrand,
+  brandFields,
+  createBrand,
+  saveBrand,
+} from "../brandLibrary";
 import {
   BookOpen,
   CaseSensitive,
@@ -5,20 +12,176 @@ import {
   Palette,
   Shapes,
 } from "lucide-react";
-import type { Project } from "../types";
+import type { BrandProfile, Project, StudioState } from "../types";
 import LocalFiles from "./LocalFiles";
 import "./BrandLibrary.css";
 
-export type BrandLibraryProps = {
-  project: Project;
-  onChange: (patch: Partial<Project>) => void;
-  onNotify: (message: string) => void;
-};
 export default function BrandLibrary({
+  state,
+  project,
+  onUpdate,
+  onNotify,
+}: {
+  state: StudioState;
+  project?: Project;
+  onUpdate: (updater: (state: StudioState) => StudioState) => void;
+  onNotify: (message: string) => void;
+}) {
+  const [showArchived, setShowArchived] = useState(false);
+  const brands = (state.brands || []).filter((b) =>
+    showArchived ? !!b.archivedAt : !b.archivedAt,
+  );
+  const selected =
+    brands.find((b) => b.id === state.activeBrandId) ||
+    brands.find((b) => b.id === project?.brandProfileId) ||
+    brands[0];
+  const add = (source?: Project | BrandProfile) => {
+    const profile = {
+      ...createBrand(),
+      ...(source ? brandFields(source) : {}),
+      ...(source
+        ? { brand: source.brand ? source.brand + " 副本" : "项目品牌" }
+        : {}),
+    };
+    onUpdate((prev) => ({
+      ...saveBrand(prev, profile),
+      activeBrandId: profile.id,
+    }));
+    setShowArchived(false);
+  };
+  const change = (patch: Partial<BrandProfile>) => {
+    if (!selected) return;
+    onUpdate((prev) => {
+      const current = prev.brands?.find((b) => b.id === selected.id);
+      return current ? saveBrand(prev, { ...current, ...patch }) : prev;
+    });
+  };
+  return (
+    <div className="bl-page">
+      <header className="bl-heading">
+        <span>BRAND LIBRARY</span>
+        <h1>品牌规范</h1>
+        <p>收藏多个品牌的手册与设计规则，选择后应用到项目。</p>
+      </header>
+      <div className="bl-library-toolbar">
+        <label>
+          选择品牌 · {brands.length} 个
+          <select
+            aria-label="选择品牌"
+            value={selected?.id || ""}
+            onChange={(e) => {
+              const id = e.target.value;
+              onUpdate((prev) => ({ ...prev, activeBrandId: id }));
+            }}
+          >
+            {!brands.length && (
+              <option value="">
+                {showArchived ? "暂无已归档品牌" : "暂无品牌"}
+              </option>
+            )}
+            {brands.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.brand || "未命名品牌"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="button primary" onClick={() => add()}>
+          ＋ 新建品牌
+        </button>
+        {selected && (
+          <button className="button" onClick={() => add(selected)}>
+            复制品牌
+          </button>
+        )}
+        <label className="bl-archive-toggle">
+          <input
+            type="checkbox"
+            checked={showArchived}
+            onChange={(e) => setShowArchived(e.target.checked)}
+          />
+          已归档
+        </label>
+      </div>
+      {project && (
+        <div className="bl-summary">
+          <BookOpen size={21} />
+          <div>
+            <strong>当前项目：{project.name}</strong>
+            <span>
+              已应用：{project.brand || "未设置品牌"}
+              。库内修改自动保存，应用后更新项目中的规范副本。
+            </span>
+          </div>
+          <button className="button" onClick={() => add(project)}>
+            保存项目规范为品牌
+          </button>
+          <button
+            className="button primary"
+            disabled={!selected || !!selected.archivedAt}
+            onClick={() => {
+              if (selected) {
+                onUpdate((prev) => applyBrand(prev, selected.id, project.id));
+                onNotify("品牌规范已应用到当前项目");
+              }
+            }}
+          >
+            应用到当前项目
+          </button>
+        </div>
+      )}
+      {selected ? (
+        <>
+          <div className="bl-profile-status">
+            <span>
+              {selected.archivedAt
+                ? "此品牌已归档，恢复后可编辑和应用。"
+                : "更改自动保存在本机"}
+            </span>
+            <button
+              className="button"
+              onClick={() =>
+                change({
+                  archivedAt: selected.archivedAt
+                    ? undefined
+                    : new Date().toISOString(),
+                })
+              }
+            >
+              {selected.archivedAt ? "恢复品牌" : "归档品牌"}
+            </button>
+          </div>
+          <fieldset
+            className="bl-editor-fieldset"
+            disabled={!!selected.archivedAt}
+          >
+            <BrandEditor
+              key={selected.id}
+              project={selected}
+              onChange={change}
+              onNotify={onNotify}
+            />
+          </fieldset>
+        </>
+      ) : (
+        <div className="bl-empty">
+          {showArchived
+            ? "没有已归档品牌。"
+            : "新建品牌后，可以保存品牌文档、字体、色彩和排版规范。"}
+        </div>
+      )}
+    </div>
+  );
+}
+function BrandEditor({
   project,
   onChange,
   onNotify,
-}: BrandLibraryProps) {
+}: {
+  project: BrandProfile;
+  onChange: (patch: Partial<BrandProfile>) => void;
+  onNotify: (message: string) => void;
+}) {
   const guidance = project.brandGuidance || {
     fonts: "",
     layout: "",
@@ -26,21 +189,7 @@ export default function BrandLibrary({
     colors: "",
   };
   return (
-    <div className="bl-page">
-      <header className="bl-heading">
-        <span>BRAND LIBRARY</span>
-        <h1>品牌规范</h1>
-        <p>上传品牌手册，再补充设计执行时需要遵守的规则。</p>
-      </header>
-      <div className="bl-summary">
-        <BookOpen size={21} />
-        <div>
-          <strong>{project.name}</strong>
-          <span>
-            文档与说明保存到当前项目，转换为另一种项目时会复制一份规范。
-          </span>
-        </div>
-      </div>
+    <div className="bl-editor">
       <div className="bl-basics">
         <label>
           品牌名称
@@ -139,7 +288,7 @@ export default function BrandLibrary({
         />
       </label>
       <p className="bl-note">
-        这些说明会保存到项目。真实模型尚未接入，系统不会声称已自动应用或验证品牌规则。
+        品牌文档与说明独立保存在本机，应用到项目后供后续创作使用。
       </p>
     </div>
   );

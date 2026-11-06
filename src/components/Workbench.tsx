@@ -1,3 +1,7 @@
+import InlineDisplay from './InlineDisplay';
+import ImageResultCard from './ImageResultCard';
+import InlineInput, { insertInline } from './InlineInput';
+import { compileInline, decodeParts, encodePart, displayInline } from '../inlineContent';
 import {
   buildProjectContext,
   projectMemory,
@@ -5,6 +9,7 @@ import {
   resolveFollowupImages,
 } from "../projectMemory";
 import ProjectMembers from "./ProjectMembers";
+import CoordinatorQuestions from './CoordinatorQuestions';
 import WorkbenchImageControls from "./WorkbenchImageControls";
 import { workbenchImageSettings } from "../workbenchImageSettings";
 import { projectMemberModels } from "../projectMembers";
@@ -18,7 +23,6 @@ import { useProjectActivity } from "../projectActivity";
 import { activeAssets, isActiveItem } from "../lifecycle";
 import { useConfirm } from "./LifecycleControls";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
   ArrowRight,
   BookmarkPlus,
@@ -39,8 +43,6 @@ import {
   LoaderCircle,
   Maximize2,
   Minimize2,
-  PanelRightClose,
-  PanelRightOpen,
   Paperclip,
   Pencil,
   Pause,
@@ -71,7 +73,8 @@ import "./Workbench.css";
 import LocalFiles from "./LocalFiles";
 import ResearchPanel from "./ResearchPanel";
 import MaxWorkflowPanel from "./MaxWorkflowPanel";
-import SkillRunPanel from "./SkillRunPanel";
+import { resolveSkillPrompt } from "../skillInvocation";
+import { useSkillPicker } from "./useSkillPicker";
 import {
   studioCall,
   startMaxProject,
@@ -86,7 +89,7 @@ import ModelCallDetails from "./ModelCallDetails";
 import ImageGenerationProgress from "./ImageGenerationProgress";
 import RequestElapsed from "./RequestElapsed";
 import { generationKey, setGenerationProgress } from "../generationProgress";
-import { mentionAt, insertMention, type MentionQuery } from "../mentions";
+import { mentionAt, type MentionQuery } from "../mentions";
 import { importLocalDocuments } from "../localLibrary";
 import { saveOriginalImage } from "../imageDownloads";
 import MaterialImport, { type MaterialSelection } from "./MaterialImport";
@@ -172,7 +175,6 @@ function readDataURL(file: File): Promise<string> {
 }
 
 export default function Workbench({
-  initialPanelOpen = false,
   project,
   personas,
   models,
@@ -193,7 +195,7 @@ export default function Workbench({
   const [tab, setTab] = useState<Stage>(
     project.stage === "complete" ? "review" : project.stage,
   );
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(() => (project.composerDraft || []).map(encodePart).join(""));
   const [composerExpanded, setComposerExpanded] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   const [currentRequest, setCurrentRequest] = useState<{
@@ -216,10 +218,14 @@ export default function Workbench({
   const [documentPreview, setDocumentPreview] = useState<DocumentAsset | null>(
     null,
   );
-  const [rightCollapsed, setRightCollapsed] = useState(!initialPanelOpen);
-  const [chatWidth, setChatWidth] = useState(500);
   const [uploading, setUploading] = useState(false);
-  const [referenceIds, setReferenceIds] = useState<string[]>([]);
+  const referenceIds = compileInline(message).images;
+  const setReferenceIds = (update: string[] | ((ids: string[]) => string[])) => setMessage(current => {
+    const old = compileInline(current).images, next = typeof update === 'function' ? update(old) : update;
+    const kept = decodeParts(current).filter(p => p.type !== 'image' || next.includes(p.id));
+    for (const id of next.filter(id => !old.includes(id))) { const asset = projectRef.current.assets.find(a => a.id === id); if (asset) kept.push({ type: 'image', id, label: asset.name, url: asset.url, version: String(asset.version) }); }
+    return kept.map(encodePart).join('');
+  });
   const [documentIds, setDocumentIds] = useState<string[]>([]);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const draftBeforeEdit = useRef<{
@@ -242,12 +248,12 @@ export default function Workbench({
   const [sourceDraft, setSourceDraft] = useState<Partial<Project>>({});
   const projectRef = useRef(project);
   const changeRef = useRef(onChange);
-  const resizeCleanupRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(true);
-  const containerRef = useRef<HTMLDivElement>(null);
   const messagesEnd = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
+  const skillPicker = useSkillPicker(message, setMessage, chatInputRef);
+  const resolvingSkill = useRef(false);
   useLayoutEffect(() => {
     const input = chatInputRef.current;
     if (!input) return;
@@ -269,7 +275,6 @@ export default function Workbench({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      resizeCleanupRef.current?.();
     };
   }, []);
 
@@ -280,7 +285,6 @@ export default function Workbench({
     setDocumentPreview(null);
   }, [project.id]);
   useEffect(() => {
-    setReferenceIds([]);
     setDocumentIds([]);
     setEditingMessageId(null);
     draftBeforeEdit.current = null;
@@ -313,9 +317,14 @@ export default function Workbench({
 
   const go = (stage: Stage) => {
     setTab(stage);
-    setRightCollapsed(false);
+    window.dispatchEvent(new CustomEvent("studio:coordinator-open", { detail: { projectId: project.id, section: "workspace" } }));
     if (!projectRef.current.maxWorkflow) patch({ stage });
   };
+  useEffect(() => { if ((project.composerDraft || []).map(encodePart).join('') !== message) patch({ composerDraft: decodeParts(message) }); }, [message]);
+  useEffect(() => {
+    const close = (e: PointerEvent) => { const target = e.target as HTMLElement; if (!target.closest('.wb-mention-menu,.inline-input')) setMention(null); if (!target.closest('.wb-reference-picker,.wb-attachment-menu')) setReferencePickerOpen(false); };
+    document.addEventListener('pointerdown', close, true); return () => document.removeEventListener('pointerdown', close, true);
+  }, []);
   const memberModels = projectMemberModels(project, models);
   const enabledPersonas = personas.filter(
     (p) => p.enabled && memberModels.some((m) => m.id === p.modelId),
@@ -345,13 +354,15 @@ export default function Workbench({
         .includes(mention.query.toLowerCase()),
   );
   const updateMention = (text: string, caret: number) => {
+    skillPicker.update(text, caret);
     setMention(mentionAt(text, caret));
     setMentionIndex(0);
   };
   const chooseMention = (index: number) => {
     const item = mentionItems[index];
     if (!item || !mention) return;
-    const next = insertMention(message, mention, item.name);
+    const token = encodePart({ type: 'member', id: item.id, modelId: item.modelId, label: item.name });
+    const next = { text: message.slice(0, mention.start) + token + ' ' + message.slice(mention.end), caret: mention.start + token.length + 1 };
     setMessage(next.text);
     setMention(null);
     requestAnimationFrame(() => {
@@ -369,9 +380,8 @@ export default function Workbench({
       onNotify("每次最多引用 16 张图片，请先移除一张。");
       return;
     }
-    setReferenceIds((ids) =>
-      ids.includes(asset.id) ? ids : [...ids, asset.id],
-    );
+    insertInline(chatInputRef.current, { type: 'image', id: asset.id, label: asset.name, url: asset.url, version: String(asset.version) }, setMessage);
+
     chatInputRef.current?.focus();
   }
   const outputAssets = workbenchAssetFamily(libraryAssets);
@@ -407,32 +417,6 @@ export default function Workbench({
       );
     return false;
   };
-
-  function startResize(event: ReactPointerEvent<HTMLDivElement>) {
-    event.preventDefault();
-    resizeCleanupRef.current?.();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const move = (e: PointerEvent) => {
-      const bounds = containerRef.current?.getBoundingClientRect();
-      if (!bounds) return;
-      setChatWidth(
-        Math.max(
-          310,
-          Math.min(540, bounds.width - 420, e.clientX - bounds.left),
-        ),
-      );
-    };
-    const stop = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-      resizeCleanupRef.current = null;
-    };
-    resizeCleanupRef.current = stop;
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop, { once: true });
-    window.addEventListener("pointercancel", stop, { once: true });
-  }
 
   async function acceptDocuments(
     docs: DocumentAsset[],
@@ -636,7 +620,7 @@ export default function Workbench({
         documents: [...documentIds],
       };
     setEditingMessageId(entry.id);
-    setMessage(entry.text);
+    setMessage(entry.inlineParts ? entry.inlineParts.map(encodePart).join("") : entry.text);
     setReferenceIds(
       (entry.assetIds || []).filter((id) =>
         libraryAssets.some((asset) => asset.id === id),
@@ -675,9 +659,37 @@ export default function Workbench({
     setMention(null);
   }
 
-  async function sendMessage() {
-    const text = message.trim();
-    if (!text || chatAbort.current || uploading) return;
+  async function regenerateAsset(asset: Asset) {
+    const current = projectRef.current;
+    if (!asset.prompt || !asset.generatedByModelId) { referenceImage(asset); onNotify('已引用图片，请描述希望生成的画面。'); return; }
+    const model = models.find(m => m.id === asset.generatedByModelId);
+    if (!model) { onNotify('原生成模型已移除，请重新选择模型。'); return; }
+    const refs = (asset.referenceAssetIds || []).map(id => current.assets.find(a => a.id === id && isActiveItem(a)));
+    if (refs.some(a => !a)) { onNotify('原请求中的参考图已不可用，请恢复素材后重试。'); return; }
+    const raw = encodePart({ type: 'member', id: model.id, modelId: model.id, label: model.name }) + asset.prompt + refs.map(a => encodePart({ type: 'image', id: a!.id, label: a!.name, url: a!.url, version: String(a!.version) })).join('');
+    await sendMessage({ text: raw, image: true, settings: asset.generationSettings });
+  }
+
+  async function sendMessage(replay?: { text: string; image: boolean; settings?: import("../workbenchImageSettings").WorkbenchImageSettings }) {
+    const rawText = (replay?.text ?? message).trim();
+    const requestImage = replay?.image ?? imageSettings.enabled;
+    const requestDocuments = replay ? [] : referenceDocuments;
+    const inline = compileInline(rawText);
+    if (inline.images.some(id => !projectRef.current.assets.some(a => a.id === id && isActiveItem(a)))) { onNotify("引用图片已不可用，请移除或重新选择。"); return; }
+    if (!rawText || chatAbort.current || uploading || resolvingSkill.current) return;
+    if (projectRef.current.skillRunId && (/^@项目总管(?:\s|$)/.test(rawText) || requestImage)) {
+      window.dispatchEvent(new CustomEvent('studio:coordinator-open', { detail: projectRef.current.id }));
+      onNotify('本项目已有完整制作任务，请在项目总管中查看进度、确认方案或修订具体图片。输入内容已保留。');
+      return;
+    }
+    const projectId = projectRef.current.id;
+    let invocation: Awaited<ReturnType<typeof resolveSkillPrompt>>;
+    resolvingSkill.current = true;
+    try { invocation = await resolveSkillPrompt(rawText); }
+    catch (error) { onNotify((error as Error).message); return; }
+    finally { resolvingSkill.current = false; }
+    if (!mountedRef.current || projectRef.current.id !== projectId) return;
+    const text = invocation.prompt;
     const folder = localFolderPath(text);
     if (folder) {
       if (await linkFolder(folder)) setMessage("");
@@ -686,22 +698,25 @@ export default function Workbench({
       return;
     }
     if (
-      projectRef.current.skillBinding?.id === "twin-stars-agent-max" &&
+      projectRef.current.kind !== "chat" &&
+      (projectRef.current.skillBinding?.id === "twin-stars-agent-max" || /^@项目总管(?:\s|$)/.test(rawText)) &&
+      !invocation.bindings.length &&
       !projectRef.current.skillRunId
     ) {
       setChatBusy(true);
       try {
         const current = projectRef.current;
-        const result = await startMaxProject(current, models, text);
+        const result = await startMaxProject(current, models, text.replace(/^@项目总管\s*/, ''));
         patch({
           skillRunId: result.id,
+          autoRunPaused: true,
           messages: [
             ...current.messages,
             { id: uid(), role: "user", text, time: now() },
             {
               id: uid(),
               role: "system",
-              text: "已启动内置 Max：完整读取资料后主动展示项目选项，确认后自动推进。",
+              text: "项目总管已接手：读取资料、安排推理与生成成员，确认项目选项和方向后连续制作，并独立终检与修正。点击成员栏的「项目总管」查看进度。",
               time: now(),
             },
           ],
@@ -715,7 +730,7 @@ export default function Workbench({
       return;
     }
     try {
-      if (!window.studioDesktop?.services || !projectRef.current.skillBinding) materialContext(referenceDocuments);
+      if (!window.studioDesktop?.services || !projectRef.current.skillBinding) materialContext(requestDocuments);
     } catch (cause) {
       onNotify((cause as Error).message);
       return;
@@ -723,26 +738,27 @@ export default function Workbench({
     const active = projectRef.current;
     let references: Asset[];
     try {
-      references = resolveFollowupImages(active, text, [...referenceAssets]);
+      references = replay ? inline.images.map(id => active.assets.find(a => a.id === id)!) : resolveFollowupImages(active, text, [...inline.images.map(id => active.assets.find(a => a.id === id)!), ...referenceAssets.filter(a => !inline.images.includes(a.id))]);
       buildProjectContext(
         active,
         text,
-        imageSettings.enabled ? "image" : "chat",
+        requestImage ? "image" : "chat",
       );
     } catch (error) {
       onNotify((error as Error).message);
       return;
     }
     const generationSettings = workbenchImageSettings(
-      active.workbenchImageSettings,
+      { ...(replay?.settings || active.workbenchImageSettings), enabled: requestImage },
     );
     const user: Message = {
       id: uid(),
       role: "user",
-      text,
+      text: displayInline(rawText),
+      inlineParts: decodeParts(rawText),
       time: now(),
       assetIds: references.map((a) => a.id),
-      attachments: referenceDocuments.map(
+      attachments: requestDocuments.map(
         (document) => document.relativePath || document.name,
       ),
     };
@@ -767,10 +783,13 @@ export default function Workbench({
         },
       ],
     });
-    setMessage("");
-    setEditingMessageId(null);
-    draftBeforeEdit.current = null;
-    setMention(null);
+    if (!replay) {
+      setMessage("");
+      setEditingMessageId(null);
+      draftBeforeEdit.current = null;
+      setMention(null);
+      skillPicker.close();
+    }
     setCurrentRequest({ id: routingId, startedAt: Date.now() });
     let actors: TaskStep[];
     try {
@@ -778,6 +797,7 @@ export default function Workbench({
         project: active,
         models,
         personas,
+        explicitMemberIds: inline.members.flatMap(p => p.type === "member" ? [p.id] : []),
         text,
         imageCount: references.length,
         mode: generationSettings.enabled ? "image" : "chat",
@@ -888,16 +908,16 @@ export default function Workbench({
               ),
             });
         };
-        if (window.studioDesktop?.services && active.skillBinding && active.skillBinding.id !== 'twin-stars-agent-max' && workbenchModelAction(model) === 'image') {
+        if (window.studioDesktop?.services && (invocation.bindings.length || (active.skillBinding && active.skillBinding.id !== 'twin-stars-agent-max')) && workbenchModelAction(model) === 'image') {
           const settings = await studioCall('settings.get');
           const analyst = models.find(m => m.id === settings.analysisModelId) || models.find(m => workbenchModelAction(m) === 'chat' && m.status !== 'demo');
           if (!analyst) throw new Error('导入技能需要配置主分析模型来解读资料和编写提示词');
-          const prepared = await requestPreparedChat(analyst, active, models, taskPrompt, references, referenceDocuments, messages.slice(0, -1), controller.signal, reportProgress, text, 'image_prompt');
+          const prepared = await requestPreparedChat(analyst, active, models, taskPrompt, references, requestDocuments, messages.slice(0, -1), controller.signal, reportProgress, text, 'image_prompt', invocation.bindings);
           if (prepared.delivery !== 'complete' || prepared.awaitingInput) throw new Error(prepared.text);
           taskPrompt = prepared.text;
         }
         const result =
-          window.studioDesktop?.services && active.skillBinding &&
+          window.studioDesktop?.services && (active.skillBinding || invocation.bindings.length) &&
           workbenchModelAction(model) === "chat"
             ? await requestPreparedChat(
                 model,
@@ -905,11 +925,13 @@ export default function Workbench({
                 models,
                 taskPrompt,
                 references,
-                referenceDocuments,
+                requestDocuments,
                 messages.slice(0, -1),
                 controller.signal,
                 reportProgress,
                 text,
+                'chat',
+                invocation.bindings,
               )
             :           (projectFolders(active).length ||
             window.studioDesktop?.folder ||
@@ -935,7 +957,7 @@ export default function Workbench({
                 },
                 {
                   references,
-                  documents: referenceDocuments,
+                  documents: requestDocuments,
                   projectAssets: activeAssets(active),
                   history: [],
                   projectContext: buildProjectContext(active, taskPrompt),
@@ -954,7 +976,7 @@ export default function Workbench({
                 messages,
                 controller.signal,
                 references,
-                active.skillBinding ? [] : referenceDocuments,
+                active.skillBinding ? [] : requestDocuments,
                 (progress) => {
                   if (mountedRef.current && projectRef.current.id === active.id)
                     patch({
@@ -1019,8 +1041,6 @@ export default function Workbench({
               : m,
           ),
         });
-        if (result.assets.length)
-          setReferenceIds(result.assets.map((asset) => asset.id).slice(0, 16));
       }
     } catch (error) {
       patch({
@@ -1109,894 +1129,8 @@ export default function Workbench({
 
   const optionValue = <K extends keyof Project>(key: K) =>
     (sourceDraft[key] ?? project[key]) as Project[K];
-  return (
-    <div
-      className={`wb wb-conversation ${rightCollapsed ? "wb-focus-chat" : "wb-with-panel"}`}
-      ref={containerRef}
-      style={{ "--chat-width": `${chatWidth}px` } as CSSProperties}
-      onDragOver={(event) => {
-        if (
-          event.dataTransfer.types.includes("Files") ||
-          event.dataTransfer.types.includes("application/x-twin-asset")
-        ) {
-          event.preventDefault();
-          event.dataTransfer.dropEffect = "copy";
-          setDragging(true);
-        }
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-          setDragging(false);
-      }}
-      onDrop={(event) => {
-        event.preventDefault();
-        setDragging(false);
-        if (chatBusy || uploading) return;
-        const id = event.dataTransfer.getData("application/x-twin-asset");
-        const asset = project.assets.find((a) => a.id === id);
-        if (asset) referenceImage(asset);
-        else if (event.dataTransfer.files.length)
-          void upload(event.dataTransfer.files);
-      }}
-    >
-      {materialSelection && (
-        <MaterialImport
-          selection={materialSelection}
-          onClose={() => setMaterialSelection(null)}
-          onImport={(documents, assets, warnings) => {
-            if (!mountedRef.current || projectRef.current.id !== project.id)
-              return;
-            patch({
-              documents: [...projectRef.current.documents, ...documents],
-              assets: [...projectRef.current.assets, ...assets],
-            });
-            setDocumentIds(
-              documents
-                .filter((document) => document.content?.trim())
-                .map((document) => document.id),
-            );
-            setReferenceIds(assets.slice(0, 128).map((asset) => asset.id));
-            setMaterialSelection(null);
-            setMessage(
-              "请阅读这些资料，按文件说明产品信息、图片设计要求和需要确认的问题。",
-            );
-            addMessage(
-              `已将 ${documents.length} 份原文件保存到本机，提取 ${assets.length} 张阅读图片。引用已显示在输入框中，Max 自动流程会依据这些资料继续执行。${assets.length > 128 ? "本轮只引用前 128 张图片，其余图片保留在项目图库，请分轮读取。" : ""}${warnings.length ? "\n读取提示：\n" + warnings.join("\n") : ""}`,
-              "system",
-            );
-          }}
-        />
-      )}
-      <input
-        ref={fileRef}
-        type="file"
-        multiple
-        hidden
-        onChange={(e) => upload(e.target.files)}
-      />
-      <div
-        className={`wb-chat ${rightCollapsed ? "wb-chat-expanded" : ""} ${!visibleMessages.length ? "wb-chat-empty" : ""}`}
-      >
-        {dragging && (
-          <div className="wb-drop-hint" role="status">
-            松开鼠标，将图片加入本轮引用
-          </div>
-        )}
-        <div className="wb-chat-top">
-          <div className="wb-project-actions">
-            <button onClick={() => go("intake")}>
-              <FolderOpen size={14} />
-              资料
-            </button>
-            <button onClick={() => go("directions")}>
-              <Layers3 size={14} />
-              方案
-            </button>
-            <button onClick={() => go("production")}>
-              <LoaderCircle size={14} />
-              进度
-            </button>
-            <button
-              className="icon-button"
-              aria-label={rightCollapsed ? "展开项目面板" : "收起项目面板"}
-              title={rightCollapsed ? "展开项目面板" : "收起项目面板"}
-              onClick={() => setRightCollapsed(!rightCollapsed)}
-            >
-              {rightCollapsed ? (
-                <PanelRightOpen size={16} />
-              ) : (
-                <PanelRightClose size={16} />
-              )}
-            </button>
-          </div>
-        </div>
-        <ProjectMembers
-          project={project}
-          models={models}
-          disabled={
-            chatBusy || uploading || project.maxWorkflow?.status === "running"
-          }
-          onChange={patch}
-          onSettings={onSettings}
-        />
-        <div className="management-actions" style={{ padding: "8px 24px" }}>
-          {showDeletedMessages && (
-            <button
-              className="button secondary"
-              onClick={() => setShowDeletedMessages(false)}
-            >
-              返回对话
-            </button>
-          )}
-          {!showDeletedMessages && (
-            <button
-              className="button secondary"
-              disabled={chatBusy || uploading || !visibleMessages.length}
-              onClick={() => void manageMessages()}
-            >
-              <Trash2 size={13} />
-              清空对话
-            </button>
-          )}
-        </div>
-        <div className="wb-chat-messages">
-          {project.skillBinding?.id === "twin-stars-agent-max" && <SkillRunPanel project={project} models={models} onChange={patch} />}
-          {!project.messages.length && (
-            <div className="wb-empty-chat">
-              <h1>从这里开始设计</h1>
-            </div>
-          )}
-          {visibleMessages.map((entry) => {
-            const persona = personas.find((p) => p.id === entry.role);
-            const messageModel = models.find(
-              (model) => model.id === entry.modelId,
-            );
-            const user = entry.role === "user";
-            const system = entry.role === "system";
-            const failureDetail =
-              entry.errorDetail ||
-              (entry.delivery === "failed" &&
-              entry.text.startsWith("本轮未完成：")
-                ? entry.text
-                : undefined);
-            return (
-              <div
-                key={entry.id}
-                data-message-id={entry.id}
-                className={`wb-message ${user ? "wb-user-message" : ""} ${system ? "wb-system-message" : ""}`}
-              >
-                {!system && (
-                  <div className="wb-message-who">
-                    <span
-                      className="wb-message-avatar"
-                      style={{
-                        background: user
-                          ? "#e8e9e7"
-                          : persona?.color || "#dee8db",
-                      }}
-                    >
-                      {user ? (
-                        "我"
-                      ) : persona?.avatar?.startsWith("data:") ||
-                        persona?.avatar?.startsWith("http") ? (
-                        <img src={persona.avatar} alt="" />
-                      ) : (
-                        persona?.avatar || <Sparkles size={13} />
-                      )}
-                    </span>
-                    <strong>
-                      {user
-                        ? "你"
-                        : persona?.name || messageModel?.name || "Twin Stars"}
-                    </strong>
-                    <span>
-                      {user
-                        ? ""
-                        : persona?.role || messageModel?.provider || "创作协调"}
-                    </span>
-                    <time>{displayMessageTime(entry.time)}</time>
-                  </div>
-                )}
-                <div className="wb-message-text">
-                  {system && <CheckCheck size={14} />}
-                  {entry.delivery === "pending" && !chatBusy
-                    ? "上次模型请求已中断，请重新发送。"
-                    : failureDetail
-                      ? entry.errorDetail
-                        ? entry.text
-                        : "暂未完成，请重试。"
-                      : entry.text}
-                </div>
-                {entry.action === "image" &&
-                  entry.delivery === "pending" &&
-                  chatBusy &&
-                  !entry.deletedAt && (
-                    <div className="wb-generation-placeholder">
-                      <ImageGenerationProgress
-                        progressKey={generationKey(
-                          "workbench",
-                          project.id,
-                          entry.id,
-                        )}
-                        label={messageModel?.name || "生成图片"}
-                      />
-                    </div>
-                  )}
-                {entry.delivery === "failed" && entry.modelId && (
-                  <button
-                    type="button"
-                    className="wb-api-error-action"
-                    onClick={onSettings}
-                  >
-                    检查 API 设置
-                  </button>
-                )}
-                {failureDetail && (
-                  <details className="wb-error-details">
-                    <summary>查看详情</summary>
-                    <div>{failureDetail}</div>
-                  </details>
-                )}
-                <ResourceSources
-                  project={project}
-                  sources={entry.sourceRecords}
-                />
-                <ModelCallDetails
-                  details={entry.callDetails}
-                  prompt={entry.requestPrompt}
-                />
-                {entry.latencyMs !== undefined && (
-                  <small>
-                    {entry.delivery === "complete"
-                      ? entry.action === "image"
-                        ? "已生成"
-                        : "已回复"
-                      : "失败"}{" "}
-                    · {formatLatency(entry.latencyMs)}
-                  </small>
-                )}
-                {entry.delivery === "pending" &&
-                  chatBusy &&
-                  (currentRequest?.id === entry.id ? (
-                    <RequestElapsed startedAt={currentRequest.startedAt} />
-                  ) : (
-                    <small>等待调用</small>
-                  ))}
-                {!!entry.assetIds?.length && (
-                  <section
-                    className="wb-chat-gallery"
-                    aria-label={user ? "本轮引用图片" : "本次生成图片"}
-                  >
-                    <div>
-                      {entry.assetIds.map((id) => {
-                        const asset = project.assets.find(
-                          (item) => item.id === id,
-                        );
-                        return asset ? (
-                          <article
-                            key={id}
-                            draggable
-                            onDragStart={(event) =>
-                              event.dataTransfer.setData(
-                                "application/x-twin-asset",
-                                asset.id,
-                              )
-                            }
-                          >
-                            <button
-                              onClick={() => setPreview(asset)}
-                              aria-label={`预览${asset.name}`}
-                            >
-                              <img src={asset.url} alt={asset.name} />
-                            </button>
-                            <footer>
-                              <span>{asset.name}</span>
-                              <button
-                                className="wb-reference-button"
-                                disabled={chatBusy || uploading}
-                                onClick={() => referenceImage(asset)}
-                                aria-label={`引用${asset.name}`}
-                                title="引用图片继续对话或修改"
-                              >
-                                <ImagePlus size={13} />
-                                引用
-                              </button>
-                              <button
-                                title="在画布中打开"
-                                aria-label={`将${asset.name}送入新画布项目`}
-                                onClick={() => onCanvas(asset)}
-                              >
-                                <Grid2X2 size={13} />
-                              </button>
-                            </footer>
-                          </article>
-                        ) : null;
-                      })}
-                    </div>
-                  </section>
-                )}
-                {entry.attachments?.map((a) => (
-                  <span className="wb-message-attachment" key={a}>
-                    <FileText size={13} />
-                    {a}
-                  </span>
-                ))}
-                <div
-                  className="wb-message-actions"
-                  role="group"
-                  aria-label="消息操作"
-                >
-                  <time dateTime={entry.time} title={entry.time}>
-                    {displayMessageTime(entry.time)}
-                  </time>
-                  {user && !showDeletedMessages && (
-                    <button
-                      type="button"
-                      className="icon-button"
-                      title="复制消息"
-                      aria-label="复制消息"
-                      onClick={() => void copyMessage(entry)}
-                    >
-                      <Copy size={15} />
-                    </button>
-                  )}
-                  {!showDeletedMessages &&
-                    entry.delivery !== "pending" &&
-                    entry.delivery !== "failed" && (
-                      <button
-                        type="button"
-                        className="icon-button"
-                        title="记住这条"
-                        aria-label="记住这条"
-                        disabled={chatBusy}
-                        onClick={() => {
-                          try {
-                            patch({
-                              memory: rememberMessage(
-                                projectRef.current,
-                                "workbench",
-                                entry.id,
-                              ),
-                              folderMemories: undefined,
-                            });
-                            onNotify("已加入项目记忆。");
-                          } catch (error) {
-                            onNotify((error as Error).message);
-                          }
-                        }}
-                      >
-                        <BookmarkPlus size={15} />
-                      </button>
-                    )}
-                  {user && !showDeletedMessages && (
-                    <button
-                      type="button"
-                      className="icon-button"
-                      title="编辑并重新发送"
-                      aria-label="编辑消息"
-                      disabled={chatBusy || uploading}
-                      onClick={() => editMessage(entry)}
-                    >
-                      <Pencil size={15} />
-                    </button>
-                  )}
-                  {(user || showDeletedMessages) && (
-                    <button
-                      type="button"
-                      className="icon-button"
-                      disabled={entry.delivery === "pending" && chatBusy}
-                      title={showDeletedMessages ? "恢复消息" : "删除消息"}
-                      aria-label={showDeletedMessages ? "恢复消息" : "删除消息"}
-                      onClick={() =>
-                        void manageMessages(entry.id, showDeletedMessages)
-                      }
-                    >
-                      {showDeletedMessages ? (
-                        <RotateCcw size={15} />
-                      ) : (
-                        <Trash2 size={15} />
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-          {libraryAssets.length > 0 && (
-            <section
-              className="wb-chat-gallery wb-project-gallery"
-              aria-label="项目图片"
-            >
-              <header>
-                <button
-                  type="button"
-                  className="wb-project-gallery-toggle"
-                  aria-expanded={projectImagesOpen}
-                  aria-label={
-                    projectImagesOpen ? "收起项目图片" : "展开项目图片"
-                  }
-                  onClick={() => setProjectImagesOpen((open) => !open)}
-                >
-                  <Images size={14} />
-                  <span>项目图片 · {libraryAssets.length}</span>
-                  {projectImagesOpen ? (
-                    <ChevronDown size={12} />
-                  ) : (
-                    <ChevronRight size={12} />
-                  )}
-                </button>
-                <button
-                  onClick={() => {
-                    setTab("review");
-                    setRightCollapsed(false);
-                  }}
-                >
-                  查看全部
-                  <ChevronRight size={12} />
-                </button>
-              </header>
-              {projectImagesOpen && (
-                <div>
-                  {libraryAssets.slice(-6).map((asset) => (
-                    <article
-                      key={asset.id}
-                      draggable
-                      onDragStart={(event) =>
-                        event.dataTransfer.setData(
-                          "application/x-twin-asset",
-                          asset.id,
-                        )
-                      }
-                    >
-                      <button onClick={() => onEdit(asset)}>
-                        <img src={asset.url} alt={asset.name} />
-                      </button>
-                      <footer>
-                        <span>{asset.name}</span>
-                        <button
-                          className="wb-reference-button"
-                          disabled={chatBusy || uploading}
-                          onClick={() => referenceImage(asset)}
-                          aria-label={`引用${asset.name}`}
-                          title="引用图片继续对话或修改"
-                        >
-                          <ImagePlus size={13} />
-                          引用
-                        </button>
-                        <button
-                          title="新建画布副本继续修改"
-                          aria-label={`将${asset.name}送入新画布项目`}
-                          onClick={() => onCanvas(asset)}
-                        >
-                          <Grid2X2 size={13} />
-                        </button>
-                      </footer>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-          <div ref={messagesEnd} />
-        </div>
-        <div
-          className={`wb-composer-wrap ${composerExpanded ? "wb-composer-expanded" : ""}`}
-          role={composerExpanded ? "dialog" : undefined}
-          aria-modal={composerExpanded || undefined}
-          aria-label={composerExpanded ? "编辑消息" : undefined}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && composerExpanded) {
-              event.stopPropagation();
-              setComposerExpanded(false);
-              chatInputRef.current?.focus({ preventScroll: true });
-            }
-            if (event.key === "Tab" && composerExpanded) {
-              const controls = Array.from(
-                event.currentTarget.querySelectorAll<HTMLElement>(
-                  "button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [tabindex='0']",
-                ),
-              ).filter((element) => element.getClientRects().length > 0);
-              const first = controls[0],
-                last = controls.at(-1);
-              if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault();
-                last?.focus();
-              } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault();
-                first?.focus();
-              }
-            }
-          }}
-        >
-          <div className="wb-quick-prompts">
-            <button
-              onClick={() => {
-                setMessage("帮我梳理本次项目的核心卖点");
-                chatInputRef.current?.focus();
-              }}
-            >
-              梳理卖点
-            </button>
-            <button onClick={() => go("directions")}>看看视觉方向</button>
-            <button onClick={() => go("production")}>制作进度</button>
-          </div>
-          <div className="wb-composer">
-            <div className="wb-editor-heading">
-              {composerExpanded && <span>编辑消息</span>}
-              <button
-                type="button"
-                className="wb-expand-input"
-                aria-label={composerExpanded ? "收起输入区域" : "展开输入区域"}
-                title={composerExpanded ? "收起输入区域 · Esc" : "展开输入区域"}
-                aria-expanded={composerExpanded}
-                onClick={() => {
-                  setComposerExpanded((value) => !value);
-                  requestAnimationFrame(() =>
-                    chatInputRef.current?.focus({ preventScroll: true }),
-                  );
-                }}
-              >
-                {composerExpanded ? (
-                  <Minimize2 size={17} />
-                ) : (
-                  <Maximize2 size={17} />
-                )}
-              </button>
-            </div>
-            {referencePickerOpen && (
-              <div
-                className="wb-reference-picker"
-                role="group"
-                aria-label="选择引用图片"
-              >
-                {libraryAssets.map((asset) => (
-                  <button
-                    key={asset.id}
-                    disabled={chatBusy || uploading}
-                    aria-pressed={referenceIds.includes(asset.id)}
-                    onClick={() => {
-                      if (referenceIds.includes(asset.id))
-                        setReferenceIds((ids) =>
-                          ids.filter((id) => id !== asset.id),
-                        );
-                      else referenceImage(asset);
-                    }}
-                  >
-                    <img src={asset.url} alt="" />
-                    <span>{asset.name}</span>
-                    {referenceIds.includes(asset.id) && <Check size={13} />}
-                  </button>
-                ))}
-                {!project.assets.length && (
-                  <small>将图片拖入窗口，或从加号菜单上传。</small>
-                )}
-              </div>
-            )}
-            {!!referenceAssets.length && (
-              <div className="wb-reference-strip" aria-label="待发送的引用图片">
-                {referenceAssets.map((asset, index) => (
-                  <div key={asset.id}>
-                    <button
-                      onClick={() => setPreview(asset)}
-                      title={`预览图${index + 1}：${asset.name}`}
-                    >
-                      <img src={asset.url} alt={asset.name} />
-                      <span>图{index + 1}</span>
-                    </button>
-                    <button
-                      disabled={chatBusy || uploading}
-                      onClick={() =>
-                        setReferenceIds((ids) =>
-                          ids.filter((id) => id !== asset.id),
-                        )
-                      }
-                      aria-label={`移除引用${asset.name}`}
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {(!projectFolders(project).length ||
-              referenceDocuments.length > 0) &&
-              project.documents.some((document) =>
-                document.content?.trim(),
-              ) && (
-                <details className="wb-material-references">
-                  <summary>
-                    引用资料
-                    {referenceDocuments.length > 0
-                      ? " · " + referenceDocuments.length + " 份"
-                      : ""}
-                  </summary>
-                  {project.documents
-                    .filter((document) => document.content?.trim())
-                    .map((document) => (
-                      <label key={document.id}>
-                        <input
-                          type="checkbox"
-                          disabled={chatBusy || uploading}
-                          checked={documentIds.includes(document.id)}
-                          onChange={(event) =>
-                            setDocumentIds((ids) =>
-                              event.target.checked
-                                ? [...ids, document.id]
-                                : ids.filter((id) => id !== document.id),
-                            )
-                          }
-                        />
-                        <span>{document.relativePath || document.name}</span>
-                        <button onClick={() => setDocumentPreview(document)}>
-                          预览
-                        </button>
-                      </label>
-                    ))}
-                </details>
-              )}
-            {!!referenceAssets.length && (
-              <div className="wb-material-references">
-                <button
-                  disabled={chatBusy || uploading}
-                  onClick={() => setReferenceIds([])}
-                >
-                  清空图片引用
-                </button>{" "}
-                共 {referenceAssets.length} 张
-                {referenceAssets.length > 4
-                  ? `，每个文本模型将调用 ${materialRequestCount(referenceAssets.length)} 次（含汇总，按服务商计费）`
-                  : ""}
-              </div>
-            )}
-            {localFolderPath(message) && (
-              <button
-                className="wb-path-import"
-                disabled={uploading || chatBusy}
-                onClick={() => void linkFolder(localFolderPath(message)!)}
-              >
-                检测到本地路径 · 关联文件夹并直接对话
-              </button>
-            )}
-            {mention && (
-              <div
-                className="wb-mention-menu"
-                role="listbox"
-                aria-label="选择身份或模型"
-              >
-                <header>
-                  <span>@ 身份与模型</span>
-                  <button
-                    type="button"
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => setMention(null)}
-                    aria-label="关闭提及选择"
-                  >
-                    <X size={13} />
-                  </button>
-                </header>
-                {mentionItems.map((item, index) => (
-                  <button
-                    type="button"
-                    key={`${item.type}-${item.id}`}
-                    role="option"
-                    aria-selected={mentionIndex === index}
-                    className={mentionIndex === index ? "active" : ""}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onMouseEnter={() => setMentionIndex(index)}
-                    onClick={() => chooseMention(index)}
-                  >
-                    <span className="wb-mention-avatar">
-                      {item.avatar?.startsWith("data:") ||
-                      item.avatar?.startsWith("http") ? (
-                        <img src={item.avatar} alt="" />
-                      ) : (
-                        item.avatar || item.name.slice(0, 1)
-                      )}
-                    </span>
-                    <span>
-                      <strong>{item.name}</strong>
-                      <small>{item.subtitle}</small>
-                    </span>
-                    <em>{item.type === "persona" ? "身份" : "模型"}</em>
-                  </button>
-                ))}
-                {!mentionItems.length && <p>没有匹配的身份或模型</p>}
-              </div>
-            )}
-            {editingMessageId && (
-              <div className="wb-edit-message-banner">
-                <span>编辑后作为新消息发送</span>
-                <button
-                  type="button"
-                  onClick={cancelMessageEdit}
-                  disabled={chatBusy || uploading}
-                >
-                  取消
-                </button>
-              </div>
-            )}
-            <textarea
-              ref={chatInputRef}
-              aria-label="项目对话输入"
-              placeholder={
-                imageSettings.enabled
-                  ? "描述想生成的图片，或引用图片说明修改要求…"
-                  : "输入问题，或引用图片一起讨论…"
-              }
-              onPaste={(event) => {
-                const images = Array.from(event.clipboardData.files).filter(
-                  (file) => file.type.startsWith("image/"),
-                );
-                if (images.length) {
-                  event.preventDefault();
-                  void upload(images);
-                }
-              }}
-              value={message}
-              onChange={(e) => {
-                setMessage(e.target.value);
-                updateMention(e.target.value, e.target.selectionStart);
-              }}
-              onClick={(e) =>
-                updateMention(
-                  e.currentTarget.value,
-                  e.currentTarget.selectionStart,
-                )
-              }
-              onKeyDown={(e) => {
-                if (mention && !e.nativeEvent.isComposing) {
-                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setMentionIndex(
-                      (index) =>
-                        (index +
-                          (e.key === "ArrowDown" ? 1 : -1) +
-                          Math.max(1, mentionItems.length)) %
-                        Math.max(1, mentionItems.length),
-                    );
-                    return;
-                  }
-                  if (
-                    (e.key === "Enter" || e.key === "Tab") &&
-                    mentionItems.length
-                  ) {
-                    e.preventDefault();
-                    chooseMention(mentionIndex);
-                    return;
-                  }
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    setMention(null);
-                    return;
-                  }
-                }
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
-                  e.preventDefault();
-                  sendMessage();
-                }
-              }}
-            />
-            <div className="wb-composer-tools">
-              <details className="wb-attachment-menu">
-                <summary title="添加附件" aria-label="添加附件">
-                  {uploading ? (
-                    <LoaderCircle className="wb-spin" size={20} />
-                  ) : (
-                    <Plus size={20} />
-                  )}
-                </summary>
-                <div className="wb-attachment-options">
-                  <button
-                    disabled={uploading || chatBusy}
-                    onClick={(e) => {
-                      e.currentTarget
-                        .closest("details")
-                        ?.removeAttribute("open");
-                      fileRef.current?.click();
-                    }}
-                  >
-                    <Paperclip size={16} />
-                    上传图片或附件
-                  </button>
-                  <button
-                    disabled={uploading || chatBusy}
-                    onClick={(e) => {
-                      e.currentTarget
-                        .closest("details")
-                        ?.removeAttribute("open");
-                      setReferencePickerOpen((value) => !value);
-                    }}
-                  >
-                    <Images size={16} />
-                    从项目图片选择
-                  </button>
-                  <button
-                    disabled={uploading || chatBusy}
-                    onClick={(e) => {
-                      e.currentTarget
-                        .closest("details")
-                        ?.removeAttribute("open");
-                      void chooseMaterials();
-                    }}
-                  >
-                    <FileText size={16} />
-                    导入资料
-                  </button>
-                  <button
-                    aria-label="关联本地文件夹"
-                    disabled={uploading || chatBusy}
-                    onClick={(e) => {
-                      e.currentTarget
-                        .closest("details")
-                        ?.removeAttribute("open");
-                      void linkFolder(localFolderPath(message) || undefined);
-                    }}
-                  >
-                    <FolderOpen size={16} />
-                    关联本地文件夹
-                  </button>
-                </div>
-              </details>
-              <WorkbenchImageControls
-                value={imageSettings}
-                disabled={chatBusy || uploading}
-                onChange={(value) => patch({ workbenchImageSettings: value })}
-              />
-              <span className="wb-composer-demo">
-                {chatBusy
-                  ? "正在处理任务…"
-                  : referenceAssets.length
-                    ? `已引用 ${referenceAssets.length} 张图片`
-                    : "自动分配项目成员"}
-              </span>
-              {chatBusy && (
-                <button
-                  type="button"
-                  title="停止请求"
-                  aria-label="停止请求"
-                  onClick={() => chatAbort.current?.abort()}
-                >
-                  停止
-                </button>
-              )}
-              <button
-                className="wb-send"
-                disabled={!message.trim() || chatBusy || uploading}
-                onClick={sendMessage}
-                aria-label="发送消息"
-              >
-                <ArrowRight size={18} />
-              </button>
-            </div>
-          </div>
-          <p className="wb-composer-footer">
-            Enter 发送 ·{" "}
-            {imageSettings.enabled ? "按所选参数生成图片" : "对话模式"}{" "}
-            <span>@ 项目成员</span>
-          </p>
-        </div>
-      </div>
-      {!rightCollapsed && (
-        <>
-          <div
-            className="wb-divider"
-            onPointerDown={startResize}
-            role="separator"
-            aria-label="调整对话与工作台宽度"
-            aria-orientation="vertical"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowLeft")
-                setChatWidth((v) => Math.max(310, v - 20));
-              if (e.key === "ArrowRight")
-                setChatWidth((v) => Math.min(540, v + 20));
-            }}
-          />
-          <div className="wb-workspace">
+  const coordinatorWorkspace = (
+<div className="wb-workspace">
             <header className="wb-workspace-header">
               <div>
                 <h1>项目资料</h1>
@@ -2034,7 +1168,7 @@ export default function Workbench({
                   className="button secondary wb-restore-messages"
                   onClick={() => {
                     setShowDeletedMessages(true);
-                    setRightCollapsed(true);
+                    window.dispatchEvent(new CustomEvent("studio:coordinator-close", { detail: project.id }));
                   }}
                 >
                   <RotateCcw size={13} />
@@ -2045,7 +1179,7 @@ export default function Workbench({
                   }
                 </button>
               )}
-              {tab !== "intake" && project.maxWorkflow && (
+              {tab !== "intake" && !project.skillRunId && project.maxWorkflow && (
                 <MaxWorkflowPanel project={project} onChange={patch} />
               )}
               {tab === "intake" && (
@@ -2310,6 +1444,7 @@ export default function Workbench({
                   </div>
                 </>
               )}
+              {project.skillRunId && ["directions", "samples", "production"].includes(tab) && <div className="wb-locked-stage"><h3>由项目总管连续执行</h3><p>当前大纲、样图选择、制作队列和审核记录集中在执行进度中。</p><button className="button primary" onClick={() => window.dispatchEvent(new CustomEvent("studio:coordinator-open", { detail: project.id }))}>查看执行进度与待确认事项</button></div>}
               {tab === "research" && !project.maxWorkflow && (
                 <ResearchPanel
                   project={project}
@@ -2317,7 +1452,7 @@ export default function Workbench({
                   onNotify={onNotify}
                 />
               )}
-              {!project.maxWorkflow &&
+              {!project.skillRunId && !project.maxWorkflow &&
                 (tab === "directions" ||
                   tab === "samples" ||
                   tab === "production") && (
@@ -2329,7 +1464,7 @@ export default function Workbench({
                     <MaxWorkflowPanel project={project} onChange={patch} />
                   </section>
                 )}
-              {tab === "review" && !project.maxWorkflow && (
+              {tab === "review" && (project.skillRunId || !project.maxWorkflow) && (
                 <>
                   <div className="wb-section-head">
                     <div>
@@ -2352,45 +1487,7 @@ export default function Workbench({
                       <div className="wb-results">
                         {outputAssets.map((asset) => (
                           <div className="wb-result" key={asset.id}>
-                            <button
-                              className="wb-result-image"
-                              onClick={() => setPreview(asset)}
-                            >
-                              <img src={asset.url} alt={asset.name} />
-                              <span
-                                className={`wb-result-status ${asset.status}`}
-                              >
-                                {!currentOutputIds.has(asset.id)
-                                  ? "历史版本 · 已保留"
-                                  : asset.status === "approved"
-                                    ? "当前版本 · 已确认"
-                                    : "当前版本 · 待审"}
-                              </span>
-                              <span className="wb-version">
-                                v{asset.version}
-                              </span>
-                            </button>
-                            <div className="wb-result-info">
-                              <strong>{asset.name}</strong>
-                              <small>
-                                实际 {asset.width} × {asset.height} · 目标{" "}
-                                {project.defaultWidth} × {project.defaultHeight}
-                              </small>
-                              <div>
-                                <button onClick={() => onCanvas(asset)}>
-                                  <Layers3 size={14} />
-                                  画布中打开
-                                </button>
-                                <button onClick={() => onEdit(asset)}>
-                                  <WandSparkles size={14} />
-                                  编辑
-                                </button>
-                                <button onClick={() => onAngle(asset)}>
-                                  <Rotate3d size={14} />
-                                  多角度
-                                </button>
-                              </div>
-                            </div>
+<ImageResultCard url={asset.url} name={asset.name} onPreview={() => setPreview(asset)} onRegenerate={() => void regenerateAsset(asset)} onReference={() => referenceImage(asset)} onCanvas={() => onCanvas(asset)} busy={chatBusy || uploading}/>
                           </div>
                         ))}
                       </div>
@@ -2423,8 +1520,776 @@ export default function Workbench({
               </span>
             </footer>
           </div>
-        </>
+  );
+  return (
+    <div
+      className="wb wb-conversation wb-focus-chat"
+      onDragOver={(event) => {
+        if (
+          event.dataTransfer.types.includes("Files") ||
+          event.dataTransfer.types.includes("application/x-twin-asset")
+        ) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          setDragging(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+          setDragging(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        if (chatBusy || uploading) return;
+        const id = event.dataTransfer.getData("application/x-twin-asset");
+        const asset = project.assets.find((a) => a.id === id);
+        if (asset) referenceImage(asset);
+        else if (event.dataTransfer.files.length)
+          void upload(event.dataTransfer.files);
+      }}
+    >
+      {materialSelection && (
+        <MaterialImport
+          selection={materialSelection}
+          onClose={() => setMaterialSelection(null)}
+          onImport={(documents, assets, warnings) => {
+            if (!mountedRef.current || projectRef.current.id !== project.id)
+              return;
+            patch({
+              documents: [...projectRef.current.documents, ...documents],
+              assets: [...projectRef.current.assets, ...assets],
+            });
+            setDocumentIds(
+              documents
+                .filter((document) => document.content?.trim())
+                .map((document) => document.id),
+            );
+            setMaterialSelection(null);
+            setMessage(
+              "请阅读这些资料，按文件说明产品信息、图片设计要求和需要确认的问题。" + assets.slice(0, 128).map(asset => encodePart({ type: 'image', id: asset.id, label: asset.name, version: String(asset.version) })).join(''),
+            );
+            addMessage(
+              `已将 ${documents.length} 份原文件保存到本机，提取 ${assets.length} 张阅读图片。引用已显示在输入框中，Max 自动流程会依据这些资料继续执行。${assets.length > 128 ? "本轮只引用前 128 张图片，其余图片保留在项目图库，请分轮读取。" : ""}${warnings.length ? "\n读取提示：\n" + warnings.join("\n") : ""}`,
+              "system",
+            );
+          }}
+        />
       )}
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => upload(e.target.files)}
+      />
+      <div
+        className={`wb-chat wb-chat-expanded ${!visibleMessages.length ? "wb-chat-empty" : ""}`}
+      >
+        {dragging && (
+          <div className="wb-drop-hint" role="status">
+            松开鼠标，将图片加入本轮引用
+          </div>
+        )}
+        <ProjectMembers
+          coordinatorWorkspace={coordinatorWorkspace}
+          project={project}
+          models={models}
+          disabled={
+            chatBusy || uploading || project.maxWorkflow?.status === "running"
+          }
+          onChange={patch}
+          onSettings={onSettings}
+        />
+        <div className="management-actions" style={{ padding: "8px 24px" }}>
+          {showDeletedMessages && (
+            <button
+              className="button secondary"
+              onClick={() => setShowDeletedMessages(false)}
+            >
+              返回对话
+            </button>
+          )}
+          {!showDeletedMessages && (
+            <button
+              className="button secondary"
+              disabled={chatBusy || uploading || !visibleMessages.length}
+              onClick={() => void manageMessages()}
+            >
+              <Trash2 size={13} />
+              清空对话
+            </button>
+          )}
+        </div>
+        <div className="wb-chat-messages">
+          {!project.messages.length && (
+            <div className="wb-empty-chat">
+              <h1>从这里开始设计</h1>
+            </div>
+          )}
+          {visibleMessages.map((entry) => {
+            const persona = personas.find((p) => p.id === entry.role);
+            const messageModel = models.find(
+              (model) => model.id === entry.modelId,
+            );
+            const user = entry.role === "user";
+            const system = entry.role === "system";
+            const imageOnly = !user && entry.action === "image" && entry.delivery === "complete" && !!entry.assetIds?.length;
+            const failureDetail =
+              entry.errorDetail ||
+              (entry.delivery === "failed" &&
+              entry.text.startsWith("本轮未完成：")
+                ? entry.text
+                : undefined);
+            return (
+              <div
+                key={entry.id}
+                data-message-id={entry.id}
+                className={`wb-message ${user ? "wb-user-message" : ""} ${system ? "wb-system-message" : ""}`}
+              >
+                {!system && !imageOnly && (
+                  <div className="wb-message-who">
+                    <span
+                      className="wb-message-avatar"
+                      style={{
+                        background: user
+                          ? "#e8e9e7"
+                          : persona?.color || "#dee8db",
+                      }}
+                    >
+                      {user ? (
+                        "我"
+                      ) : persona?.avatar?.startsWith("data:") ||
+                        persona?.avatar?.startsWith("http") ? (
+                        <img src={persona.avatar} alt="" />
+                      ) : (
+                        persona?.avatar || <Sparkles size={13} />
+                      )}
+                    </span>
+                    <strong>
+                      {user
+                        ? "你"
+                        : persona?.name || messageModel?.name || "Twin Stars"}
+                    </strong>
+                    <span>
+                      {user
+                        ? ""
+                        : persona?.role || messageModel?.provider || "创作协调"}
+                    </span>
+                    <time>{displayMessageTime(entry.time)}</time>
+                  </div>
+                )}
+                {!imageOnly && <div className="wb-message-text">
+                  {system && <CheckCheck size={14} />}
+                  {entry.delivery === "pending" && !chatBusy
+                    ? "上次模型请求已中断，请重新发送。"
+                    : failureDetail
+                      ? entry.errorDetail
+                        ? entry.text
+                        : "暂未完成，请重试。"
+                      : entry.inlineParts ? <InlineDisplay parts={entry.inlineParts} images={project.assets}/> : entry.text}
+                </div>}
+                {entry.action === "image" &&
+                  entry.delivery === "pending" &&
+                  chatBusy &&
+                  !entry.deletedAt && (
+                    <div className="wb-generation-placeholder">
+                      <ImageGenerationProgress
+                        progressKey={generationKey(
+                          "workbench",
+                          project.id,
+                          entry.id,
+                        )}
+                        label={messageModel?.name || "生成图片"}
+                      />
+                    </div>
+                  )}
+                {entry.delivery === "failed" && entry.modelId && (
+                  <button
+                    type="button"
+                    className="wb-api-error-action"
+                    onClick={onSettings}
+                  >
+                    检查 API 设置
+                  </button>
+                )}
+                {failureDetail && (
+                  <details className="wb-error-details">
+                    <summary>查看详情</summary>
+                    <div>{failureDetail}</div>
+                  </details>
+                )}
+                <ResourceSources
+                  project={project}
+                  sources={entry.sourceRecords}
+                />
+                <ModelCallDetails
+                  details={entry.callDetails}
+                  prompt={entry.requestPrompt}
+                />
+                {!imageOnly && entry.latencyMs !== undefined && (
+                  <small>
+                    {entry.delivery === "complete"
+                      ? entry.action === "image"
+                        ? "已生成"
+                        : "已回复"
+                      : "失败"}{" "}
+                    · {formatLatency(entry.latencyMs)}
+                  </small>
+                )}
+                {entry.delivery === "pending" &&
+                  chatBusy &&
+                  (currentRequest?.id === entry.id ? (
+                    <RequestElapsed startedAt={currentRequest.startedAt} />
+                  ) : (
+                    <small>等待调用</small>
+                  ))}
+                {!!entry.assetIds?.length && (
+                  <section
+                    className="wb-chat-gallery"
+                    aria-label={user ? "本轮引用图片" : "本次生成图片"}
+                  >
+                    <div>
+                      {entry.assetIds.map((id) => {
+                        const asset = project.assets.find(
+                          (item) => item.id === id,
+                        );
+                        return asset ? (
+                          <article
+                            key={id}
+                            draggable
+                            onDragStart={(event) =>
+                              event.dataTransfer.setData(
+                                "application/x-twin-asset",
+                                asset.id,
+                              )
+                            }
+                          >
+<ImageResultCard url={asset.url} name={asset.name} onPreview={() => setPreview(asset)} onRegenerate={() => void regenerateAsset(asset)} onReference={() => referenceImage(asset)} onCanvas={() => onCanvas(asset)} busy={chatBusy || uploading}/>
+                          </article>
+                        ) : null;
+                      })}
+                    </div>
+                  </section>
+                )}
+                {entry.attachments?.map((a) => (
+                  <span className="wb-message-attachment" key={a}>
+                    <FileText size={13} />
+                    {a}
+                  </span>
+                ))}
+                <div
+                  className="wb-message-actions"
+                  hidden={imageOnly}
+                  role="group"
+                  aria-label="消息操作"
+                >
+                  <time dateTime={entry.time} title={entry.time}>
+                    {displayMessageTime(entry.time)}
+                  </time>
+                  {user && !showDeletedMessages && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      title="复制消息"
+                      aria-label="复制消息"
+                      onClick={() => void copyMessage(entry)}
+                    >
+                      <Copy size={15} />
+                    </button>
+                  )}
+                  {!showDeletedMessages &&
+                    entry.delivery !== "pending" &&
+                    entry.delivery !== "failed" && (
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="记住这条"
+                        aria-label="记住这条"
+                        disabled={chatBusy}
+                        onClick={() => {
+                          try {
+                            patch({
+                              memory: rememberMessage(
+                                projectRef.current,
+                                "workbench",
+                                entry.id,
+                              ),
+                              folderMemories: undefined,
+                            });
+                            onNotify("已加入项目记忆。");
+                          } catch (error) {
+                            onNotify((error as Error).message);
+                          }
+                        }}
+                      >
+                        <BookmarkPlus size={15} />
+                      </button>
+                    )}
+                  {user && !showDeletedMessages && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      title="编辑并重新发送"
+                      aria-label="编辑消息"
+                      disabled={chatBusy || uploading}
+                      onClick={() => editMessage(entry)}
+                    >
+                      <Pencil size={15} />
+                    </button>
+                  )}
+                  {(user || showDeletedMessages) && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      disabled={entry.delivery === "pending" && chatBusy}
+                      title={showDeletedMessages ? "恢复消息" : "删除消息"}
+                      aria-label={showDeletedMessages ? "恢复消息" : "删除消息"}
+                      onClick={() =>
+                        void manageMessages(entry.id, showDeletedMessages)
+                      }
+                    >
+                      {showDeletedMessages ? (
+                        <RotateCcw size={15} />
+                      ) : (
+                        <Trash2 size={15} />
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {libraryAssets.length > 0 && (
+            <section
+              className="wb-chat-gallery wb-project-gallery"
+              aria-label="项目图片"
+            >
+              <header>
+                <button
+                  type="button"
+                  className="wb-project-gallery-toggle"
+                  aria-expanded={projectImagesOpen}
+                  aria-label={
+                    projectImagesOpen ? "收起项目图片" : "展开项目图片"
+                  }
+                  onClick={() => setProjectImagesOpen((open) => !open)}
+                >
+                  <Images size={14} />
+                  <span>项目图片 · {libraryAssets.length}</span>
+                  {projectImagesOpen ? (
+                    <ChevronDown size={12} />
+                  ) : (
+                    <ChevronRight size={12} />
+                  )}
+                </button>
+                <button
+                  onClick={() => {
+                    go("review");
+                  }}
+                >
+                  查看全部
+                  <ChevronRight size={12} />
+                </button>
+              </header>
+              {projectImagesOpen && (
+                <div>
+                  {libraryAssets.slice(-6).map((asset) => (
+                    <article
+                      key={asset.id}
+                      draggable
+                      onDragStart={(event) =>
+                        event.dataTransfer.setData(
+                          "application/x-twin-asset",
+                          asset.id,
+                        )
+                      }
+                    >
+<ImageResultCard url={asset.url} name={asset.name} onPreview={() => setPreview(asset)} onRegenerate={() => void regenerateAsset(asset)} onReference={() => referenceImage(asset)} onCanvas={() => onCanvas(asset)} busy={chatBusy || uploading}/>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+          <CoordinatorQuestions project={project} models={models} />
+          <div ref={messagesEnd} />
+        </div>
+        <div
+          className={`wb-composer-wrap ${composerExpanded ? "wb-composer-expanded" : ""}`}
+          role={composerExpanded ? "dialog" : undefined}
+          aria-modal={composerExpanded || undefined}
+          aria-label={composerExpanded ? "编辑消息" : undefined}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && composerExpanded) {
+              event.stopPropagation();
+              setComposerExpanded(false);
+              chatInputRef.current?.focus({ preventScroll: true });
+            }
+            if (event.key === "Tab" && composerExpanded) {
+              const controls = Array.from(
+                event.currentTarget.querySelectorAll<HTMLElement>(
+                  "button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [tabindex='0']",
+                ),
+              ).filter((element) => element.getClientRects().length > 0);
+              const first = controls[0],
+                last = controls.at(-1);
+              if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last?.focus();
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first?.focus();
+              }
+            }
+          }}
+        >
+          <div className="wb-quick-prompts">
+            <button
+              onClick={() => {
+                setMessage("帮我梳理本次项目的核心卖点");
+                chatInputRef.current?.focus();
+              }}
+            >
+              梳理卖点
+            </button>
+            <button onClick={() => go("directions")}>看看视觉方向</button>
+            <button onClick={() => go("production")}>制作进度</button>
+          </div>
+          <div className="wb-composer">
+            <div className="wb-editor-heading">
+              {composerExpanded && <span>编辑消息</span>}
+              <button
+                type="button"
+                className="wb-expand-input"
+                aria-label={composerExpanded ? "收起输入区域" : "展开输入区域"}
+                title={composerExpanded ? "收起输入区域 · Esc" : "展开输入区域"}
+                aria-expanded={composerExpanded}
+                onClick={() => {
+                  setComposerExpanded((value) => !value);
+                  requestAnimationFrame(() =>
+                    chatInputRef.current?.focus({ preventScroll: true }),
+                  );
+                }}
+              >
+                {composerExpanded ? (
+                  <Minimize2 size={17} />
+                ) : (
+                  <Maximize2 size={17} />
+                )}
+              </button>
+            </div>
+            {referencePickerOpen && (
+              <div
+                className="wb-reference-picker"
+                role="group"
+                aria-label="选择引用图片"
+              >
+                {libraryAssets.map((asset) => (
+                  <button
+                    key={asset.id}
+                    disabled={chatBusy || uploading}
+                    aria-pressed={referenceIds.includes(asset.id)}
+                    onClick={() => {
+                      if (referenceIds.includes(asset.id))
+                        setReferenceIds((ids) =>
+                          ids.filter((id) => id !== asset.id),
+                        );
+                      else referenceImage(asset);
+                    }}
+                  >
+                    <img src={asset.url} alt="" />
+                    <span>{asset.name}</span>
+                    {referenceIds.includes(asset.id) && <Check size={13} />}
+                  </button>
+                ))}
+                {!project.assets.length && (
+                  <small>将图片拖入窗口，或从加号菜单上传。</small>
+                )}
+              </div>
+            )}
+            {(!projectFolders(project).length ||
+              referenceDocuments.length > 0) &&
+              project.documents.some((document) =>
+                document.content?.trim(),
+              ) && (
+                <details className="wb-material-references">
+                  <summary>
+                    引用资料
+                    {referenceDocuments.length > 0
+                      ? " · " + referenceDocuments.length + " 份"
+                      : ""}
+                  </summary>
+                  {project.documents
+                    .filter((document) => document.content?.trim())
+                    .map((document) => (
+                      <label key={document.id}>
+                        <input
+                          type="checkbox"
+                          disabled={chatBusy || uploading}
+                          checked={documentIds.includes(document.id)}
+                          onChange={(event) =>
+                            setDocumentIds((ids) =>
+                              event.target.checked
+                                ? [...ids, document.id]
+                                : ids.filter((id) => id !== document.id),
+                            )
+                          }
+                        />
+                        <span>{document.relativePath || document.name}</span>
+                        <button onClick={() => setDocumentPreview(document)}>
+                          预览
+                        </button>
+                      </label>
+                    ))}
+                </details>
+              )}
+            {!!referenceAssets.length && <div className="wb-material-references">
+              <button type="button" disabled={chatBusy || uploading} onClick={() => setReferenceIds([])}>清空图片引用</button> 共 {referenceAssets.length} 张
+              <div className="wb-reference-thumbnails" aria-label="当前引用图片">
+                {referenceAssets.map((asset, index) => <div className="wb-reference-thumbnail" key={asset.id}>
+                  <button type="button" className="wb-reference-preview" onClick={() => setPreview(asset)} title={`预览图 ${index + 1}：${asset.name}`} aria-label={`预览图 ${index + 1}：${asset.name}`}>
+                    <img src={asset.url} alt={asset.name}/><span className="wb-reference-number">图 {index + 1}</span><span className="wb-reference-name">{asset.name}</span>
+                  </button>
+                  <button type="button" className="wb-reference-remove" disabled={chatBusy || uploading} aria-label={`移除引用：${asset.name}`} title="移除这张引用" onClick={() => setReferenceIds(ids => ids.filter(id => id !== asset.id))}><X size={12}/></button>
+                </div>)}
+              </div>
+            </div>}
+            {localFolderPath(message) && (
+              <button
+                className="wb-path-import"
+                disabled={uploading || chatBusy}
+                onClick={() => void linkFolder(localFolderPath(message)!)}
+              >
+                检测到本地路径 · 关联文件夹并直接对话
+              </button>
+            )}
+            {mention && (
+              <div
+                className="wb-mention-menu"
+                role="listbox"
+                aria-label="选择身份或模型"
+              >
+                <header>
+                  <span>@ 身份与模型</span>
+                  <button
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => setMention(null)}
+                    aria-label="关闭提及选择"
+                  >
+                    <X size={13} />
+                  </button>
+                </header>
+                {mentionItems.map((item, index) => (
+                  <button
+                    type="button"
+                    key={`${item.type}-${item.id}`}
+                    role="option"
+                    aria-selected={mentionIndex === index}
+                    className={mentionIndex === index ? "active" : ""}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => setMentionIndex(index)}
+                    onClick={() => chooseMention(index)}
+                  >
+                    <span className="wb-mention-avatar">
+                      {item.avatar?.startsWith("data:") ||
+                      item.avatar?.startsWith("http") ? (
+                        <img src={item.avatar} alt="" />
+                      ) : (
+                        item.avatar || item.name.slice(0, 1)
+                      )}
+                    </span>
+                    <span>
+                      <strong>{item.name}</strong>
+                      <small>{item.subtitle}</small>
+                    </span>
+                    <em>{item.type === "persona" ? "身份" : "模型"}</em>
+                  </button>
+                ))}
+                {!mentionItems.length && <p>没有匹配的身份或模型</p>}
+              </div>
+            )}
+            {editingMessageId && (
+              <div className="wb-edit-message-banner">
+                <span>编辑后作为新消息发送</span>
+                <button
+                  type="button"
+                  onClick={cancelMessageEdit}
+                  disabled={chatBusy || uploading}
+                >
+                  取消
+                </button>
+              </div>
+            )}
+            {skillPicker.menu}
+            <InlineInput imageSources={project.assets}
+              {...skillPicker.inputProps}
+              ref={chatInputRef}
+              aria-label="项目对话输入"
+              placeholder={
+                imageSettings.enabled
+                  ? "描述想生成的图片，输入 / 或 $ 调用 Skill…"
+                  : "输入问题，/ 或 $ 调用 Skill，@ 选择成员…"
+              }
+              onPaste={(event) => {
+                const images = Array.from(event.clipboardData.files).filter(
+                  (file) => file.type.startsWith("image/"),
+                );
+                if (images.length) {
+                  event.preventDefault();
+                  void upload(images);
+                }
+              }}
+              value={message}
+              onChange={(e) => {
+                setMessage(e.target.value);
+                updateMention(e.target.value, e.target.selectionStart);
+              }}
+              onClick={(e) =>
+                updateMention(
+                  e.currentTarget.value,
+                  e.currentTarget.selectionStart,
+                )
+              }
+              onKeyDown={(e) => {
+                if (skillPicker.onKeyDown(e)) return;
+                if (mention && !e.nativeEvent.isComposing) {
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setMentionIndex(
+                      (index) =>
+                        (index +
+                          (e.key === "ArrowDown" ? 1 : -1) +
+                          Math.max(1, mentionItems.length)) %
+                        Math.max(1, mentionItems.length),
+                    );
+                    return;
+                  }
+                  if (
+                    (e.key === "Enter" || e.key === "Tab") &&
+                    mentionItems.length
+                  ) {
+                    e.preventDefault();
+                    chooseMention(mentionIndex);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setMention(null);
+                    return;
+                  }
+                }
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  sendMessage();
+                }
+              }}
+            />
+            <div className="wb-composer-tools">
+              <details className="wb-attachment-menu">
+                <summary title="添加附件" aria-label="添加附件">
+                  {uploading ? (
+                    <LoaderCircle className="wb-spin" size={20} />
+                  ) : (
+                    <Plus size={20} />
+                  )}
+                </summary>
+                <div className="wb-attachment-options">
+                  <button
+                    disabled={uploading || chatBusy}
+                    onClick={(e) => {
+                      e.currentTarget
+                        .closest("details")
+                        ?.removeAttribute("open");
+                      fileRef.current?.click();
+                    }}
+                  >
+                    <Paperclip size={16} />
+                    上传图片或附件
+                  </button>
+                  <button
+                    disabled={uploading || chatBusy}
+                    onClick={(e) => {
+                      e.currentTarget
+                        .closest("details")
+                        ?.removeAttribute("open");
+                      setReferencePickerOpen((value) => !value);
+                    }}
+                  >
+                    <Images size={16} />
+                    从项目图片选择
+                  </button>
+                  <button
+                    disabled={uploading || chatBusy}
+                    onClick={(e) => {
+                      e.currentTarget
+                        .closest("details")
+                        ?.removeAttribute("open");
+                      void chooseMaterials();
+                    }}
+                  >
+                    <FileText size={16} />
+                    导入资料
+                  </button>
+                  <button
+                    aria-label="关联本地文件夹"
+                    disabled={uploading || chatBusy}
+                    onClick={(e) => {
+                      e.currentTarget
+                        .closest("details")
+                        ?.removeAttribute("open");
+                      void linkFolder(localFolderPath(message) || undefined);
+                    }}
+                  >
+                    <FolderOpen size={16} />
+                    关联本地文件夹
+                  </button>
+                </div>
+              </details>
+              <WorkbenchImageControls
+                value={imageSettings}
+                disabled={chatBusy || uploading}
+                onChange={(value) => patch({ workbenchImageSettings: value })}
+              />
+              <span className="wb-composer-demo">
+                {chatBusy
+                  ? "正在处理任务…"
+                  : referenceAssets.length
+                    ? `已引用 ${referenceAssets.length} 张图片`
+                    : "自动分配项目成员"}
+              </span>
+              {chatBusy && (
+                <button
+                  type="button"
+                  title="停止请求"
+                  aria-label="停止请求"
+                  onClick={() => chatAbort.current?.abort()}
+                >
+                  停止
+                </button>
+              )}
+              <button
+                className="wb-send"
+                disabled={!message.trim() || chatBusy || uploading}
+                onClick={() => void sendMessage()}
+                aria-label="发送消息"
+              >
+                <ArrowRight size={18} />
+              </button>
+            </div>
+          </div>
+          <p className="wb-composer-footer">
+            Enter 发送 ·{" "}
+            {imageSettings.enabled ? "按所选参数生成图片" : "对话模式"}{" "}
+            <span>@ 项目成员</span>
+          </p>
+        </div>
+      </div>
       {optionsOpen && (
         <div
           className="modal-backdrop wb-modal-backdrop"
@@ -2609,94 +2474,8 @@ export default function Workbench({
             aria-modal="true"
             aria-label={preview.name}
           >
-            <div className="wb-modal-heading">
-              <div>
-                <h2>{preview.name}</h2>
-                <p>
-                  v{preview.version} ·{" "}
-                  {preview.origin === "import"
-                    ? "用户上传原图"
-                    : preview.generatedByModelId
-                      ? "模型接口返回图片 · 待审核"
-                      : "历史素材"}
-                </p>
-              </div>
-              <button
-                className="icon-button"
-                aria-label="关闭图片预览"
-                onClick={() => setPreview(null)}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <div className="wb-preview-image">
-              <img src={preview.url} alt={preview.name} />
-            </div>
-            <div className="wb-modal-actions">
-              <button
-                className="button secondary wb-preview-download"
-                disabled={savingPreview}
-                onClick={async () => {
-                  if (previewSaveBusy.current) return;
-                  previewSaveBusy.current = true;
-                  setSavingPreview(true);
-                  try {
-                    const result = await saveOriginalImage(
-                      preview.url,
-                      preview.name,
-                    );
-                    if (result.status !== "cancelled")
-                      onNotify(
-                        result.status === "saved"
-                          ? "原图已保存。"
-                          : "已开始下载原图。",
-                      );
-                  } catch (error) {
-                    onNotify(
-                      error instanceof Error
-                        ? error.message
-                        : "原图下载失败，请重试。",
-                    );
-                  } finally {
-                    previewSaveBusy.current = false;
-                    if (mountedRef.current) setSavingPreview(false);
-                  }
-                }}
-              >
-                <Download size={15} />
-                {savingPreview ? "正在保存…" : "下载原图"}
-              </button>
-              <button
-                className="button secondary"
-                onClick={() => {
-                  onAngle(preview);
-                  setPreview(null);
-                }}
-              >
-                <Rotate3d size={15} />
-                多角度
-              </button>
-              <button
-                className="button secondary"
-                onClick={() => {
-                  onCanvas(preview);
-                  setPreview(null);
-                }}
-              >
-                <Layers3 size={15} />
-                送到画布
-              </button>
-              <button
-                className="button primary"
-                onClick={() => {
-                  onEdit(preview);
-                  setPreview(null);
-                }}
-              >
-                <WandSparkles size={15} />
-                打开编辑器
-              </button>
-            </div>
+            <button className="wb-image-preview-close icon-button" aria-label="关闭图片预览" title="关闭图片预览" onClick={() => setPreview(null)}><X size={20}/></button>
+            <ImageResultCard url={preview.url} name={preview.name} onPreview={() => {}} onRegenerate={() => { void regenerateAsset(preview); setPreview(null); }} onReference={() => { referenceImage(preview); setPreview(null); }} onCanvas={() => { onCanvas(preview); setPreview(null); }} busy={chatBusy || uploading}/>
           </section>
         </div>
       )}

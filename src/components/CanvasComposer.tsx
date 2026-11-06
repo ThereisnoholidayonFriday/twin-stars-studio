@@ -1,3 +1,4 @@
+import InlineInput, { insertInline } from './InlineInput';
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
@@ -45,6 +46,7 @@ export type CanvasComposerValue = OutputValue & {
   primaryReferenceId?: string;
 };
 export type CanvasComposerProps = {
+  promptTemplates?: import("../promptLibrary").PromptEntry[];
   anchorId?: string;
   visible?: boolean;
   operation: OperationId;
@@ -74,6 +76,7 @@ export type CanvasComposerProps = {
 };
 
 export default function CanvasComposer({
+  promptTemplates = [],
   operation,
   value,
   refs,
@@ -141,10 +144,12 @@ export default function CanvasComposer({
   useEffect(() => setCategory(definition.category), [definition.category]);
   useEffect(() => {
     const close = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setMenu(false);
+      const target = event.target as HTMLElement;
+      if (!target.closest('.cc-operation-menu,.cc-operation-trigger')) setMenu(false);
+      if (!target.closest('.cc-parameters,[aria-label="功能参数"]')) setParamsOpen(false);
     };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
+    document.addEventListener("pointerdown", close, true);
+    return () => document.removeEventListener("pointerdown", close, true);
   }, []);
   return (
     <div
@@ -316,6 +321,7 @@ export default function CanvasComposer({
       </header>
       {!collapsed && (
         <>
+          {operation === "prompt-reverse" && <label className="prompt-template-select">反推模板<select aria-label="选择反推模板" value="" disabled={busy} onChange={e=>{const entry=promptTemplates.find(t=>t.id===e.target.value);if(entry)onChange({prompt:entry.prompt});}}><option value="">选择模板填入分析要求…</option>{promptTemplates.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></label>}
           {paramsOpen && (
             <section
               className="cc-parameters"
@@ -368,10 +374,10 @@ export default function CanvasComposer({
                   >
                     <button
                       className="cc-reference-image"
-                      aria-label={`设${asset.name}为主参考`}
+                      aria-label={`插入图片引用 ${asset.name}`}
                       title={asset.name}
                       aria-pressed={primary?.id === asset.id}
-                      onClick={() => onChange({ primaryReferenceId: asset.id })}
+                      onClick={() => insertInline(promptInput.current, { type: 'image', id: asset.id, label: asset.name, url: asset.url, version: String(asset.version) }, prompt => onChange({ prompt }))}
                     >
                       <img src={asset.url} alt={asset.name} />
                       {primary?.id === asset.id && <span>主参考</span>}
@@ -444,7 +450,7 @@ export default function CanvasComposer({
             )}
           </div>
           {ui.prompt && (
-            <textarea
+            <InlineInput imageSources={refs}
               className="cc-prompt"
               ref={promptInput}
               aria-label="创作描述"

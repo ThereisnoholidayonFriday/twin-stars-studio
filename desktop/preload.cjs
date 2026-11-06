@@ -286,10 +286,11 @@ if (process.argv.includes("--studio-smoke")) {
           throw new Error(`UI fixture selector missing: ${selector}`);
         };
         const workbench = [...document.querySelectorAll("button")].find(
-          (button) => button.textContent.trim() === "设计工作台",
+          (button) => button.textContent.trim() === "ChatStars",
         );
         workbench?.click();
         (await waitFor('button[title="新建项目"]')).click();
+        (await waitFor('.new-task-options button')).click();
         (await waitFor('.new-project-modal button[type="submit"]')).click();
         (await waitFor(".wb-attachment-menu > summary")).click();
         initialCanvas = root.textContent.includes("无限画布");
@@ -301,11 +302,11 @@ if (process.argv.includes("--studio-smoke")) {
           document.querySelector('button[aria-label="关联本地文件夹"]') ||
           folderButton
         ).click();
-        (await waitFor(".project-resources-button")).click();
+        (await waitFor(".project-members .project-resources-button")).click();
         await waitFor(".resource-folder");
         folderLinkUiPassed =
           !document.querySelector(".material-dialog") &&
-          !document.querySelector(".wb-reference-strip img") &&
+          !document.querySelector(".wb-composer .inline-image") &&
           document
             .querySelector(".resource-folder")
             .textContent.includes("material-fixture");
@@ -318,11 +319,11 @@ if (process.argv.includes("--studio-smoke")) {
         [...document.querySelectorAll(".material-dialog button")]
           .find((button) => button.textContent === "导入并引用")
           .click();
-        await waitFor(".wb-reference-strip img");
+        await waitFor(".wb-composer .inline-image");
         materialUiPassed =
           !!document.querySelector(".wb-material-references summary") &&
           root.textContent.includes("3 份原文件保存到本机") &&
-          document.querySelectorAll(".wb-reference-strip img").length === 3;
+          document.querySelectorAll(".wb-composer .inline-image").length === 3;
       } catch (error) {
         materialUiError = error.message;
       }

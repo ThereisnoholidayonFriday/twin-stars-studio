@@ -1,0 +1,4 @@
+.project-conversations-backdrop {position:fixed;inset:0;z-index:1000;background:#0007;display:grid;place-items:center;padding:24px;}
+.project-conversations {width:min(760px,100%);height:min(720px,90vh);background:var(--panel,#fff);color:var(--text,#273347);border:1px solid var(--border,#dce1e9);border-radius:16px;display:flex;flex-direction:column;padding:24px;gap:16px;}
+.project-conversations header{display:flex;justify-content:space-between;align-items:center;}.project-conversations select {padding:10px;border:1px solid var(--border);border-radius:8px;}
+.project-conversations-scroll {overflow:auto;flex:1;min-height:0;}.project-conversations article {padding:16px 0;border-bottom:1px solid var(--border,#ddd);}.project-conversations article p {white-space:pre-wrap;line-height:1.7;}.project-conversations article small {color:var(--muted);}.project-conversations article>button {display:flex;gap:6px;align-items:center;font-size:12px;}

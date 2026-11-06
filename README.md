@@ -1,6 +1,6 @@
 # Twin Stars Studio
 
-Windows 双模式设计软件的 **P0 交互测试版**，提供浏览器预览和独立 Electron 桌面安装包。AI 生成等原型能力的边界保持不变。
+Windows 双模式设计软件，提供浏览器预览和独立 Electron 桌面安装包。当前已有项目总管、真实模型接口、资料解析及固定版本 Max 控制流程。最新执行架构、能力边界与自检记录见 [Agent 执行底座 M0/M1](docs/agent-foundation.md)、[Agent 工作流 M2/M3](docs/agent-workflow.md)、[Agent 执行隔离与记忆 M4/M5](docs/agent-operations.md) 和 [套图流程验收记录](docs/workflow-parity.md)。
 
 ## Windows 安装测试版
 
@@ -10,7 +10,7 @@ Windows 双模式设计软件的 **P0 交互测试版**，提供浏览器预览�
 
 ## GitHub 与自动更新
 
-源码保存在私有仓库 [twin-stars-studio](https://github.com/ThereisnoholidayonFriday/twin-stars-studio)，安装包发布到公开的 [Releases](https://github.com/ThereisnoholidayonFriday/twin-stars-studio-releases/releases/latest)。推送 `main` 后自动测试、生成递增版本、打包并发布；安装版可检查、下载并在备份项目后重启安装。旧 0.1.0 需要手动安装一次新版。配置和能力边界见 [发布说明](docs/github-releases.md)。
+源码保存在私有仓库 [twin-stars-studio](https://github.com/ThereisnoholidayonFriday/twin-stars-studio)，安装包发布到公开的 [Releases](https://github.com/ThereisnoholidayonFriday/twin-stars-studio-releases/releases/latest)。日常推送 `main` 不发布；仅在用户明确要求发布后，按版本约定执行 `pnpm release:push --confirm`。安装版由用户选择暂不更新或立即更新，安装前保存并备份项目。配置和能力边界见 [发布说明](docs/github-releases.md)。
 
 ## 启动
 
@@ -30,6 +30,8 @@ pnpm preview
 ```
 
 ## 当前功能
+
+以下清单保留早期原型的功能沿革，涉及“P0 / 演示 / 后续接入”的描述不能用于判断当前执行器能力；请以开头链接的最新架构及验收记录为准。
 
 - 项目首页：快速出图、套图设计、精细制作入口；搜索、网格/列表、项目导入导出。
 - 设计工作台：多角色聊天演示，图需和文档附件、五项项目设置、研究/三方向/样图/批量制作/审核演示，失败重试、预算和版本。

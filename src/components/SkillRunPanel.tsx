@@ -1,59 +1,70 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Project, ModelConfig } from '../types';
 import { prepareSkillProject, studioCall } from '../studioServices';
+import { coordinatorStatus, currentRunAssetStatus } from '../projectCoordinator';
 import './Skills.css';
-export default function SkillRunPanel({ project, models, onChange }: { project: Project; models: ModelConfig[]; onChange: (patch: Partial<Project>) => void }) {
+import CoordinatorQuestions from './CoordinatorQuestions';
+import RunActivity from './RunActivity';
+import WorkflowSteps from './WorkflowSteps';
+import RunDeliverables from './RunDeliverables';
+import RunUsage from './RunUsage';
+export default function SkillRunPanel({ project, models, onChange, onRunChange }: { project: Project; models: ModelConfig[]; onChange: (patch: Partial<Project>) => void; onRunChange?: (run: any) => void }) {
   const [run, setRun] = useState<any>(), [error, setError] = useState(''), [busy, setBusy] = useState(false), [pictures, setPictures] = useState<Record<string, string>>({});
-  const [choices, setChoices] = useState<any>({ grade: project.grade, generation_route: 'model_api', sample_mode: project.sampleMode === 'integrated' ? 'integrated_set' : 'single', mobile_enabled: false, source_export: { enabled: false, formats: [], asset_ids: [] } });
-  const [publicQuery, setPublicQuery] = useState([project.brand, project.platform].filter(Boolean).join(' '));
-  const [sourceIds, setSourceIds] = useState('*');
   const [operation, setOperation] = useState(''), [request, setRequest] = useState(''), [assetScope, setAssetScope] = useState(''), [extra, setExtra] = useState(1);
   const latest = useRef(project); latest.current = project;
-  async function refresh() { if (project.skillRunId) setRun(await studioCall('runs.get', { id: project.skillRunId })); }
-  useEffect(() => { let alive = true; const update = () => { if (alive) void refresh().catch(e => setError(e.message)); }; update(); const stop = window.studioDesktop?.services?.onEvent(event => { if (event.id === project.skillRunId) update(); }); const timer = setInterval(update, 5000); return () => { alive = false; stop?.(); clearInterval(timer); }; }, [project.skillRunId]);
+  const [receivedAt, setReceivedAt] = useState(0);
+  useEffect(() => { if (run) onRunChange?.(run); }, [run, onRunChange]);
+  useEffect(() => {
+    if (!run?.inputFolders?.length) return;
+    const current = latest.current.linkedFolders || (latest.current.linkedFolder ? [latest.current.linkedFolder] : []);
+    const added = run.inputFolders.filter((folder: any) => !current.some(item => item.id === folder.id));
+    if (added.length) onChange({ linkedFolders: [...current, ...added] });
+  }, [run?.inputFolders?.map((folder: any) => folder.id).join(',')]);
+  useEffect(() => {
+    let alive = true, pending = false;
+    const update = async () => { if (!alive || pending || !project.skillRunId) return; pending = true; try { const value = await studioCall('runs.get', { id: project.skillRunId }); if (alive) { setRun(value); setReceivedAt(Date.now()); } } catch (e) { if (alive) setError((e as Error).message); } finally { pending = false; } };
+    void update(); const stop = window.studioDesktop?.services?.onEvent(event => { if (event.id === project.skillRunId) void update(); }); const timer = setInterval(() => void update(), 5000);
+    return () => { alive = false; stop?.(); clearInterval(timer); };
+  }, [project.skillRunId]);
   useEffect(() => { if (!run?.assets?.length) return; let cancelled = false; void (async () => {
     const newAssets = [];
     for (const item of run.assets) {
       const assetId = `skill-${item.attemptId}`; if (latest.current.assets.some(a => a.id === assetId)) continue;
-      const url = await studioCall<string>('runs.image', { id: run.id, assetId: item.assetId });
+      const url = await studioCall<string>('runs.image', { id: run.id, assetId: item.assetId, attemptId: item.attemptId });
       if (cancelled) return;
       const size = await new Promise<{ width: number; height: number }>((resolve, reject) => { const image = new Image(); image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight }); image.onerror = reject; image.src = url; });
       newAssets.push({ id: assetId, name: item.assetId, url, ...size, version: 1, status: item.reviewed ? 'approved' as const : 'pending' as const, origin: 'workbench' as const, createdAt: new Date().toISOString() });
-      setPictures(old => ({ ...old, [item.assetId]: url }));
+      setPictures(old => ({ ...old, [item.attemptId]: url }));
     }
     if (!cancelled && newAssets.length) onChange({ assets: [...latest.current.assets, ...newAssets] });
   })().catch(e => setError(String(e))); return () => { cancelled = true; }; }, [run?.assets?.map((a: any) => a.attemptId).join(',')]);
   useEffect(() => {
     if (!run) return;
-    const changed = project.assets.some(asset => { const record = run.assets?.find((item: any) => asset.id === `skill-${item.attemptId}`); return record && asset.status !== (record.reviewed ? 'approved' : 'pending'); });
-    if (changed || run.status === 'complete' && project.stage !== 'complete') onChange({
-      assets: project.assets.map(asset => { const record = run.assets?.find((item: any) => asset.id === `skill-${item.attemptId}`); return record ? { ...asset, status: record.reviewed ? 'approved' : 'pending' } : asset; }),
-      ...(run.status === 'complete' ? { stage: 'complete' as const } : {}),
+    const changed = project.assets.some(asset => asset.status !== currentRunAssetStatus(asset, run.assets || []));
+    if (changed || run.status === 'complete' && project.stage !== 'complete' || run.status !== 'complete' && project.stage === 'complete') onChange({
+      assets: project.assets.map(asset => ({ ...asset, status: currentRunAssetStatus(asset, run.assets || []) })),
+      ...(run.status === 'complete' ? { stage: 'complete' as const } : project.stage === 'complete' ? { stage: 'review' as const } : {}),
     });
   }, [run?.updatedAt, project.assets.length]);
-  async function perform(action: string, payload: any = {}) { setBusy(true); setError(''); try { if (action === 'runs.refresh') payload.project = await prepareSkillProject(payload.project); setRun(await studioCall(action, { id: project.skillRunId, ...payload })); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }
-  async function confirm(payload: any) { await perform('runs.confirm', { ...run.waiting, ...payload }); }
+  async function perform(action: string, payload: any = {}) { setBusy(true); setError(''); try { if (action === 'runs.refresh') { payload.project = await prepareSkillProject(payload.project); if (run?.managed) action = 'coordinator.refresh'; } setRun(await studioCall(action, { id: project.skillRunId, ...payload })); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); } }
   const wait = run?.waiting;
-  return <section className="skill-run" aria-label="内置 Max 技能流程"><div className="skill-heading"><div><b>Twin Stars Agent Max</b><small>{project.skillBinding?.version}</small></div><span className="skill-badge">{run?.canonicalState || '等待任务'}</span></div>
+  return <section className="skill-run" aria-label="项目总管执行进度"><div className="skill-heading"><div><b>项目总管 · Max 制作流程</b><small>{run?.skillVersion}</small></div><span className="skill-badge">{coordinatorStatus[run?.status] || '等待任务'}</span></div>
     <p role="status">{run?.label || '选择资料文件夹并发送项目任务，自动启动完整 Max 流程。'}</p>
+    <RunActivity run={run} receivedAt={receivedAt} />
+    <WorkflowSteps run={run} busy={busy} perform={perform} />
+    {run?.coordinator && <><p>当前任务：{run.coordinator.goal}</p><div className="coordinator-current-roles">{run.coordinator.roles.map((role: any) => <span key={role.key}>{role.label} · {role.name}</span>)}</div><div className="coordinator-overview"><div><small>真实参考图</small><strong>{run.coordinator.productReferences} 张</strong></div><div><small>图需 / 准确文案</small><strong>{run.requirements ? `${run.coordinator.requirements} / ${run.coordinator.exactCopies} 项` : '尚在整理资料'}</strong></div><div><small>已选范围 · 独立终检通过</small><strong>{run.coordinator.selectedAssets ? `${run.coordinator.reviewedAssets} / ${run.coordinator.selectedAssets} 张` : '尚未进入批量制作'}</strong><small>{run.coordinator.setReviewPassed ? '整套检查已通过' : '整套检查待完成'}</small></div></div></>}
     {(error || run?.error) && <p role="alert" className="skill-error">{error || run.error}</p>}
-    {run && <div className="skill-actions"><button className="button secondary" disabled={busy || run.status === 'cancelled'} onClick={() => perform(run.status === 'running' ? 'runs.pause' : 'runs.resume')}>{run.status === 'running' ? '暂停新增调用' : run.inFlight ? '查询原请求并恢复' : '继续已保存进度'}</button><button className="button secondary" disabled={busy} onClick={() => perform('runs.open')}>打开项目文件</button>{run.status !== 'running' && <button className="button secondary" disabled={busy || !!run.inFlight} onClick={() => perform('runs.refresh', { project, models })}>重新读取更新资料与配置</button>}<small>已记录 {run.attempts} 次生成预占</small></div>}
-    {wait?.kind === 'options' && <div className="skill-confirm"><h3>确认本项目的执行选项</h3><p>资料等级：{run.gradeInfo?.document_grades?.map((g: any) => `${g.grade}（${g.path} ${g.locator}）`).join('、') || '资料未提供统一等级，请明确选择'}</p><div className="skill-grid">
-      <label className="field">项目等级<select value={choices.grade} onChange={e => setChoices({ ...choices, grade: e.target.value })}>{['S', 'A', 'B', 'C'].map(g => <option key={g}>{g}</option>)}</select></label>
-      <label className="field">生成路径<select value={choices.generation_route} onChange={e => setChoices({ ...choices, generation_route: e.target.value })}><option value="model_api">软件模型 API</option><option value="lovart">Lovart · Nano Banana 2.1 / 2K</option></select></label>
-      <label className="field">代表图模式<select value={choices.sample_mode} onChange={e => setChoices({ ...choices, sample_mode: e.target.value })}><option value="single">三个方向各一张单图</option><option value="integrated_set">三个方向各一张整套预览</option></select></label>
-      <label className="field">公开搜索关键词<input value={publicQuery} onChange={e => setPublicQuery(e.target.value)} placeholder="例如：桌面收纳 亚马逊" /></label>
-      <label><input type="checkbox" checked={choices.mobile_enabled} onChange={e => setChoices({ ...choices, mobile_enabled: e.target.checked })} /> 生成移动端范围</label>
-      <label><input type="checkbox" checked={choices.source_export.enabled} onChange={e => setChoices({ ...choices, source_export: { enabled: e.target.checked, formats: e.target.checked ? ['psd'] : [], asset_ids: e.target.checked ? sourceIds.split(',').map(s => s.trim()).filter(Boolean) : [] } })} /> 导出可编辑源文件（另行确认图片与后处理预算）</label>
-      {choices.source_export.enabled && <><label className="field">格式<select value={choices.source_export.formats.join(',')} onChange={e => setChoices({ ...choices, source_export: { ...choices.source_export, formats: e.target.value.split(',') } })}><option value="psd">PSD</option><option value="psb">PSB</option><option value="psd,psb">PSD 和 PSB</option></select></label><label className="field">源文件范围（* 为所选方向全部成品，或填写资产 ID）<input value={sourceIds} onChange={e => { setSourceIds(e.target.value); setChoices({ ...choices, source_export: { ...choices.source_export, asset_ids: e.target.value.split(',').map(s => s.trim()).filter(Boolean) } }); }} /></label></>}
-    </div><button className="button primary" disabled={busy} onClick={() => confirm({ choices, publicQuery })}>确认选项并自动继续</button></div>}
+    {run?.queuePosition > 0 && <p role="status">等待执行 · 排队第 {run.queuePosition} 位 · 同时最多处理 {run.maxConcurrentRuns} 个项目。可以暂停排队，已保存的进度会保留。</p>}
+    {run && <div className="skill-actions"><button className="button secondary" disabled={busy || ['cancelled', 'complete', 'delivered_unreviewed'].includes(run.status)} onClick={() => perform(['running', 'queued'].includes(run.status) ? 'runs.pause' : 'runs.resume')}>{['running', 'queued'].includes(run.status) ? '暂停新增调用' : run.inFlight ? '查询原请求并恢复' : '继续已保存进度'}</button><button className="button secondary" disabled={busy} onClick={() => perform('runs.open')}>打开项目文件</button>{!['running', 'queued'].includes(run.status) && <button className="button secondary" disabled={busy || !!run.inFlight} onClick={() => perform('runs.refresh', { project, models })}>重新读取更新资料与配置</button>}<small>已记录 {run.attempts} 次生成预占</small></div>}
+    <CoordinatorQuestions project={project} models={models} run={run} onRun={setRun} />
     {run?.outline && <details open={wait?.kind === 'outline'}><summary>三方向视觉大纲与逐图计划</summary>{run.outline.directions?.directions?.map((direction: any) => <article className="skill-direction" key={direction.direction_id}><h3>{direction.direction_id} · {direction.name || direction.title || direction.core_concept}</h3><p>{direction.core_concept}</p><dl><dt>构图</dt><dd>{direction.visual_organization}</dd><dt>摄影与表达</dt><dd>{direction.photography_or_expression}</dd><dt>套图节奏</dt><dd>{direction.set_rhythm}</dd></dl><p>{Object.values(direction.style_rules || {}).map(String).join('；')}</p></article>)}
       <div className="skill-table-wrap"><table className="skill-table"><thead><tr><th>图片</th><th>用途</th><th>尺寸</th><th>范围</th></tr></thead><tbody>{run.outline.plan?.assets?.map((asset: any) => <tr key={asset.asset_id}><td>{asset.asset_id}</td><td>{asset.purpose}</td><td>{asset.width} × {asset.height} {asset.format}</td><td>{asset.deliverable === false ? '风格预览' : '独立成品'}</td></tr>)}</tbody></table></div>
       <p>源文件范围：{run.settings.source_export?.enabled ? run.settings.source_export.asset_ids.includes("*") ? "最终选定方向的全部独立成品；逐图确认后处理" : run.settings.source_export.asset_ids.join("、") : "关闭"}</p><h3>需求与完整文案</h3>{run.requirements?.map((item: any) => <p key={item.requirement_id}><b>{item.requirement_id} · {item.status === 'proposed' ? '待确认建议' : '资料要求'}</b> {item.text}</p>)}{run.copies?.map((item: any) => <p key={item.copy_id}><b>{item.copy_id} · {item.language}</b> {item.text}</p>)}<p>产品保护项：{run.protections?.map((item: any) => typeof item === 'string' ? item : JSON.stringify(item)).join('；')}</p><p>预算上限：每逻辑资产 {({ S: 4, A: 3, B: 2, C: 2 } as Record<string, number>)[run.settings.grade]} 次，样图、失败和返修共用额度。API：{models.find(m => m.id === run.settings.imageModelId)?.name || run.settings.generation_route}。</p>
-      <details><summary>完整控制记录</summary><pre>{JSON.stringify(run.outline, null, 2)}</pre></details>{wait?.kind === 'outline' && <button className="button primary" disabled={busy} onClick={() => confirm({})}>确认大纲、文案和预算并继续</button>}</details>}
-    {run?.assets?.length > 0 && <div className="skill-samples">{run.assets.map((item: any) => { const src = pictures[item.assetId] || project.assets.find(a => a.id === `skill-${item.attemptId}`)?.url; return <article key={item.attemptId}>{src && <a href={src} target="_blank" rel="noreferrer"><img src={src} alt={item.assetId} /></a>}<b>{item.assetId}</b><small>{item.reviewed ? '当前版本独立终检通过' : item.selfChecked ? '样图自检通过 · 尚未终检' : '待审核'}</small>{wait?.kind === 'direction' && <button className="button primary" disabled={busy || !src} onClick={() => confirm({ direction: item.directionId })}>选择 {item.directionId}，制作整套</button>}</article>; })}</div>}
+      <details><summary>完整控制记录</summary><pre>{JSON.stringify(run.outline, null, 2)}</pre></details></details>}
+    {run?.assets?.length > 0 && <div className="skill-samples">{run.assets.map((item: any) => { const src = pictures[item.attemptId] || project.assets.find(a => a.id === `skill-${item.attemptId}`)?.url; return <article key={item.attemptId}>{src && <img src={src} alt={item.assetId} />}<b>{item.assetId}</b><small>{item.reviewed ? '当前版本独立终检通过' : item.selfChecked ? '样图自检通过 · 尚未终检' : '待审核'}</small></article>; })}</div>}
+    <RunDeliverables run={run} busy={busy} onPartial={() => void perform('runs.control', { action: 'export-partial' })} onProbe={asset => void perform('runs.control', { action: 'authorize-probe', value: { assetId: asset.assetId, version: asset.probeVersion } })} />
+    {run && <RunUsage runId={run.id} />}
     {wait?.kind === 'source' && <div className="skill-confirm"><p>当前图片已通过审核。选择当前资产和真实分层清单后，将确认该图片版本，以 0 次额外生图预算执行本地 Photoshop 组装、重开、编辑测试与视觉检查。缺少分层素材或 Photoshop 时保留待办。</p><label className="field">资产 ID<input value={assetScope} onChange={e => setAssetScope(e.target.value)} /></label><button className="button primary" disabled={busy || !assetScope} onClick={() => perform('runs.source', { assetId: assetScope, maxCalls: 0 })}>确认当前图并选择分层清单</button></div>}
-    {wait?.kind === 'direction' && wait.samplesSkipped && <div className="skill-confirm"><p>按你的明确要求跳过代表图，以下选择基于已确认的大纲，不代表实际样图已验证。</p><div className="skill-actions">{['D1', 'D2', 'D3'].map(direction => <button key={direction} className="button primary" disabled={busy} onClick={() => confirm({ direction })}>选择 {direction} 并授权制作</button>)}</div></div>}
     {run && run.status !== 'running' && <details><summary>修订、预算与明确覆盖</summary><label className="field">操作<select value={operation} onChange={e => setOperation(e.target.value)}><option value="">选择操作</option><option value="revise">修改当前范围内的设计</option><option value="extend">追加指定资产生成额度</option><option value="cancel">取消后续执行（保留已有结果）</option><option value="export-partial">导出当前合格图片</option><option value="research">明确跳过外部研究</option><option value="samples">明确跳过代表图</option><option value="final_review">明确要求未审核交付</option>{run.inFlight && <option value="resolve-unknown">已核对服务商未生成结果</option>}</select></label>
       {['revise', 'extend'].includes(operation) && <label className="field">受影响资产 ID（逗号分隔）<input value={assetScope} onChange={e => setAssetScope(e.target.value)} /></label>}
       {operation === 'extend' && <label className="field">每项追加次数（首项作为试修图）<input type="number" min={1} max={20} value={extra} onChange={e => setExtra(Number(e.target.value))} /></label>}

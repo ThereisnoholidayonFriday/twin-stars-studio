@@ -77,6 +77,14 @@ const request = (protocol, extra = {}) => ({
   ],
   ...extra,
 });
+it.each(['openai', 'gemini'])("preserves long image prompts in %s generation and editing", (protocol) => {
+  const prompt = '完整产品描述与图内文案。'.repeat(20000) + '末尾要求必须保留';
+  for (const images of [[], [image]]) {
+    const { options } = buildModelRequest(request(protocol, { action: 'image', messages: undefined, prompt, images }));
+    const sent = options.body instanceof FormData ? options.body.get('prompt') : protocol === 'gemini' ? JSON.parse(options.body).contents[0].parts[0].text : JSON.parse(options.body).prompt;
+    expect(sent).toBe(prompt);
+  }
+});
 it.each(["openai", "responses", "anthropic", "gemini"])(
   "carries actual image bytes in %s vision requests",
   (protocol) => {

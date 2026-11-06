@@ -59,8 +59,8 @@ describe("project lifecycle", () => {
     state.projects[1].deletedAt = new Date().toISOString();
     expect(activeModeProject(state)).toBeUndefined();
     expect(openModeProject(state, state.projects[0].id)).toBe(state);
-    expect(activateProjectMode(state, "canvas").activeProjectId).toBe("");
-    expect(normalizeProjectModes(state).activeProjectId).toBe("");
+    expect(activateProjectMode(state, "canvas").activeProjectId).toBe(state.projects[2].id);
+    expect(normalizeProjectModes(state).activeProjectId).toBe(state.projects[2].id);
     expect(activateProjectMode(state, "workbench").activeProjectId).toBe(
       state.projects[2].id,
     );
@@ -99,7 +99,7 @@ describe("project lifecycle", () => {
     expect(next.projects[0].assets).toBe(state.projects[1].assets);
   });
   it.each(["archive", "trash", "purge"] as const)(
-    "blocks %s while a job can still write results",
+    "allows %s while tasks are active and leaves retained tasks paused",
     (action) => {
       const state = fixture();
       state.projects[0].tasks = [
@@ -111,9 +111,14 @@ describe("project lifecycle", () => {
           progress: 10,
         },
       ];
-      expect(() =>
-        changeProjectLifecycle(state, state.projects[0].id, action),
-      ).toThrow("任务");
+      if (action === 'purge') state.projects[0].deletedAt = new Date().toISOString();
+      const next = changeProjectLifecycle(state, state.projects[0].id, action);
+      const retained = next.projects.find(p => p.id === state.projects[0].id);
+      if (action === 'purge') expect(retained).toBeUndefined();
+      else {
+        expect(retained?.tasks[0].status).toBe('paused');
+        expect(retained?.autoRunPaused).toBe(true);
+      }
     },
   );
   it("recovers interrupted conversations so stale pending messages do not prevent management forever", () => {

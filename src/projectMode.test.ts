@@ -18,7 +18,7 @@ describe("project mode ownership", () => {
       "workbench",
     );
   });
-  it("restores each mode's last project and never falls back to the other mode", () => {
+  it("opens a linked canvas for the current ChatStars project", () => {
     const a = makeProject("工作台 A", "set", false);
     const b = makeProject("工作台 B", "fine", false);
     const c = makeProject("画布", "quick", false);
@@ -30,7 +30,7 @@ describe("project mode ownership", () => {
     });
     const opened = openModeProject(state, b.id);
     const canvas = activateProjectMode(opened, "canvas");
-    expect(activeModeProject(canvas)?.id).toBe(c.id);
+    expect(activeModeProject(canvas)?.id).toBe(b.id);
     expect(
       activeModeProject(activateProjectMode(canvas, "workbench"))?.id,
     ).toBe(b.id);
@@ -38,8 +38,8 @@ describe("project mode ownership", () => {
       { ...opened, projects: [a, b] },
       "canvas",
     );
-    expect(empty.activeProjectId).toBe("");
-    expect(activeModeProject(empty)).toBeUndefined();
+    expect(empty.activeProjectId).toBe(b.id);
+    expect(activeModeProject(empty)?.id).toBe(b.id);
   });
   it("repairs a legacy canvas view on a workbench-owned project", () => {
     const p = makeProject("精细制作", "fine", false);

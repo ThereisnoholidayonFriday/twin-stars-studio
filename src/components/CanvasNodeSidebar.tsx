@@ -54,6 +54,7 @@ type Props = {
   onFocus: (id: string) => void;
   onEdit: () => void;
   onSave: () => void;
+  onCollectPrompt?: (id: string) => void;
   onCollect?: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -343,6 +344,7 @@ export default function CanvasNodeSidebar(props: Props) {
                     <div className="cns-result">
                       <small>最近的提示词结果</small>
                       <p>{textResult.data.prompt}</p>
+                      {props.onCollectPrompt && action("收藏到提示词库",()=>props.onCollectPrompt!(textResult.id))}
                       {action("载入提示词修改", () => {
                         props.onPatch({ prompt: textResult.data.prompt });
                         setTab("提示词修改");
@@ -555,6 +557,7 @@ export default function CanvasNodeSidebar(props: Props) {
                 <>
                   {textEditor("文本与提示词内容")}
                   <div className="cns-row">
+                    {props.onCollectPrompt && action("收藏到提示词库",()=>props.onCollectPrompt!(node.id),!prompt.trim())}
                     {action("复制文本", () => void copy(prompt), !prompt)}
                     {action(
                       "保存版本",

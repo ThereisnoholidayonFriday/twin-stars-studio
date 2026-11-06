@@ -148,4 +148,25 @@ describe("Apilio Banana image contract", () => {
     expect(result.error).toContain("画幅比例");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    ['insufficient_user_quota', '账户可用额度不足'],
+    ['insufficient_token_quota', 'API Key 的可用额度不足'],
+    ['insufficient_quota', '账户可用额度不足'],
+  ])('classifies HTTP 403 %s as quota and does not resubmit', async (code, message) => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ error: {
+      code, message: '预扣费额度失败, 剩余额度: 0.016394, 需要预扣费额度: 0.100000',
+    } }), { status: 403 }));
+    const result = await forwardModel(request(), fetcher);
+    expect(result.ok).toBe(false);
+    expect(result.httpStatus).toBe(403);
+    expect(result.error).toContain(message);
+    expect(result.error).not.toContain('无访问权限');
+    expect(result.providerDetail).toContain(code);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('keeps a genuine HTTP 403 permission failure distinct from quota', async () => {
+    const result = await forwardModel(request(), async () => new Response(JSON.stringify({error:{code:'model_access_denied',message:'Forbidden'}}),{status:403}));
+    expect(result.error).toContain('无访问权限');
+    expect(result.error).not.toContain('额度不足');
+  });
 });

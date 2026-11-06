@@ -17,6 +17,7 @@ export type TaskStep = ChatActor & {
 };
 type Intent = "chat" | "generate" | "edit" | "analyze-generate";
 type RoutingInput = {
+  explicitMemberIds?: string[];
   project: Project;
   models: ModelConfig[];
   personas: Persona[];
@@ -127,9 +128,10 @@ export async function routeProjectTask(
     throw new TaskRoutingIssue(
       "请先在「项目成员」中添加成员，再描述你的任务。",
     );
+  if (input.explicitMemberIds?.some(id => !models.some(m => m.id === id) && !personas.some(p => p.id === id && p.enabled))) throw new TaskRoutingIssue('引用的成员已不可用，请重新选择。');
   const requested = [
     ...personas
-      .filter((p) => p.enabled && mentioned(text, p.name))
+      .filter((p) => p.enabled && (input.explicitMemberIds?.length ? input.explicitMemberIds.includes(p.id) : mentioned(text, p.name)))
       .map((p) => ({
         id: p.id,
         name: p.name,
@@ -137,7 +139,7 @@ export async function routeProjectTask(
         role: p.role,
       })),
     ...models
-      .filter((m) => mentioned(text, m.name))
+      .filter((m) => input.explicitMemberIds?.length ? input.explicitMemberIds.includes(m.id) : mentioned(text, m.name))
       .map((m) => ({
         id: `model:${m.id}`,
         name: m.name,
@@ -158,7 +160,7 @@ export async function routeProjectTask(
           : "generate"
         : explicitTaskIntent(text, imageCount);
   if (!intent) {
-    const planner = members.find((m) => !memberTaskIssue(m, "chat"));
+    const planner = members.find((m) => !memberTaskIssue(m, "chat") && (!project.coordinator?.analysisModelId || m.id === project.coordinator.analysisModelId));
     if (!planner)
       throw new TaskRoutingIssue(
         "请明确写出生成或修改要求，或添加一个对话成员来自动理解任务。",
@@ -210,6 +212,8 @@ export async function routeProjectTask(
   const steps: TaskStep[] = [];
   for (const [index, task] of tasks.entries()) {
     const eligible = members.filter((m) => !memberTaskIssue(m, task));
+    const assignedId = project.coordinator?.[task === 'chat' ? 'analysisModelId' : task === 'vision' ? 'visionModelId' : 'imageModelId'];
+    const assigned = assignedId ? eligible.find(model => model.id === assignedId) : eligible[0];
     const preferred = requested.filter((a) =>
       eligible.some((m) => m.id === a.modelId),
     );
@@ -227,14 +231,15 @@ export async function routeProjectTask(
         `${requested.length ? "指定成员" : "项目成员"}缺少${kind}能力，请在「项目成员」中添加或调整对应成员。`,
       );
     }
+    if (!preferred.length && assignedId && !assigned) throw new TaskRoutingIssue('项目总管指定的成员不可用，请打开「项目总管」调整分工。');
     const chosen: ChatActor[] = preferred.length
       ? preferred
       : [
           {
-            id: `model:${eligible[0].id}`,
-            name: eligible[0].name,
-            modelId: eligible[0].id,
-            role: eligible[0].provider,
+            id: `model:${assigned!.id}`,
+            name: assigned!.name,
+            modelId: assigned!.id,
+            role: assigned!.provider,
           },
         ];
     for (const actor of chosen.filter(

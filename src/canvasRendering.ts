@@ -86,6 +86,7 @@ export function createCanvasRenderer() {
           previews = oldPreviews;
         data = {
           ...node.data,
+          ...(node.data.assetId && (assetsById?.get(node.data.assetId)?.deletedAt || assetsById?.get(node.data.assetId)?.archivedAt) ? {url: undefined, unavailable: true} : {}),
           legacyPreview: isLegacyCanvasPreview(
             node.data,
             assetsById?.get(node.data.assetId || ""),

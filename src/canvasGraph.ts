@@ -166,17 +166,11 @@ export function placeOutputNodes(
   const bounds = (node: CanvasNode, all: CanvasNode[]) => {
     const point = worldPosition(node, all);
     const picture = ["image", "result"].includes(node.data.kind);
-    const width = Number(node.measured?.width) || (picture ? 268 : 480);
+    const width = Number(node.measured?.width) || (picture ? 420 : 340);
     const height =
       Number(node.measured?.height) ||
       (picture
-        ? (268 * (node.data.height || 1024)) / (node.data.width || 1024) +
-          (node.data.requestedOutput
-            ? 140
-            : node.data.kind === "result"
-              ? 78
-              : 48) +
-          (node.data.outputWarning ? 96 : 0)
+        ? Math.min(620, (420 * (node.data.height || 1024)) / (node.data.width || 1024)) + 50
         : 260);
     return { ...point, width, height };
   };

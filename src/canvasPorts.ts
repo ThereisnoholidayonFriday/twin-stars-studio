@@ -70,6 +70,10 @@ export function validateNodePorts(target: Card, resolved: ReturnType<typeof reso
   const errors = [...resolved.errors];
   const definition = getOperation(inferOperation(target.data));
   for (const role of definition.inputs) {
+    if ((resolved.ports[role.key]?.length || 0) > portLimit(role)) {
+      const message = `${role.label}最多接入 ${portLimit(role)} 项，当前 ${resolved.ports[role.key].length} 项。`;
+      if (!errors.includes(message)) errors.push(message);
+    }
     const ownText = ['text', 'document', 'brand'].includes(role.kind) && !!target.data.prompt?.trim();
     if (role.required && !resolved.ports[role.key]?.length && !ownText &&
         !(definition.id === 'generate' && role.key === 'prompt' && resolved.ports.reference?.length))

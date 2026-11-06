@@ -32,9 +32,9 @@ function createSkillRegistry(profile) {
     const toolMentions = [...new Set((allText.match(/(?:\$[a-z][\w-]+|\bmcp__[\w_]+|\b[A-Za-z][\w-]*\s+MCP\b|\b(?:exec_command|run_command|execute_command|powershell|bash|cmd\.exe)\b)/gi) || []))];
     return { name, description, documents, missing: [...new Set(missing)], scripts: [...new Set(scripts)], toolMentions, status: missing.length ? 'missing' : scripts.length || toolMentions.length ? 'partial' : 'ready' };
   }
-  async function list() {
+  async function list(includeDeleted = false) {
     const imports = await read(index, []);
-    return [{ id: 'twin-stars-agent-max', name: 'Twin Stars Agent Max', version: BUILTIN_VERSION, builtin: true, enabled: true, status: 'ready', description: '完整 V6 商业视觉程序；自动推进，保留必要确认、预算与独立终检。' }, ...imports];
+    return [{ id: 'twin-stars-agent-max', name: 'Twin Stars Agent Max', version: BUILTIN_VERSION, builtin: true, enabled: true, status: 'ready', description: '完整 V6 商业视觉程序；自动推进，保留必要确认、预算与独立终检。' }, ...imports.filter(item => includeDeleted || !item.deletedAt)];
   }
   async function importPackage(source) {
     const stat = await fs.lstat(source);
@@ -76,7 +76,7 @@ function createSkillRegistry(profile) {
       if (!(await read(path.join(pinned, 'manifest.json')))?.version) throw new Error('项目固定的技能版本不可用');
       return inspect(path.join(pinned, 'skills'), 'twin-stars-agent-max/SKILL.md');
     }
-    const item = (await list()).find(s => s.id === binding.id && s.version === binding.version && (s.enabled || allowDisabled));
+    const item = (await list(allowDisabled)).find(s => s.id === binding.id && s.version === binding.version && (s.enabled || allowDisabled));
     if (!item) throw new Error('技能版本不存在或已停用');
     const inspected = await inspect(path.join(base, id(item.version)), item.entry);
     inspected.scripts = [...new Set([...(item.scripts || []), ...inspected.scripts])];
@@ -89,6 +89,33 @@ function createSkillRegistry(profile) {
     const latest = rows.find(s => s.builtin) || rows.sort((a, b) => (b.importedAt || '').localeCompare(a.importedAt || ''))[0];
     return { current: binding.version, latest: latest?.version || null, updateAvailable: !!latest && binding.version !== latest.version, scope: 'installed_packages_only' };
   }
-  return { list, importPackage, content, enable, checkVersions };
+  const categoryPath = path.join(base, 'categories.json');
+  async function categories() { return read(categoryPath, []); }
+  async function saveCategory(input) {
+    const name = String(input.name || '').trim().slice(0, 60);
+    if (!name) throw new Error('请输入分类名称');
+    const rows = await categories();
+    if (rows.some(c => c.name === name && c.id !== input.id)) throw new Error('分类名称已存在');
+    const item = { id: input.id ? id(input.id) : 'category-' + require('node:crypto').randomUUID(), name };
+    await atomic(categoryPath, [...rows.filter(c => c.id !== item.id), item]); return item;
+  }
+  async function removeCategory(input) {
+    await atomic(categoryPath, (await categories()).filter(c => c.id !== input.id));
+    await atomic(index, (await read(index, [])).map(s => s.categoryId === input.id ? { ...s, categoryId: undefined } : s));
+  }
+  async function categorize(input) {
+    if (input.categoryId && !(await categories()).some(c => c.id === input.categoryId)) throw new Error('分类不存在');
+    const rows = await read(index, []), item = rows.find(s => s.id === input.id && s.version === input.version && !s.deletedAt);
+    if (!item) throw new Error('Skill 不存在'); item.categoryId = input.categoryId || undefined; await atomic(index, rows);
+  }
+  async function remove(input) {
+    if (input.id === 'twin-stars-agent-max') throw new Error('内置流程不可删除');
+    const rows = await read(index, []), item = rows.find(s => s.id === input.id && s.version === input.version);
+    if (!item) throw new Error('Skill 不存在');
+    // Keep immutable bytes for pinned projects and recovery; never touch the import source.
+    item.deletedAt = new Date().toISOString(); item.enabled = false; await atomic(index, rows);
+    return { removed: true, retainedForRecovery: true };
+  }
+  return { list, importPackage, content, enable, checkVersions, categories, saveCategory, removeCategory, categorize, remove };
 }
 module.exports = { createSkillRegistry, BUILTIN_VERSION };

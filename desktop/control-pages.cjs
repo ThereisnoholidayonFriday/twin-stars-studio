@@ -1,0 +1,39 @@
+// Merge bounded model-authored pages without permitting a later page to rewrite
+// an earlier fact, ID, approval, or scalar. Nothing is bound until all pages finish.
+const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])) : value;
+const stable = value => JSON.stringify(canonical(value));
+function validateKeys(value) {
+  if (!value || typeof value !== 'object') return;
+  for (const [key, child] of Object.entries(value)) {
+    if (['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('控制文件含非法字段：' + key);
+    validateKeys(child);
+  }
+}
+const identity = (value, location) => {
+  const key = { assets:'asset_id',asset_layers:'asset_id',requirements:'requirement_id',entries:'copy_id',evidence_views:'view_id',facts:'fact_id',sources:'source_id',references:'reference_id',directions:'direction_id',profiles:'profile_id',revisions:'revision_id',coverage:'question_id' }[location.split('.').at(-1)];
+  return key && value?.[key] ? key + ':' + value[key] : undefined;
+};
+function mergePages(left, right, location = '') {
+  if (!location) validateKeys(right);
+  if (left === undefined) return structuredClone(right);
+  if (Array.isArray(left) && Array.isArray(right)) {
+    const output = structuredClone(left);
+    for (const row of right) {
+      const key = identity(row, location), old = output.find(item => key ? identity(item, location) === key : stable(item) === stable(row));
+      if (old !== undefined) { if (stable(old) !== stable(row)) throw new Error('分页重复ID内容冲突：' + location + ' ' + key); }
+      else output.push(structuredClone(row));
+    }
+    return output;
+  }
+  if (left && right && typeof left === 'object' && typeof right === 'object' && !Array.isArray(left) && !Array.isArray(right)) {
+    const output = structuredClone(left);
+    for (const [key,value] of Object.entries(right)) {
+      if (['__proto__','constructor','prototype'].includes(key)) throw new Error('控制文件含非法字段：' + key);
+      output[key] = mergePages(output[key],value,location+'.'+key);
+    }
+    return output;
+  }
+  if (stable(left) !== stable(right)) throw new Error('分页控制字段发生冲突：' + location);
+  return left;
+}
+module.exports = {mergePages};

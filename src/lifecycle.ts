@@ -38,8 +38,6 @@ export function changeProjectLifecycle(
 ): StudioState {
   const target = state.projects.find((project) => project.id === id);
   if (!target) return state;
-  if (projectIsBusy(target))
-    throw new Error("项目仍有运行中或排队中的任务，请先停止或暂停任务。");
   if (action === "purge" && !target.deletedAt)
     throw new Error("请先将项目移入回收站。");
   const projects =
@@ -59,6 +57,16 @@ export function changeProjectLifecycle(
                 ...p,
                 ...lifecyclePatch(action),
                 autoRunPaused: true,
+                tasks: p.tasks.map((task) =>
+                  task.status === "running" || task.status === "queued"
+                    ? { ...task, status: "paused" as const }
+                    : task,
+                ),
+                messages: p.messages.map((message) =>
+                  message.delivery === "pending"
+                    ? { ...message, delivery: "failed" as const, errorDetail: "任务已随项目操作停止。" }
+                    : message,
+                ),
                 updatedAt: new Date().toISOString(),
                 // Restoring a project must never restart paid work automatically.
                 ...(p.maxWorkflow

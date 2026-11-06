@@ -1,3 +1,6 @@
+import InlineDisplay from './InlineDisplay';
+import InlineInput, { insertInline } from './InlineInput';
+import { compileInline, encodePart, decodeParts, displayInline } from '../inlineContent';
 import { ResourceSources } from "./ProjectResources";
 import { projectFolders, type ResourceSource } from "../projectResources";
 import { memberTaskIssue } from "../projectMembers";
@@ -29,6 +32,9 @@ import {
 } from "../canvasAssistant";
 import "./CanvasAssistantPanel.css";
 import RequestElapsed from "./RequestElapsed";
+import CoordinatorQuestions from './CoordinatorQuestions';
+import { useSkillPicker } from "./useSkillPicker";
+import { resolveSkillPrompt } from "../skillInvocation";
 
 type Props = {
   project: Project;
@@ -56,8 +62,13 @@ export default function CanvasAssistantPanel(props: Props) {
   const imageModels = models.filter(
     (m) => modelIsImage(m) && m.status !== "demo" && m.baseUrl.trim(),
   );
-  const [refs, setRefs] = useState<string[]>([]);
-  const [question, setQuestion] = useState("");
+
+  const [question, setQuestion] = useState(() => (project.composerDraft || []).map(encodePart).join(""));
+  const refs = compileInline(question).images;
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const skillPicker = useSkillPicker(question, setQuestion, inputRef);
+  const [memberMenu, setMemberMenu] = useState(false);
+  const [mentionClosed, setMentionClosed] = useState(false);
   const [editing, setEditing] = useState(true);
   const [busy, setBusy] = useState(false);
   const [startedAt, setStartedAt] = useState(0);
@@ -111,26 +122,39 @@ export default function CanvasAssistantPanel(props: Props) {
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "nearest" });
   }, [messages.length, busy]);
+  useEffect(() => { const close=(e:Event)=>{if(e.type==='keydown' && (e as KeyboardEvent).key!=='Escape')return;if(e.type==='keydown'||!(e.target as HTMLElement).closest('.canvas-assistant-members'))setMemberMenu(false);if(e.type==='keydown'||!(e.target as HTMLElement).closest('.canvas-assistant-mentions,.inline-input'))setMentionClosed(true);};document.addEventListener('pointerdown',close,true);document.addEventListener('keydown',close,true);return()=>{document.removeEventListener('pointerdown',close,true);document.removeEventListener('keydown',close,true)}} ,[]);
   const addRefs = (ids: string[]) => {
     const next = [...new Set([...refs, ...ids])];
     if (next.length > 8) {
       setError("一次最多引用 8 个节点。");
       return;
     }
-    setRefs(next);
+
+    const nodes = props.getProject().nodes;
+    const newParts = ids.filter(id => !compileInline(question).images.includes(id)).flatMap(id => { const n = nodes.find(n => n.id === id); return n ? [{ type: 'image' as const, id: n.id, label: n.data.label, url: n.data.url }] : []; });
+    if (newParts.length) {
+      const caret = inputRef.current?.selectionStart ?? question.length;
+      setQuestion(question.slice(0, caret) + newParts.map(encodePart).join(' ') + question.slice(caret));
+    }
     setError("");
   };
+  useEffect(() => { props.onProjectChange({ composerDraft: decodeParts(question) }); }, [question]);
   const send = async () => {
     if (controller.current || !question.trim()) return;
     let snapshot: CanvasChatSnapshot;
     try {
-      snapshot = captureCanvasChat(props.getProject(), refs);
+      snapshot = captureCanvasChat(props.getProject(), [...new Set([...compileInline(question).images, ...refs])]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "无法引用节点");
       return;
     }
     const hasImages = snapshot.nodes.some((n) => !!n.data.url);
-    const model =
+    const chosen = compileInline(question).members.find(p => p.type === 'member');
+    if (chosen?.type === 'member') {
+      const explicit = textModels.find(m => m.id === chosen.modelId || m.id === chosen.id);
+      if (!explicit || memberTaskIssue(explicit, hasImages ? 'vision' : 'chat')) { setError('所选成员不可用或不支持本次任务，请重新选择。'); return; }
+    }
+    const model = (chosen?.type === 'member' ? textModels.find(m => m.id === chosen.modelId || m.id === chosen.id) : undefined) ||
       (projectFolders(project).length
         ? textModels.find((m) => !memberTaskIssue(m, "vision"))
         : undefined) ||
@@ -153,6 +177,7 @@ export default function CanvasAssistantPanel(props: Props) {
     setRunIds([]);
     const content = question.trim();
     setQuestion("");
+    skillPicker.close();
     const message = (
       text: string,
       role: "user" | "assistant",
@@ -163,16 +188,19 @@ export default function CanvasAssistantPanel(props: Props) {
         id: crypto.randomUUID(),
         role,
         content: text,
+        inlineParts: role === "user" ? decodeParts(content) : undefined,
         time: new Date().toISOString(),
         nodeIds,
         sourceRecords,
       });
-    message(content, "user", refs);
+    message(displayInline(content), "user", snapshot.selectedIds);
     try {
+      const invocation = await resolveSkillPrompt(content);
+      abort.signal.throwIfAborted();
       const reply = await requestCanvasAssistant(
         model,
         snapshot,
-        content,
+        invocation.prompt,
         history.filter((m) => !m.deletedAt),
         editing,
         abort.signal,
@@ -185,6 +213,7 @@ export default function CanvasAssistantPanel(props: Props) {
               [model.id]: memory,
             },
           }),
+        invocation.instructions,
       );
       abort.signal.throwIfAborted();
       const applied = editing
@@ -220,7 +249,7 @@ export default function CanvasAssistantPanel(props: Props) {
     }
   };
   const mention = question.match(/@([^@\n]*)$/);
-  const options = mention
+  const options = mention && !mentionClosed
     ? project.nodes
         .filter(
           (n) =>
@@ -277,7 +306,7 @@ export default function CanvasAssistantPanel(props: Props) {
         {messages.map((m) => (
           <article key={m.id} className={m.role}>
             <small>{m.role === "user" ? "你" : "画布助手"}</small>
-            <p>{m.content}</p>
+            <p>{m.inlineParts ? <InlineDisplay parts={m.inlineParts} images={project.nodes.filter(n => n.data.url).map(n => ({id:n.id,url:n.data.url!}))}/> : m.content}</p>
             <ResourceSources project={project} sources={m.sourceRecords} />
             <div
               className="canvas-message-actions"
@@ -363,6 +392,7 @@ export default function CanvasAssistantPanel(props: Props) {
               运行：{project.nodes.find((n) => n.id === id)?.data.label}
             </button>
           ))}
+        <CoordinatorQuestions project={project} models={models} />
         <div ref={bottom} />
       </div>
       <div className="canvas-assistant-compose">
@@ -373,23 +403,6 @@ export default function CanvasAssistantPanel(props: Props) {
           <Plus size={13} />
           引用选中节点
         </button>
-        <div className="canvas-assistant-refs">
-          {refs.map((id) => {
-            const n = project.nodes.find((n) => n.id === id);
-            return (
-              <button
-                key={id}
-                disabled={busy}
-                title="移除引用"
-                onClick={() => setRefs(refs.filter((r) => r !== id))}
-              >
-                {n?.data.url && <img src={n.data.url} alt="" />}
-                <span>{n?.data.label || "节点已删除"}</span>
-                <X size={12} />
-              </button>
-            );
-          })}
-        </div>
         {options.length > 0 && (
           <div className="canvas-assistant-mentions">
             {options.map((n) => (
@@ -397,9 +410,7 @@ export default function CanvasAssistantPanel(props: Props) {
                 key={n.id}
                 onClick={() => {
                   addRefs([n.id]);
-                  setQuestion(
-                    question.replace(/@([^@\n]*)$/, `@${n.data.label} `),
-                  );
+                  setQuestion(question.replace(/@([^@\n]*)$/, encodePart({ type: 'image', id: n.id, label: n.data.label, url: n.data.url }) + ' '));
                 }}
               >
                 {n.data.label}
@@ -407,14 +418,19 @@ export default function CanvasAssistantPanel(props: Props) {
             ))}
           </div>
         )}
-        <textarea
+        <div className="canvas-assistant-members"><button title="选择成员" aria-label="选择对话成员" aria-expanded={memberMenu} onClick={() => setMemberMenu(v => !v)}>＠</button>{memberMenu && textModels.map(m => <button key={m.id} title={`选择成员 ${m.name}`} onClick={() => { insertInline(inputRef.current, { type: 'member', id: m.id, modelId: m.id, label: m.name }, setQuestion); setMemberMenu(false); }}>@ {m.name}</button>)}</div>
+        {skillPicker.menu}
+        <InlineInput imageSources={project.nodes.filter(n => n.data.url).map(n => ({ id: n.id, url: n.data.url! }))}
+          ref={inputRef}
+          {...skillPicker.inputProps}
           aria-label="画布对话内容"
-          maxLength={6000}
           value={question}
           disabled={busy}
-          onChange={(e) => setQuestion(e.target.value)}
-          placeholder="输入 @ 引用节点，例如：把背景改为暖灰色，生成 2 张 2K 图片"
+          onChange={(e) => { setMentionClosed(false); setQuestion(e.target.value); skillPicker.update(e.target.value, e.target.selectionStart); }}
+          onClick={(e) => skillPicker.update(e.currentTarget.value, e.currentTarget.selectionStart)}
+          placeholder="输入 / 或 $ 调用 Skill，@ 引用节点，例如：把背景改为暖灰色"
           onKeyDown={(e) => {
+            if (skillPicker.onKeyDown(e)) return;
             if (
               e.key === "Enter" &&
               (e.ctrlKey || e.metaKey) &&
@@ -449,7 +465,6 @@ export default function CanvasAssistantPanel(props: Props) {
             <button
               disabled={
                 !question.trim() ||
-                (!refs.length && !projectFolders(project).length) ||
                 props.running
               }
               onClick={() => void send()}

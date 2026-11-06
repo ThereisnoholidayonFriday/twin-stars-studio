@@ -1,5 +1,23 @@
 const { id, atomic, read } = require('./service-storage.cjs');
 const path = require('node:path');
+function buildLovartArguments(config, tool, input) {
+  if (!config?.fields?.prompt || !config.fields.image || !tool) throw new Error('请先连接 Lovart 并配置生成工具');
+  const args = { ...config.defaults }, images = input.images || [input.image];
+  if (!images.length || images.some(image => typeof image !== 'string' || !image)) throw new Error('Lovart 缺少实际参考图');
+  for (const [key, value] of Object.entries({ prompt: input.prompt, image: images, width: input.width, height: input.height, model: 'vertex/nano-banana-2-1', resolution: '2K', project: input.projectId })) {
+    if (!config.fields[key] || value === undefined) continue;
+    const field = config.fields[key], schema = tool.inputSchema?.properties?.[field];
+    if (!schema) throw new Error('配置字段不在真实工具定义中：' + field);
+    if (key === 'image') {
+      if (schema.type !== 'array' && images.length > 1) throw new Error('当前 Lovart 工具只支持一张参考图，无法同时提交当前画布与产品身份图；请配置支持多参考图的工具后重试');
+      if (schema.maxItems && images.length > schema.maxItems) throw new Error('Lovart 参考图数量超过工具上限');
+      args[field] = schema.type === 'array' ? images : images[0];
+    } else args[field] = schema.type === 'array' ? [value] : value;
+  }
+  if (!config.fields.model && !Object.values(args).includes('vertex/nano-banana-2-1')) throw new Error('Lovart 必须明确配置 Nano Banana 2.1 模型字段');
+  if (!config.fields.resolution && !Object.values(args).includes('2K')) throw new Error('Lovart 必须明确配置 2K 分辨率字段');
+  return args;
+}
 function createLovartAdapter(profile, credentials) {
   const file = path.join(profile, 'lovart-connection.json');
   async function connect(config, action) {
@@ -31,14 +49,7 @@ function createLovartAdapter(profile, credentials) {
       const tools = await client.listTools();
       const tool = tools.tools.find(t => t.name === config.toolName);
       if (!tool) throw new Error('Lovart 生成工具已不可用');
-      const args = { ...config.defaults };
-      for (const [key, value] of Object.entries({ prompt: input.prompt, image: input.image, width: input.width, height: input.height, model: 'vertex/nano-banana-2-1', resolution: '2K', project: input.projectId })) if (config.fields[key] && value !== undefined) {
-        const field = config.fields[key], schema = tool.inputSchema?.properties?.[field];
-        if (!schema) throw new Error('配置字段不在真实工具定义中：' + field);
-        args[field] = schema.type === 'array' ? [value] : value;
-      }
-      if (!config.fields.model && !Object.values(args).includes('vertex/nano-banana-2-1')) throw new Error('Lovart 必须明确配置 Nano Banana 2.1 模型字段');
-      if (!config.fields.resolution && !Object.values(args).includes('2K')) throw new Error('Lovart 必须明确配置 2K 分辨率字段');
+      const args = buildLovartArguments(config, tool, input);
       const result = await client.callTool({ name: config.toolName, arguments: args }, undefined, { timeout: 300000 });
       if (result.isError) throw new Error('Lovart 返回工具错误：' + JSON.stringify(result.content));
       return normalizeLovartResult(result, config);
@@ -70,4 +81,4 @@ function normalizeLovartResult(result, config) {
   if (!images.length && typeof imageUrl === 'string' && /^https:\/\//.test(imageUrl)) images.push(imageUrl);
   return { raw: result, images, lovartResult, status: lovartResult.status, taskId: lovartResult.task_id, toolName: config.toolName, verifiedAt: config.verifiedAt };
 }
-module.exports = { createLovartAdapter, normalizeLovartResult };
+module.exports = { createLovartAdapter, normalizeLovartResult, buildLovartArguments };

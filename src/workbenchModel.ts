@@ -190,6 +190,7 @@ export async function requestWorkbenchModel(
             status: "pending",
             origin: "workbench",
             generatedByModelId: model.id,
+            generationSettings: settings ? { ...settings } : undefined,
             referenceAssetIds: references.map((asset) => asset.id),
             ...(references.length === 1
               ? {

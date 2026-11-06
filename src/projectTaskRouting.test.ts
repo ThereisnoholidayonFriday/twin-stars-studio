@@ -42,6 +42,13 @@ const route = (text: string, imageCount = 0, extra = {}) =>
     ...extra,
   });
 afterEach(() => vi.unstubAllGlobals());
+it('uses the coordinator role assignment while honoring an explicit member mention', async () => {
+  const second = { ...chat, id: 'second', name: '第二分析师' };
+  const managed = { ...project, participantModelIds: ['chat', 'second', 'image'], coordinator: { analysisModelId: 'second' } };
+  expect((await route('分析需求', 0, { project: managed, models: [chat, second, image], mode: 'chat' }))[0].modelId).toBe('second');
+  expect((await route('@分析师 分析需求', 0, { project: managed, models: [chat, second, image], mode: 'chat' }))[0].modelId).toBe('chat');
+  await expect(route('分析需求', 0, { project: { ...managed, coordinator: { analysisModelId: 'missing' } }, models: [chat, second, image], mode: 'chat' })).rejects.toThrow('项目总管指定');
+});
 it("honors the composer image switch without semantic planning calls", async () => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);

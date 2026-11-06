@@ -7,25 +7,46 @@ import { createMaxController } from '../desktop/max-controller.cjs';
 import { createSkillRunner } from '../desktop/skill-runner.cjs';
 import { BUILTIN_VERSION } from '../desktop/skill-registry.cjs';
 import { fixture, promptFixture, template } from './maxFixture.mjs';
+import { createDeliveryPackage } from '../desktop/delivery-package.cjs';
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-runner-'));
 afterAll(() => fs.rm(profile, { recursive: true, force: true }));
 it('automatically advances the real control plane only after current UI confirmations, then independently reviews and exports', async () => {
   const controller = createMaxController(profile), runId = 'runner';
   const { controls, choices, png } = await fixture(controller, runId);
+  // A formal asset with a different requested size needs its own authorized probe.
+  for (const asset of controls.plan.assets.filter(a => a.asset_id.endsWith('-1'))) { asset.width = 64; asset.height = 64; asset.output_contract_id = 'detail'; }
   const image = 'data:image/png;base64,' + png.toString('base64');
   const generatedImage = 'data:image/png;base64,' + (await sharp(png).resize(256, 256).png().toBuffer()).toString('base64');
+  let productPages = 0, gradeFailure = true, setOutage = true;
   let generated = 0, webViews = 0, queries = 0, finalReports = 0, releaseImage, firstImageStarted;
   const firstStarted = new Promise(resolve => { firstImageStarted = resolve; });
   const firstGate = new Promise(resolve => { releaseImage = resolve; });
+  let releaseReading, readingStarted, firstReading = true;
+  const readingGate = new Promise(resolve => { releaseReading = resolve; });
+  const readingRequest = new Promise(resolve => { readingStarted = resolve; });
   const models = {
     summarize: async (_m, notes) => JSON.stringify(notes),
-    call: async (_m, action) => { if (action === 'image') { generated++; if (generated === 1) { firstImageStarted(); await firstGate; } if (generated === 4) throw Object.assign(new Error('Synthetic connection lost after submission'), { taskId: 'paid-task-4' }); return { ok: true, images: [generatedImage] }; } return { ok: true }; },
+    call: async (_m, action, payload) => { if (action === 'image') { generated++; if (generated === 5) { expect(payload.images).toHaveLength(2); expect(payload.prompt).toContain('第一张是当前完整画布'); } if (generated === 1) { firstImageStarted(); await firstGate; } if (generated === 4) throw Object.assign(new Error('Synthetic connection lost after submission'), { taskId: 'paid-task-4' }); return { ok: true, images: [generatedImage] }; } return { ok: true }; },
     query: async (_m, taskId) => { expect(taskId).toBe('paid-task-4'); queries++; return { status: 'completed', images: [generatedImage], taskId }; },
-    text: async (_m, prompt, images) => {
-      if (prompt.includes('仅根据资料读取等级')) return JSON.stringify({ document_grades: [], document_grade_gap: 'no_document' });
+    text: async (_m, prompt, images, _signal, _system, onProgress) => {
+      await onProgress?.({ stage: 'requesting' });
+      if (firstReading) { firstReading = false; readingStarted(); await readingGate; }
+      if (prompt.includes('仅根据资料读取等级')) {
+        if (gradeFailure) { gradeFailure = false; throw new Error('Synthetic intake summary outage'); }
+        return JSON.stringify({ document_grades: [], document_grade_gap: 'no_document' });
+      }
       if (prompt.includes('必须返回仅含')) {
         const roles = prompt.match(/必须返回仅含 (.*?) 的 JSON/)[1].split(',');
-        const source = roles.includes('prompt_source') ? await promptFixture((await controller.effective(runId)).controls) : controls;
+        const source = roles.some(role => ['prompt_source', 'revision_ledger', 'prompt_package'].includes(role)) ? await promptFixture((await controller.effective(runId)).controls) : controls;
+        if (roles[0] === 'product_master') {
+          productPages++;
+          if (prompt.includes('当前页：1；')) {
+            const { evidence_views, ...common } = source.product_master;
+            return JSON.stringify({product_master:common,_page:{complete:false,next:'evidence_views'}});
+          }
+          expect((await controller.snapshot(runId)).controls.product_master).toBeUndefined();
+          return JSON.stringify({product_master:{evidence_views:source.product_master.evidence_views},_page:{complete:true,next:''}});
+        }
         return JSON.stringify(Object.fromEntries(roles.map(role => [role, source[role]])));
       }
       if (prompt.startsWith('只修订这张图')) return JSON.stringify({ prompt_sections: { 产品证据与绝对保持: '保持蓝色方形的完整四边，修复实际审核指出的形状问题。' } });
@@ -36,11 +57,13 @@ it('automatically advances the real control plane only after current UI confirma
         for (const gate of Object.values(result.hard_gates)) { gate.status = 'pass'; gate.evidence = ['Synthetic test pixels']; }
         result.quality_score = { grade: 'B', total: 100, dimensions: Object.fromEntries(Object.entries({ product_requirements: 25, physical_logic: 20, typography: 20, composition_expression: 25, image_quality: 10 }).map(([k, score]) => [k, { score, observations: ['Synthetic test pixels'] }])) };
         const packet = JSON.parse(prompt.split('控制面审核包:')[1]);
+        if (!packet.review_task.includes('Creator self-check')) expect(_m.id).toBe('reviewer');
         if (!packet.review_task.includes('Creator self-check') && ++finalReports === 1) result.hard_gates.product_fidelity.status = 'fail';
         if (packet.revision_request) result.revision_check = { revision_id: packet.revision_request.revision_id, changes: packet.revision_request.observable_changes.map(target => ({ target, status: 'pass', evidence: ['Synthetic repaired pixels'] })), protected_items: packet.revision_request.protected_items.map(target => ({ target, status: 'pass', evidence: ['Synthetic protected pixels'] })) };
         return JSON.stringify(result);
       }
       if (prompt.includes('形成套图审核 JSON')) return JSON.stringify({ gates: Object.fromEntries(['within_direction_consistency', 'within_direction_diversity', 'cross_direction_diversity', 'actual_use_readability', 'sequence', 'scope'].map(k => [k, { status: k === 'cross_direction_diversity' ? 'not_applicable' : 'pass', evidence: ['Synthetic test observation'] }])), observations: ['Synthetic test set'] });
+      if (prompt.includes('检查这组实际套图') && setOutage) { setOutage = false; throw new Error('Synthetic set reviewer outage'); }
       return 'Synthetic fixture observation';
     },
   };
@@ -49,24 +72,102 @@ it('automatically advances the real control plane only after current UI confirma
     if (input.tool === 'view_webpage') webViews++;
     return { url: input.url, title: 'Synthetic source', text: 'Synthetic fixture source', image, nextOffset: null, fetchedAt: new Date().toISOString() };
   } } });
-  const model = { id: 'fixture', modelId: 'fixture', baseUrl: 'https://example.com', protocol: 'openai', capabilities: ['chat', 'vision', 'image'] };
-  let state = await runner.start({ project: { id: 'test-project', category: 'set', skillBinding: { id: 'twin-stars-agent-max', version: BUILTIN_VERSION }, skillRunId: runId, assets: [{ name: 'Product', url: image, origin: 'import' }] }, prompt: '制作两张测试图', models: [model], settings: { analysisModelId: model.id, visionModelId: model.id, imageModelId: model.id } });
+  const model = { id: 'fixture', modelId: 'fixture', baseUrl: 'https://example.com', protocol: 'openai', capabilities: ['chat', 'vision', 'image', 'edit'] };
+  const input = { coordinator: true, project: { id: 'test-project', category: 'quick', skillBinding: { id: 'custom-copy-skill', version: 'custom-v1' }, skillRunId: runId, assets: [{ name: 'Product', url: image, origin: 'import' }] }, prompt: '制作两张测试图', models: [model, { ...model, id: 'reviewer' }], settings: { analysisModelId: model.id, visionModelId: model.id, imageModelId: model.id, reviewModelId: 'reviewer' } };
+  const results = await Promise.all([runner.start(input), runner.start(input)]);
+  expect(results[0].id).toBe(results[1].id);
+  expect(input.project.skillBinding.id).toBe('custom-copy-skill');
+  let state = results[0];
+  await readingRequest;
+  state = await runner.get(runId);
+  expect(state.workerActive).toBe(true);
+  expect(state.coordinator.productReferences).toBe(1);
+  expect(state.activity.model.stage).toBe('requesting');
+  expect(state.activity.model.requestedAt).toBeTruthy();
+  expect(state.activity.completedCalls || 0).toBe(0);
+  expect(JSON.parse(await fs.readFile(path.join(controller.root(runId), 'studio-progress.json'), 'utf8')).stagedImages).toBe(1);
+  releaseReading();
   await runner.whenIdle(state.id); state = await runner.get(runId);
+  expect(state.activity.completedCalls).toBeGreaterThan(0);
+  expect(state.workerActive).toBe(false);
+  expect(state.status).toBe('blocked');
+  expect(state.error).toContain('intake summary outage');
+  expect(state.evidence).toBeFalsy();
+  await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId);
   expect(state.waiting?.kind, state.error).toBe('options'); expect(generated).toBe(0);
+  expect(state.evidence).toContain('制作两张测试图');
+  expect(state.evidence).toContain('Synthetic fixture observation');
+  await runner.control(runId, 'step-mode', {mode:'manual'});
   await expect(runner.confirm(runId, { kind: 'options', version: 'expired', choices, publicQuery: 'test product' })).rejects.toThrow('过期');
-  await runner.confirm(runId, { ...state.waiting, choices, publicQuery: 'test product' });
+  const confirmation = { ...state.waiting, choices, publicQuery: 'test product', notes: '保持蓝色产品，不添加额外文案。' };
+  const accepted = runner.confirm(runId, confirmation);
+  await expect(runner.confirm(runId, confirmation)).rejects.toThrow('正在提交');
+  await accepted;
   await runner.whenIdle(runId); state = await runner.get(runId);
+  expect(state.waiting?.kind, state.error).toBe('stage');
+  expect(state.waiting.stage).toBe('intake');
+  for (const stage of ['intake', 'requirements', 'research']) {
+    expect(state.waiting.stage, state.error).toBe(stage);
+    await expect(runner.confirm(runId,{...state.waiting,version:'stale-stage'})).rejects.toThrow('过期');
+    await runner.confirm(runId,{...state.waiting});await runner.whenIdle(runId);state=await runner.get(runId);
+  }
   expect(state.waiting?.kind, state.error).toBe('outline'); expect(generated).toBe(0); expect(webViews).toBeGreaterThan(0);
+  await runner.control(runId, 'step-mode', {mode:'auto'});
+  expect(state.coordinator.goal).toContain('保持蓝色产品');
+  await expect(runner.control(runId, 'revise', { waitingVersion: 'old-question', request: '修改' })).rejects.toThrow('问题已更新');
+  const jobPath = path.join(controller.root(runId), 'studio-job.json');
+  const changed = JSON.parse(await fs.readFile(jobPath, 'utf8'));
+  changed.outlineDraft.plan.assets[0].purpose = 'updated product';
+  await fs.writeFile(jobPath, JSON.stringify(changed));
+  await expect(runner.confirm(runId, { ...state.waiting })).rejects.toThrow('当前资料或大纲已更新');
+  expect(generated).toBe(0);
+  state = await runner.get(runId);
   await runner.confirm(runId, { ...state.waiting });
   await firstStarted; await runner.pause(runId); releaseImage(); await runner.whenIdle(runId); state = await runner.get(runId);
   expect(state.status).toBe('paused'); expect(generated).toBe(1); expect(state.inFlight).toBeNull();
   await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId);
   expect(state.waiting?.kind, state.error).toBe('direction'); expect(generated).toBe(3); expect(state.assets.every(a => a.selfChecked && !a.reviewed)).toBe(true);
+  // A persisted old question must not authorize whichever image happens to be current.
+  const oldQuestion = JSON.parse(await fs.readFile(jobPath, 'utf8'));
+  oldQuestion.waiting.version = 'previous-sample-version';
+  await fs.writeFile(jobPath, JSON.stringify(oldQuestion));
+  await expect(runner.confirm(runId, { ...oldQuestion.waiting, direction: 'D1' })).rejects.toThrow('样图确认已过期');
+  expect((await controller.snapshot(runId)).state.approvals.production?.valid).not.toBe(true);
+  state = await runner.get(runId);
   await runner.confirm(runId, { ...state.waiting, direction: 'D1' }); await runner.whenIdle(runId); state = await runner.get(runId);
+  expect(state.status).toBe('blocked'); expect(state.error).toContain('规格尚未实测');
+  expect(generated).toBe(3); expect(state.attempts).toBe(3);
+  const probe = state.assetTasks.find(a => a.assetId === 'D1-1');
+  await expect(runner.control(runId, 'authorize-probe', { assetId: probe.assetId, version: 'stale' })).rejects.toThrow('规格或额度已更新');
+  await runner.control(runId, 'authorize-probe', { assetId: probe.assetId, version: probe.probeVersion }); await runner.whenIdle(runId); state = await runner.get(runId);
+  expect(state.assetTasks.find(a => a.assetId === 'D1-1').ceiling).toBe(3);
   expect(state.status).toBe('blocked'); expect(state.inFlight.taskId).toBe('paid-task-4'); expect(state.attempts).toBe(4);
   await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId); expect(queries).toBe(1);
+  expect(state.status).toBe('blocked'); expect(state.error).toContain('set reviewer outage');
+  expect(finalReports).toBe(2);
+  expect(state.coordinator.reviewedAssets).toBe(1);
+  state = await runner.control(runId, 'export-partial');
+  expect(state.deliveryInfo.status).toBe('partial');
+  expect(state.deliveryInfo.assetIds).toEqual(['D1-1']);
+  expect(state.deliveryInfo.unfinished.map(a => a.asset_id)).toEqual(['D1-0']);
+  const packages = createDeliveryPackage(controller);
+  const partial = await packages.exportTo(runId, profile, state.deliveryInfo.version);
+  expect(await fs.readFile(path.join(partial.directory, 'delivery-manifest.json'), 'utf8')).toContain('not_certified_by_partial_export');
+  await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId);
   expect(state.status, state.error).toBe('complete'); expect(generated).toBe(5); expect(finalReports).toBe(3);
+  expect(state.managed).toBe(true);
+  expect((await runner.forProject('test-project')).id).toBe(runId);
+  expect(await runner.forProject('unrelated-project')).toBeNull();
+  expect(state.coordinator.reviewedAssets).toBe(2);
+  expect(state.coordinator.setReviewPassed).toBe(true);
+  await expect(runner.image(runId, state.assets[0].assetId, 'stale-attempt')).rejects.toThrow('版本已更新');
   expect(state.assets.filter(a => a.directionId === 'D1').every(a => a.reviewed)).toBe(true);
+  expect(state.assetTasks.find(a => a.assetId === 'D1-0')).toMatchObject({ used: 2, ceiling: 2, status: 'passed' });
+  expect(state.deliveryInfo).toMatchObject({ status: 'complete', stale: false, assetIds: ['D1-0', 'D1-1'] });
+  const exported = await packages.exportTo(runId, profile, state.deliveryInfo.version);
+  const contents = await fs.readdir(exported.directory);
+  expect(contents).toEqual(expect.arrayContaining(['overview.html', 'D1-0.png', 'D1-0.prompt.txt', 'D1-0.product-reference.png', 'D1-0.review.json', 'delivery-manifest.json', 'set-review.json']));
+  expect(productPages).toBe(2);
   const canonical = await controller.command(runId, 'validate'); expect(canonical.status).toBe('pass');
   expect((await controller.snapshot(runId)).state.attempts.every(a => a.postprocess_history.some(step => step.operation === 'resize'))).toBe(true);
 }, 60000);

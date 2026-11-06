@@ -1,3 +1,4 @@
+import { canvasProject, patchCanvas } from './projectCanvases';
 import type { Node, Edge } from "@xyflow/react";
 import type {
   CanvasNodeData,
@@ -74,8 +75,10 @@ export function collectCanvasNode(
   state: StudioState,
   projectId: string,
   nodeId: string,
+  canvasId?: string,
 ): StudioState {
-  const project = state.projects.find((p) => p.id === projectId);
+  const owner = state.projects.find((p) => p.id === projectId);
+  const project = owner && canvasId ? canvasProject(owner, canvasId) : owner;
   const node = project?.nodes.find((n) => n.id === nodeId);
   if (!project || !isActiveItem(project) || !node?.data.url) return state;
   const existing = project.assets.find((a) => a.id === node.data.assetId);
@@ -95,21 +98,9 @@ export function collectCanvasNode(
     prompt: node.data.prompt,
     createdAt: new Date().toISOString(),
   };
-  const next = {
-    ...state,
-    projects: state.projects.map((p) =>
-      p.id === projectId
-        ? {
-            ...p,
-            assets: [...p.assets, asset],
-            nodes: p.nodes.map((n) =>
-              n.id === nodeId
-                ? { ...n, data: { ...n.data, assetId: asset.id } }
-                : n,
-            ),
-          }
-        : p,
-    ),
-  };
+  const updatedNodes = project.nodes.map(n => n.id === nodeId ? { ...n, data: { ...n.data, assetId: asset.id } } : n);
+  const next = { ...state, projects: state.projects.map(p => p.id !== projectId ? p : canvasId
+    ? patchCanvas(p, canvasId, { assets: [...p.assets, asset], nodes: updatedNodes })
+    : { ...p, assets: [...p.assets, asset], nodes: updatedNodes }) };
   return collectAsset(next, projectId, asset.id);
 }

@@ -12,8 +12,11 @@ export const NodeContext = createContext<{
   toggleGroup: (id: string) => void;
   angle: (id: string) => void;
   branch: (id: string) => void;
+  collectPrompt?: (id: string) => void;
   saveImage?: (id: string) => void;
   regenerate?: (id: string) => void;
+  reference?: (id: string) => void;
+  focus?: (id: string) => void;
   savingImages?: string[];
   configure?: (id: string) => void;
   patch?: (id: string, data: Partial<CanvasNodeData>) => void;
@@ -41,7 +44,10 @@ const actionNames = [
   "angle",
   "branch",
   "saveImage",
+  "collectPrompt",
   "regenerate",
+  "reference",
+  "focus",
   "configure",
   "patch",
   "importForNode",

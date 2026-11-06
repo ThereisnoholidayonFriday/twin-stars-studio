@@ -39,6 +39,10 @@ export function useMaxWorkflow(
   }, [state, setState]);
   useEffect(() => () => running.current?.abort.abort(), []);
   useEffect(() => {
+    const active = running.current;
+    if (active && !state?.projects.some(p => p.id === active.projectId && isActiveItem(p))) active.abort.abort();
+  }, [state]);
+  useEffect(() => {
     if (!state || running.current) return;
     const project = state.projects.find((p) => p.id === state.activeProjectId);
     const flow = project?.maxWorkflow;
@@ -59,7 +63,7 @@ export function useMaxWorkflow(
         current && {
           ...current,
           projects: current.projects.map((p) =>
-            p.id === project.id
+            p.id === project.id && isActiveItem(p)
               ? {
                   ...p,
                   maxWorkflow: {
@@ -81,14 +85,14 @@ export function useMaxWorkflow(
         current.projects.find(
           (p) =>
             isActiveItem(p) &&
-            !p.skillBinding && p.category === 'set' &&
+            !p.skillBinding && !p.skillRunId && p.category === 'set' &&
             p.maxWorkflow?.enabled &&
             p.maxWorkflow.status === "running",
         ) ??
         current.projects.find(
           (p) =>
             isActiveItem(p) &&
-            !p.skillBinding && p.category === 'set' &&
+            !p.skillBinding && !p.skillRunId && p.category === 'set' &&
             p.id === current.activeProjectId &&
             current.view === "workbench" &&
             p.mode !== "canvas" &&
@@ -151,13 +155,13 @@ export function useMaxWorkflow(
           );
         } catch (error) {
           const p = latest.current?.projects.find((p) => p.id === project.id);
-          if (p?.maxWorkflow)
+          if (p?.maxWorkflow && isActiveItem(p) && !abort.signal.aborted)
             setState(
               (s) =>
                 s && {
                   ...s,
                   projects: s.projects.map((p) =>
-                    p.id === project.id
+                    p.id === project.id && isActiveItem(p)
                       ? {
                           ...p,
                           maxWorkflow: {

@@ -1,0 +1,92 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Network, X, ArrowRight, FolderOpen, ShieldCheck } from 'lucide-react';
+import type { ModelConfig, Project } from '../types';
+import { coordinatorAssignments, coordinatorStatus } from '../projectCoordinator';
+import { projectFolders } from '../projectResources';
+import { useProjectSessionVisibility } from '../projectActivity';
+import { startMaxProject, studioCall } from '../studioServices';
+import ProjectResourcesButton from './ProjectResources';
+import ProjectMemoryDialog from './ProjectMemoryDialog';
+import SkillRunPanel from './SkillRunPanel';
+import RuntimeDiagnostics from './RuntimeDiagnostics';
+import './ProjectCoordinator.css';
+
+type Props = { project: Project; models: ModelConfig[]; disabled?: boolean; workspace?: ReactNode; onChange: (patch: Partial<Project>) => void; onBusyChange: (busy: boolean) => void };
+export default function ProjectCoordinator({ project, models, disabled, workspace, onChange, onBusyChange }: Props) {
+  const [open, setOpen] = useState(false), [goal, setGoal] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [run, setRun] = useState<any>();
+  const [section, setSection] = useState('overview'), [memoryOpen, setMemoryOpen] = useState(false);
+  const visible = useProjectSessionVisibility();
+  const starting = useRef(false), previousRun = useRef(project.skillRunId);
+  const assignments = coordinatorAssignments(project, models);
+  const running = busy || ['running', 'queued'].includes(run?.status);
+  const locked = disabled || running || !!run?.inFlight;
+  useEffect(() => {
+    if (project.skillRunId || !window.studioDesktop?.services) return;
+    let alive = true;
+    void studioCall('coordinator.current', { projectId: project.id }).then(current => {
+      if (alive && current) { setRun(current); onChange({ skillRunId: current.id, autoRunPaused: true }); }
+    }).catch(cause => { if (alive) setError((cause as Error).message); });
+    return () => { alive = false; };
+  }, [project.id, project.skillRunId]);
+  useEffect(() => { onBusyChange(running); return () => onBusyChange(false); }, [running, onBusyChange]);
+  useEffect(() => {
+    if (project.skillRunId && previousRun.current !== project.skillRunId) setOpen(false);
+    previousRun.current = project.skillRunId;
+  }, [project.skillRunId]);
+  useEffect(() => {
+    const show = (event: Event) => { const detail = (event as CustomEvent).detail; if ((typeof detail === 'string' ? detail : detail?.projectId) === project.id) { setSection(detail?.section === 'workspace' ? 'workspace' : 'overview'); setOpen(true); } };
+    const hide = (event: Event) => { if ((event as CustomEvent).detail === project.id) setOpen(false); };
+    window.addEventListener('studio:coordinator-open', show);
+    window.addEventListener('studio:coordinator-close', hide);
+    return () => { window.removeEventListener('studio:coordinator-open', show); window.removeEventListener('studio:coordinator-close', hide); };
+  }, [project.id]);
+  useEffect(() => {
+    if (!open) return;
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [open]);
+  async function start() {
+    if (starting.current || !goal.trim() || project.skillRunId) return;
+    starting.current = true; setBusy(true); setError('');
+    try {
+      const result = await startMaxProject(project, models, goal.trim());
+      onChange({ skillRunId: result.id, autoRunPaused: true, messages: [...project.messages, { id: crypto.randomUUID(), role: 'user', text: goal.trim(), time: new Date().toISOString() }] });
+      setRun(result); setGoal('');
+    } catch (cause) { setError((cause as Error).message); }
+    finally { starting.current = false; setBusy(false); }
+  }
+  return <>
+    <button className="project-coordinator-chip" aria-label="项目总管" aria-expanded={open} onClick={() => setOpen(true)}>
+      <Network size={14} /><strong>项目总管</strong><span data-status={run?.status || 'idle'}>{coordinatorStatus[run?.status] || '待命'}</span>
+    </button>
+    {(open || project.skillRunId) && createPortal(<div className="coordinator-overlay" hidden={!open || !visible} onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false); }}>
+      <section className={`coordinator-dialog ${section === 'workspace' ? 'coordinator-dialog-workspace' : ''}`} role="dialog" aria-modal="true" aria-label="项目总管控制台">
+        <header><div><small>{project.name}</small><h2><Network size={22} />项目总管</h2></div><button className="icon-button" aria-label="关闭项目总管" onClick={() => setOpen(false)}><X size={20} /></button></header>
+        <nav className="coordinator-tabs" aria-label="总管功能"><button className={section === 'overview' ? 'active' : ''} onClick={() => setSection('overview')}>执行与调度</button>{workspace && <button className={section === 'workspace' ? 'active' : ''} onClick={() => setSection('workspace')}>资料与制作</button>}<button disabled={locked} onClick={() => setMemoryOpen(true)}>项目记忆</button></nav>
+        <div hidden={section !== 'overview'}>
+        <p className="coordinator-intro">统一安排推理、资料识别、生成和独立终检。已确认的步骤连续推进，切换项目后继续执行。</p>
+        <div className="coordinator-flow" aria-label="制作流程">{['读取资料', '锁定产品与图需', '三方向方案', '样图选择', '批量制作', '终检与返修'].map((label, index) => <span key={label}>{index > 0 && <ArrowRight size={12} />}{label}</span>)}</div>
+        <details className="coordinator-model-settings" open={!project.skillRunId}><summary>模型分工与项目资料</summary>
+        <div className="coordinator-assignments">{assignments.map(role => <label key={role.key}><strong>{role.label}</strong><select aria-label={role.label} disabled={locked} value={project.coordinator?.[role.key] || ''} onChange={event => onChange({ coordinator: { ...project.coordinator, [role.key]: event.target.value || undefined } })}>
+          <option value="">{role.candidates.length ? `自动 · ${role.candidates[0].name}` : '需要相应能力的项目成员'}</option>
+          {project.coordinator?.[role.key] && !role.candidates.some(m => m.id === project.coordinator?.[role.key]) && <option value={project.coordinator[role.key]}>已指定成员不可用</option>}
+          {role.candidates.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
+        </select><small className={role.issue ? 'coordinator-error' : ''}>{role.issue || role.description}</small></label>)}</div>
+        <p className="coordinator-note">只调度已加入本项目的成员。同一模型可承担多个角色，终检使用独立上下文。{project.skillRunId && '当前任务使用下面记录的分工；调整后需暂停并重新读取资料，将新配置应用到任务。'}</p>
+        <div className="coordinator-resources"><FolderOpen size={18} /><div><strong>项目资料</strong><small>{projectFolders(project).length} 个关联文件夹 · {project.documents.length} 份文档 · {project.assets.filter(a => !a.deletedAt && !a.archivedAt && a.origin === 'import').length} 张导入图片</small></div><ProjectResourcesButton project={project} onChange={onChange} /></div>
+        <p className="coordinator-note"><ShieldCheck size={14} /> 保留产品身份、准确文案、尺寸与来源。失败项在原预算内修正；待确认、缺资料或额度用尽会明确停留在待办，未经检查的图片保持待审。</p>
+        </details>
+        <RuntimeDiagnostics key={project.id} project={project} models={models} />
+        {error && <p role="alert" className="coordinator-error">{error}</p>}
+        {!project.skillRunId && <div className="coordinator-start"><label htmlFor={`coordinator-goal-${project.id}`}>把任务交给总管</label><textarea id={`coordinator-goal-${project.id}`} value={goal} onChange={event => setGoal(event.target.value)} placeholder="例如：根据项目资料制作这套详情页，保留产品结构，逐图落实图需和文案。" disabled={busy} /><button className="button primary" disabled={disabled || busy || !goal.trim() || assignments.some(role => role.issue)} onClick={() => void start()}>{busy ? '正在接手项目…' : '交给总管并读取资料'}</button><small>读取后确认等级、生成路径和样图模式，再确认大纲与实际样图方向。</small></div>}
+        {project.skillRunId && <SkillRunPanel key={project.skillRunId} project={project} models={models} onChange={onChange} onRunChange={setRun} />}
+        </div>
+        {section === 'workspace' && <div className="coordinator-workspace">{workspace}</div>}
+        {memoryOpen && <ProjectMemoryDialog project={project} onChange={onChange} onClose={() => setMemoryOpen(false)} />}
+      </section>
+    </div>, document.body)}
+  </>;
+}

@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { hash, id, within, atomic, read } = require('./service-storage.cjs');
+const { hash, id, within, atomic, atomicBytes, read } = require('./service-storage.cjs');
 const resources = require('./resource-path.cjs');
 const { ensureSkillRuntime } = require('./skill-runtime.cjs');
 const { BUILTIN_VERSION } = require('./skill-registry.cjs');
@@ -14,6 +14,7 @@ function createMaxController(profile) {
   profile = require('node:fs').realpathSync.native(profile);
   const queues = new Map();
   const root = runId => path.join(profile, 'skill-runs', id(runId));
+  const journal = require('./control-journal.cjs').createControlJournal(root);
   async function runtime(runId) {
     const pin = await read(path.join(root(runId), 'studio-runtime.json'));
     if (!pin) throw new Error('项目缺少固定运行版本，不能静默迁移');
@@ -41,8 +42,12 @@ function createMaxController(profile) {
       } else if (!['status', 'validate', 'export-controls'].includes(action)) args.push('--expect-revision', String(state.state_revision));
       if (payload !== undefined) { const file = path.join(directory, 'inputs', hash(payload) + '.json'); await atomic(file, payload); args.push('--file', file); }
       for (const [field, flag] of Object.entries({ asset: '--asset', producerId: '--producer-id', attemptId: '--attempt-id' })) if (params[field]) args.push(flag, id(params[field]));
-      const stdout = await execute(path.join(await skillRoot(runId), 'twin-stars-agent-max', 'scripts', 'twin_stars.py'), args, directory);
-      return JSON.parse(stdout.trim());
+      const invoke = async () => {
+        const stdout = await execute(path.join(await skillRoot(runId), 'twin-stars-agent-max', 'scripts', 'twin_stars.py'), args, directory);
+        return JSON.parse(stdout.trim());
+      };
+      if (['status', 'validate', 'export-controls'].includes(action)) return invoke();
+      return journal.execute(runId, { operationId: params.operationId, action, payload, params: Object.fromEntries(['asset', 'producerId', 'attemptId', 'projectId', 'brandId', 'version'].filter(key => params[key] !== undefined).map(key => [key, params[key]])), revision: state?.state_revision ?? null }, invoke);
     });
     queues.set(runId, task); try { return await task; } finally { if (queues.get(runId) === task) queues.delete(runId); }
   }
@@ -62,7 +67,7 @@ function createMaxController(profile) {
   async function write(runId, relative, value) {
     const file = within(root(runId), relative); await fs.mkdir(path.dirname(file), { recursive: true });
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
-    await fs.writeFile(file, bytes); return { path: relative, sha256: hash(bytes) };
+    await atomicBytes(file, bytes); return { path: relative, sha256: hash(bytes) };
   }
   async function compile(runId) {
     const { state } = await snapshot(runId), directory = root(runId);

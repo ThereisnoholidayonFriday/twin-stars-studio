@@ -16,7 +16,7 @@ export function createAgentNodeDrafts(value: unknown, sourceNodes: Node<CanvasNo
     if (!draft || !isAvailableOperation(draft.operation) || typeof draft.inputs !== 'object' || !draft.inputs || Array.isArray(draft.inputs)) throw new Error('节点类型或输入角色无效。');
     if (Object.keys(draft).some(k => !['operation', 'label', 'prompt', 'params', 'inputs'].includes(k))) throw new Error('节点草稿含未允许的字段。');
     if (draft.label !== undefined && (typeof draft.label !== 'string' || !draft.label.trim() || draft.label.length > 160)) throw new Error('节点名称无效。');
-    if (draft.prompt !== undefined && (typeof draft.prompt !== 'string' || draft.prompt.length > 30000)) throw new Error('节点提示词无效。');
+    if (draft.prompt !== undefined && typeof draft.prompt !== 'string') throw new Error('节点提示词无效。');
     const op = getOperation(draft.operation);
     const params = normalizeOperationParams(op.id, draft.params);
     if (draft.params !== undefined && (!draft.params || Array.isArray(draft.params) || typeof draft.params !== 'object' || Object.keys(draft.params).some(k => !op.params.some(p => p.key === k) || params[k] !== draft.params![k]))) throw new Error('节点参数超出范围或不属于该功能。');

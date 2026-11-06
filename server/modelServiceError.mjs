@@ -37,13 +37,15 @@ export async function modelServiceError(response, input) {
     .toLowerCase();
   let message, category;
   if (
-    /insufficient_quota|credit_balance|quota_exceeded|billing_hard_limit/.test(
+    /insufficient_(?:(?:user|token)_)?quota|credit_balance|quota_exceeded|billing_hard_limit/.test(
       code,
     ) ||
     status === 402
   ) {
     category = "quota";
-    message = "服务商账户额度不足，请检查余额或账户用量上限";
+    message = /insufficient_token_quota/.test(code)
+      ? "服务商 API Key 的可用额度不足，请调整该密钥额度后手动重试"
+      : "服务商账户可用额度不足，请补足余额或检查账户用量上限后手动重试";
   } else if (status === 401 || /invalid_api_key|authentication/.test(code)) {
     category = "authentication";
     message = "认证失败，请检查 API Key 与接口地址是否对应";

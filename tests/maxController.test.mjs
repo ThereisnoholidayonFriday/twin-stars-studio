@@ -18,7 +18,10 @@ it('uses the real V6 program to gate options, outline, prompt compilation and lo
   await expect(controller.command(run, 'approve-plan', { source: user, scope_hash: 'expired', sample_asset_ids: prepared.sample_asset_ids, approved_requirement_ids: [] })).rejects.toThrow(/scope_hash/);
   await controller.command(run, 'approve-plan', { source: user, scope_hash: prepared.scope_hash, sample_asset_ids: prepared.sample_asset_ids, approved_requirement_ids: [] });
   const compiled = await compileFixture(controller, run); expect(compiled.assets).toHaveLength(6);
-  const first = await controller.command(run, 'reserve-attempt', undefined, { asset: 'D1-0', producerId: 'test-producer' });
+  const first = await controller.command(run, 'reserve-attempt', undefined, { asset: 'D1-0', producerId: 'test-producer', operationId: 'first-reservation' });
+  const replay = await createMaxController(profile).command(run, 'reserve-attempt', undefined, { asset: 'D1-0', producerId: 'test-producer', operationId: 'first-reservation' });
+  expect(replay).toEqual(first);
+  expect((await controller.snapshot(run)).state.attempts).toHaveLength(1);
   await expect(controller.command(run, 'reserve-attempt', undefined, { asset: 'D1-0', producerId: 'test-producer' })).rejects.toThrow(/reserved/);
   const output = await controller.write(run, 'images/test.png', png);
   await controller.command(run, 'record-attempt', { status: 'candidate', engine: 'studio_model_api', tool_run_id: 'test-request-1', image_path: output.path }, { attemptId: first.attempt_id });

@@ -1,3 +1,7 @@
+import { angleBackReference } from "../multiAngle";
+import { visibleCanvasEdges } from '../canvasEdges';
+import { insertInline } from './InlineInput';
+import { compileInline, displayInline, encodePart } from '../inlineContent';
 import {
   useProjectActivity,
   useProjectSessionVisibility,
@@ -47,6 +51,8 @@ import {
   LockKeyhole,
   Maximize,
   MousePointer2,
+  Hand,
+  MessageSquare,
   Orbit,
   Plus,
   ScanLine,
@@ -69,7 +75,7 @@ import {
   Square,
   ListChecks,
 } from "lucide-react";
-import { resolveNodePorts, validateNodePorts, connectionPortIssue, inputHandle } from '../canvasPorts';
+import { resolveNodePorts, validateNodePorts, connectionPortIssue, inputHandle, outputHandle, outputKind } from '../canvasPorts';
 import { isImageOperation } from '../canvasOperationTasks';
 import { composeGrid } from '../canvasPixels';
 import { requestCanvasModel, selectCanvasModel } from "../canvasModel";
@@ -452,7 +458,7 @@ const nodeTypes = {
 };
 
 function CanvasWorkspace({
-  project,
+  project: savedProject,
   models,
   onChange,
   onEdit,
@@ -461,7 +467,14 @@ function CanvasWorkspace({
   onDetail,
   onAngle,
   onCollect,
+  onSavePrompt,
+  promptTemplates,
+  requestedRun,
+  onRequestedRunHandled,
 }: CanvasProps) {
+  const [dragNodes, setDragNodes] = useState<StudioNode[] | null>(null);
+  const nodeDragging = useRef(false);
+  const project = useMemo(() => dragNodes ? { ...savedProject, nodes: dragNodes } : savedProject, [savedProject, dragNodes]);
   const visible = useProjectSessionVisibility();
   const flow = useReactFlow<StudioNode>();
   const workspaceElement = useRef<HTMLDivElement>(null);
@@ -523,6 +536,7 @@ function CanvasWorkspace({
     { id: string; label: string; state: string }[]
   >([]);
   const [logOpen, setLogOpen] = useState(false);
+  const [handTool, setHandTool] = useState(false);
   const [toolMenu, setToolMenu] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteTab, setPaletteTab] = useState<"nodes" | "workflows">("nodes");
@@ -541,8 +555,8 @@ function CanvasWorkspace({
   useEffect(() => {
     if (menu) setPaletteTab("nodes");
   }, [menu]);
-  const [draftOperation, setDraftOperation] = useState<OperationId>("generate");
-  const [draft, setDraft] = useState<CanvasComposerValue>({
+  const [draftOperation, setDraftOperation] = useState<OperationId>(project.canvasDraft?.operation || "generate");
+  const [draft, setDraft] = useState<CanvasComposerValue>(project.canvasDraft?.value || {
     prompt: "",
     modelId: models.find((m) => m.capabilities.includes("image"))?.id || "",
     sizeMode: "auto",
@@ -554,10 +568,11 @@ function CanvasWorkspace({
     count: 1,
     params: createOperationParams("generate"),
   });
-  const [draftAttachments, setDraftAttachments] = useState<string[]>([]);
+  const [draftAttachments, setDraftAttachments] = useState<string[]>(project.canvasDraft?.attachmentIds || []);
   const [draftReferenceIds, setDraftReferenceIds] = useState<string[] | null>(
-    null,
+    project.canvasDraft?.referenceIds ?? null,
   );
+  useEffect(() => { onChange({ canvasDraft: { operation: draftOperation, value: draft, referenceIds: draftReferenceIds, attachmentIds: draftAttachments } }); }, [draftOperation, draft, draftReferenceIds, draftAttachments]);
   const referenceRole = useRef<string | undefined>(undefined);
   const [referenceTarget, setReferenceTarget] = useState<string | null>(null);
   const [referenceSelection, setReferenceSelection] = useState<string[]>([]);
@@ -575,7 +590,7 @@ function CanvasWorkspace({
     const cards = projectRef.current.nodes.filter((n) => n.selected);
     const open =
       cards.length > 1 || (cards.length === 1 && hasNodeSidebar(cards[0].data));
-    setNodeSidebarOpen(open);
+    if (!open) setNodeSidebarOpen(false);
     if (open) {
       setInspectorOpen(false);
       setAssistantOpen(false);
@@ -600,6 +615,9 @@ function CanvasWorkspace({
       data = {
         ...data,
         angle: {
+          ...existing.data.angle,
+          framing: values.framing as import("../types").AngleSettings["framing"],
+          lockPose: values.lockPose !== false,
           mode: values.mode === "camera" ? "camera" : "subject",
           rotation: Number(values.rotation),
           tilt: Number(values.tilt),
@@ -685,7 +703,7 @@ function CanvasWorkspace({
     setSelectedId(null);
     setUndoStack([]);
     setRedoStack([]);
-    setDraftAttachments([]);
+
     setClipboard(null);
     setNodeMenu(null);
     setNavigatorOpen(false);
@@ -983,7 +1001,24 @@ function CanvasWorkspace({
     const groups = directSources.filter((n) => n.data.kind === "group");
     const resolved = resolveNodePorts(p.nodes, p.edges, node);
     const operationInputs = getOperation(inferOperation(node.data)).inputs;
+    const upstreamText = operationInputs.filter(role => ['text', 'document', 'brand'].includes(role.kind)).flatMap(role => resolved.ports[role.key].filter(n => n.data.prompt).map(n => `${role.label}：\n${n.data.prompt}`));
+    const inline = compileInline([node.data.prompt || '', ...upstreamText].filter(Boolean).join('\n'));
+    const missingInline: string[] = [];
+    for (const imageId of inline.images) {
+      let source = p.nodes.find(n => (n.id === imageId || n.data.assetId === imageId) && n.data.url);
+      const asset = p.assets.find(a => a.id === imageId);
+      if (!source && asset && !asset.deletedAt && !asset.archivedAt) source = { id: asset.id, type: 'studio', position: { x: 0, y: 0 }, data: { kind: 'image', label: asset.name, url: asset.url, assetId: asset.id, width: asset.width, height: asset.height } };
+      if (!source || (asset && (asset.deletedAt || asset.archivedAt))) { missingInline.push(imageId); continue; }
+      if (!Object.values(resolved.ports).flat().some(n => n.id === source!.id)) {
+        const role = operationInputs.find(r => r.kind === 'image');
+        if (role) resolved.ports[role.key].push(source);
+      }
+    }
     const roleImages = operationInputs.filter(r => ['image', 'mask'].includes(r.kind)).flatMap(r => resolved.ports[r.key].filter(n => !!n.data.url).map(n => ({ node: n, role: r.key })));
+    if (inline.images.length) roleImages.sort((a, b) => {
+      const rank = (n: StudioNode) => { const i = inline.images.findIndex(id => id === n.id || id === n.data.assetId); return i < 0 ? Number.MAX_SAFE_INTEGER : i; };
+      return rank(a.node) - rank(b.node);
+    });
     const imageNodes = ['generate', 'detail'].includes(node.data.kind) ? roleImages.map(r => r.node) : expandImageSources(p.nodes, directSources);
     if (!imageNodes.length && node.data.url) imageNodes.push(node);
     const sources = [
@@ -996,12 +1031,11 @@ function CanvasWorkspace({
       ) || imageNodes[0];
     const ref = p.assets.find((a) => a.id === refNode?.data.assetId);
     const prompt = [
-      node.data.prompt,
+      inline.text,
       node.data.operation === "angle" && node.data.angle
         ? `${node.data.angle.mode === "subject" ? "主体" : "摄像头"}旋转 ${node.data.angle.rotation}°，倾斜 ${node.data.angle.tilt}°，缩放 ${node.data.angle.zoom}%。`
         : "",
-      ...operationInputs.filter(role => ['text', 'document', 'brand'].includes(role.kind))
-        .flatMap(role => resolved.ports[role.key].filter(n => n.data.prompt).map(n => `${role.label}：\n${n.data.prompt}`)),
+
     ]
       .filter(Boolean)
       .join("\n");
@@ -1016,6 +1050,7 @@ function CanvasWorkspace({
       refNode,
       prompt,
       pendingSources,
+      missingInline,
     };
   };
   const angleNode = (id: string) => {
@@ -1049,12 +1084,14 @@ function CanvasWorkspace({
     const definition = getOperation(operationId);
     const params = normalizeOperationParams(operationId, node.data.params);
     const input = getInputs(node);
+    if (input.missingInline.length) throw new Error("行内引用的图片已不可用，请重新选择。");
     if (input.pendingSources.length) {
       onNotify(
         `请先运行上游节点：${input.pendingSources.map((source) => source.data.label).join("、")}。`,
       );
       return false;
     }
+    if (input.imageNodes.some(n => n.data.assetId && p.assets.some(a => a.id === n.data.assetId && (a.deletedAt || a.archivedAt)))) throw new Error('参考图片已归档或移至回收站，请恢复后再运行。');
     const portErrors = validateNodePorts(node, input.resolved);
     if (node.data.selectionMask) {
       if (input.resolved.ports.mask?.length) portErrors.push('请在接入蒙版和手绘选区中保留一种，避免选区冲突。');
@@ -1353,6 +1390,7 @@ function CanvasWorkspace({
         "请选择已配置的真实模型；图片反推需要支持看图的文本模型。",
       );
     const { prompt, imageNodes, groups } = input;
+    if (input.missingInline.length) throw new Error("行内引用的图片已不可用，请重新选择。");
     if (
       groups.some((group) => expandImageSources(p.nodes, [group]).length === 0)
     )
@@ -1415,6 +1453,7 @@ function CanvasWorkspace({
         params,
         language: node.data.language,
         references: [ ...input.roleImages.map(({ node: n, role }) => ({ url: n.data.url!, name: n.data.label, role })),
+          ...(operationId === 'angle' ? angleBackReference(node.data.angle) : []),
           ...(typeof node.data.selectionMask === 'string' ? [{ url: node.data.selectionMask, name: '手绘选区', role: 'mask' }] : []) ],
         plannerModel: selectCanvasModel(models, 'prompt-reverse'),
         count: node.data.count || Number(params.count || 1),
@@ -1645,14 +1684,17 @@ function CanvasWorkspace({
       ],
       edges: [
         ...fresh.edges,
-        ...outputs.filter(n => n.data.kind !== 'generate').map((n) => ({ id: uid(), source: id, target: n.id, type: 'default' })),
+        ...outputs.filter(n => n.data.kind !== 'generate').map((n) => ({ id: uid(), source: id, sourceHandle: outputHandle(outputKind(node.data)), target: n.id, type: 'default' })),
         ...outputs.filter(n => n.data.kind === 'generate').flatMap(n => imageNodes.filter(image => input.roleImages.some(r => r.node.id === image.id && r.role !== 'mask')).map(image => ({ id: uid(), source: image.id, target: n.id, targetHandle: inputHandle('reference'), type: 'default' }))),
       ],
     };
     projectRef.current = { ...fresh, ...patch };
     onChange(patch);
-    if (!run.workflow && !node.data.sidebarSourceId) setSelectedId(id);
-    onNotify(message);
+    if (!run.workflow && !node.data.sidebarSourceId) {
+      setSelectedId(id);
+      if (visible) requestAnimationFrame(() => requestAnimationFrame(() => { void flow.fitView({ nodes: [{id}, ...outputs.map(n => ({id:n.id}))], padding:0.22, maxZoom:0.95, duration:250 }); }));
+    }
+    onNotify(incomplete || stale ? message : '已生成');
     return !incomplete && !stale;
   };
   const executeTracked = async (id: string, run: CanvasRun) => {
@@ -1745,6 +1787,13 @@ function CanvasWorkspace({
     setGenerationCards([]);
     return ok;
   };
+  const handledAngleRun = useRef<string | null>(null);
+  useEffect(() => {
+    if (!requestedRun || !visible || handledAngleRun.current === requestedRun.id || !project.nodes.some(n=>n.id===requestedRun.nodeId)) return;
+    handledAngleRun.current = requestedRun.id;
+    onRequestedRunHandled?.();
+    void runNode(requestedRun.nodeId);
+  }, [requestedRun?.id, visible, project.nodes]);
   const runNode = async (id: string) => {
     if (activeRun.current) return;
     const run: CanvasRun = {
@@ -1890,7 +1939,7 @@ function CanvasWorkspace({
         (n): n is StudioNode =>
           !!n &&
           n.data.kind === "generate" &&
-          inferOperation(n.data) === "generate",
+          isImageOperation(inferOperation(n.data)),
       );
     if (producers.length !== 1) {
       onNotify("未找到唯一的原生成节点，请把原图连接到图片生成节点后运行。");
@@ -2292,6 +2341,8 @@ function CanvasWorkspace({
       }
       const key = e.key.toLowerCase(),
         command = e.ctrlKey || e.metaKey;
+      if (!command && key === 'h') { setHandTool(true); e.preventDefault(); }
+      if (!command && key === 'v') { setHandTool(false); e.preventDefault(); }
       // Copy/paste must reach the native clipboard events, including image bytes.
       if (command && ["a", "d", "g", "y", "f", "k"].includes(key)) {
         e.preventDefault();
@@ -2579,7 +2630,7 @@ function CanvasWorkspace({
       // React Flow can emit selection and measurement batches before React renders.
       // Keep subsequent batches based on the latest controlled graph.
       projectRef.current = { ...p, nodes };
-      onChange({ nodes });
+      if (nodeDragging.current) setDragNodes(nodes); else onChange({ nodes });
       return;
     }
     history();
@@ -3031,13 +3082,13 @@ function CanvasWorkspace({
   );
   const renderedEdges = useMemo(
     () =>
-      project.edges.map((edge) => ({
+      visibleCanvasEdges(project.nodes, project.edges).map((edge) => ({
         ...edge,
         type: "default",
         interactionWidth: 20,
         style: { ...edge.style, stroke: "#858585", strokeWidth: 1.4 },
       })),
-    [project.edges],
+    [project.edges, project.nodes],
   );
   const size = selected
     ? { ...composerSize, source: composerSize.sourceLabel }
@@ -3064,6 +3115,7 @@ function CanvasWorkspace({
   });
 
   const nodeActions = useNodeActions({
+    collectPrompt: onSavePrompt,
     edit: editNode,
     run: runNode,
     toggleGroup,
@@ -3071,6 +3123,15 @@ function CanvasWorkspace({
     branch: branchNode,
     saveImage: (id) => void saveNodeImage(id),
     regenerate: regenerateResult,
+    focus: focusSidebarNode,
+    reference: (id) => {
+      const node = projectRef.current.nodes.find(n => n.id === id);
+      if (!node?.data.url) return;
+      const atom = { type: 'image' as const, id: node.data.assetId || node.id, label: node.data.label, url: node.data.url };
+      const input = workspaceElement.current?.querySelector<HTMLTextAreaElement>('.cc-composer .inline-input');
+      if (input && !input.closest('[hidden]')) insertInline(input, atom, prompt => changeComposer({ prompt }));
+      else { focusSidebarNode(id); setDraft(current => ({ ...current, prompt: current.prompt + encodePart(atom) })); }
+    },
     savingImages,
     configure: (id) => {
       const p = projectRef.current;
@@ -3107,6 +3168,7 @@ function CanvasWorkspace({
       onPointerDownCapture={(event) => {
         const target = event.target as HTMLElement;
         if (!target.closest(".canvas-context-menu")) setNodeMenu(null);
+        if (!target.closest(".canvas-add-menu,.canvas-tools")) setToolMenu(false);
         const editable = target.closest(
           "input,textarea,select,button,[contenteditable]",
         );
@@ -3238,12 +3300,17 @@ function CanvasWorkspace({
       <div className="canvas-body">
         <nav className="canvas-tools" aria-label="画布工具">
           <button
-            className="active"
-            title="Ctrl 拖动框选，Shift 追加或取消；空格或中键平移"
+            className={!handTool ? "active" : ""}
+            onClick={() => setHandTool(false)}
+            title="选择 · V"
           >
             <MousePointer2 size={20} />
             <span>选择</span>
           </button>
+          <button title="抓手 · H" aria-label="抓手工具" className={handTool ? 'active' : ''} onClick={() => setHandTool(true)}><Hand size={20}/></button>
+          <button title="画布资产" aria-label="画布资产" onClick={() => setNavigatorOpen(v => !v)}><Search size={20}/></button>
+          <button title="画布对话" aria-label="画布对话" onClick={() => { setAssistantOpen(v => !v); setNodeSidebarOpen(false); setInspectorOpen(false); }}><MessageSquare size={20}/></button>
+          <button title="生成历史" aria-label="生成历史" onClick={() => setLogOpen(v => !v)}><ListChecks size={20}/></button>
           <button title="导入图片" onClick={() => fileInput.current?.click()}>
             <ImagePlus size={20} />
             <span>图片</span>
@@ -3260,7 +3327,7 @@ function CanvasWorkspace({
             <span>创建组</span>
           </button>
           <div className="canvas-tool-divider" />
-          <button onClick={() => createNode("generate")}>
+          <button title="图片生成" onClick={() => createNode("generate")}>
             <Sparkles size={20} />
             <span>生成</span>
           </button>
@@ -3279,6 +3346,7 @@ function CanvasWorkspace({
           )}
           <button
             className={toolMenu ? "active" : ""}
+            title="全部功能"
             onClick={() => {
               setPaletteTab("nodes");
               setToolMenu((v) => !v);
@@ -3471,7 +3539,7 @@ function CanvasWorkspace({
                   connection.targetHandle,
                 )
               }
-              onNodeDragStart={() => { history(); setInteracting(true); }}
+              onNodeDragStart={() => { history(); nodeDragging.current = true; setInteracting(true); }}
               onNodeContextMenu={(event, node) => {
                 event.preventDefault();
                 const p = projectRef.current;
@@ -3488,11 +3556,11 @@ function CanvasWorkspace({
                 setToolMenu(false);
                 setNodeMenu({ x: event.clientX, y: event.clientY });
               }}
-              onNodeDragStop={(_, node) => { setInteracting(false); attachToGroup(node); }}
+              onNodeDragStop={(_, node) => { nodeDragging.current = false; setInteracting(false); onChange({ nodes: projectRef.current.nodes }); attachToGroup(node); setDragNodes(null); }}
               onNodeClick={(event, n) => {
                 if (
                   (event.target as HTMLElement).closest(
-                    "button,input,select,textarea",
+                    "button,input,select,textarea,[contenteditable]",
                   )
                 )
                   return;
@@ -3517,7 +3585,7 @@ function CanvasWorkspace({
                   nodes.filter((node) => node.selected).length > 1 ||
                   hasNodeSidebar(n.data)
                 ) {
-                  setNodeSidebarOpen(true);
+                  setNodeSidebarOpen(false);
                   setInspectorOpen(false);
                   setAssistantOpen(false);
                 } else setNodeSidebarOpen(false);
@@ -3577,6 +3645,7 @@ function CanvasWorkspace({
               multiSelectionKeyCode="Shift"
               panActivationKeyCode="Space"
               panOnDrag={[0, 1]}
+              nodesDraggable={!handTool}
               onSelectionEnd={(event) => {
                 const captured = boxSelectionRef.current;
                 boxSelectionRef.current = null;
@@ -3645,6 +3714,7 @@ function CanvasWorkspace({
           <CanvasComposer
             anchorId={selectionCount === 1 ? selected?.id : undefined}
             visible={selectionCount > 0 || project.nodes.length === 0}
+            promptTemplates={promptTemplates}
             operation={activeOperation}
             value={composerValue}
             refs={composerRefs}
@@ -3942,6 +4012,7 @@ function CanvasWorkspace({
               }}
               onHistory={history}
               onSavePrompt={saveSidebarPrompt}
+              onCollectPrompt={onSavePrompt}
               onCreate={createSidebarTask}
               onRun={() => {
                 if (sidebarNode) void runNode(sidebarNode.id);

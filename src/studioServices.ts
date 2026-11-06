@@ -1,6 +1,7 @@
 import type { ModelConfig, Project } from './types';
 import { prepareModelImages } from './modelReferences';
 import { projectFolders } from './projectResources';
+import { readLocalFile } from './localLibrary';
 export const MAX_SKILL = { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' };
 export async function prepareSkillProject(project: Project): Promise<Project> {
   const assets = [];
@@ -9,7 +10,14 @@ export async function prepareSkillProject(project: Project): Promise<Project> {
       const [url] = await prepareModelImages([asset], new AbortController().signal); assets.push({ ...asset, url });
     } else assets.push(asset);
   }
-  return { ...project, assets };
+  const prepareDocuments = async (documents: Project['documents'] = []) => Promise.all(documents.map(async document => {
+    if (!document.storageKey) return document;
+    const blob = await readLocalFile(document.storageKey);
+    if (!blob) return document;
+    const sourceData = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); });
+    return { ...document, sourceData };
+  }));
+  return { ...project, assets, documents: await prepareDocuments(project.documents), brandDocuments: await prepareDocuments(project.brandDocuments), researchDocuments: await prepareDocuments(project.researchDocuments) };
 }
 export async function studioCall<T = any>(action: string, input?: unknown): Promise<T> {
   const bridge = window.studioDesktop?.services;
@@ -19,13 +27,9 @@ export async function studioCall<T = any>(action: string, input?: unknown): Prom
   return result.data as T;
 }
 export async function startMaxProject(project: Project, models: ModelConfig[], prompt: string) {
-  const settings = await studioCall('settings.get');
-  const text = models.find(m => m.id === settings.analysisModelId) || models.find(m => m.id === project.activeChatModelId && m.category !== 'image') || models.find(m => m.category !== 'image' && !m.capabilities.includes('image') && m.status !== 'demo');
-  const image = models.find(m => m.id === settings.imageModelId) || models.find(m => m.id === project.generationModelId) || models.find(m => m.category === 'image' || m.capabilities.includes('image'));
-  if (!text) throw new Error('请先配置主分析模型');
-  return studioCall('runs.start', { project: await prepareSkillProject(project), models, prompt, settings: { ...settings, analysisModelId: text.id, visionModelId: settings.visionModelId || (text.capabilities.includes('vision') ? text.id : models.find(m => m.capabilities.includes('vision'))?.id), imageModelId: image?.id } });
+  return studioCall('coordinator.start', { project: await prepareSkillProject(project), models, prompt });
 }
-export async function requestPreparedChat(model: ModelConfig, project: Project, models: ModelConfig[], prompt: string, references: Project['assets'], documents: Project['documents'], history: any[], signal: AbortSignal, onProgress: (label: string) => void, userRequest = prompt, mode = 'chat') {
+export async function requestPreparedChat(model: ModelConfig, project: Project, models: ModelConfig[], prompt: string, references: Project['assets'], documents: Project['documents'], history: any[], signal: AbortSignal, onProgress: (label: string) => void, userRequest = prompt, mode = 'chat', skillBindings?: { id: string; version: string }[]) {
   const requestId = crypto.randomUUID(), started = performance.now();
   const unsubscribe = window.studioDesktop?.services?.onEvent(event => { if (event.id === requestId && event.label) onProgress(event.label); });
   const cancel = () => { void studioCall('chat.cancel', { id: requestId }); };
@@ -34,7 +38,7 @@ export async function requestPreparedChat(model: ModelConfig, project: Project, 
     const source: string[] = [];
     for (let i = 0; i < references.length; i += 16) source.push(...await prepareModelImages(references.slice(i, i + 16), signal));
     signal.throwIfAborted();
-    const data = await studioCall('chat', { id: requestId, model, models, prompt, userRequest, mode, folders: projectFolders(project), images: references.map((image, i) => ({ name: image.name, source: source[i] })), documents, history, skillBinding: project.skillBinding });
+    const data = await studioCall('chat', { id: requestId, model, models, prompt, userRequest, mode, folders: projectFolders(project), images: references.map((image, i) => ({ name: image.name, source: source[i] })), documents, history, skillBinding: project.skillBinding, skillBindings });
     signal.throwIfAborted();
     return { action: 'chat' as const, assets: [], delivery: 'complete' as const, text: data.text, awaitingInput: !!data.awaitingInput, latencyMs: performance.now() - started };
   } catch (e) { return { action: 'chat' as const, assets: [], delivery: 'failed' as const, text: signal.aborted ? '已停止，阅读记录已保留。' : (e as Error).message, latencyMs: performance.now() - started }; }

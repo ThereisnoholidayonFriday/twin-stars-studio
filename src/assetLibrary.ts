@@ -128,6 +128,7 @@ export function saveSharedAssetVersion(state: StudioState, sourceId: string, edi
   const source = state.sharedAssets?.find(a => a.id === sourceId && isActiveItem(a));
   if (!source || (state.sharedAssets || []).some(a => a.id === edited.id)) return state;
   const version: SharedAsset = { ...edited, parentId: source.id, version: source.version + 1,
+    folderId: source.folderId, categoryId: source.categoryId,
     archivedAt: undefined, deletedAt: undefined,
     sourceProjectId: source.sourceProjectId, sourceProjectName: source.sourceProjectName,
     sourceAssetId: source.sourceAssetId, layers: edited.layers ? structuredClone(edited.layers) : undefined };

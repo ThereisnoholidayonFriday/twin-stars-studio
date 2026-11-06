@@ -24,7 +24,7 @@ export function parseDetailPlan(text: string, count: number) {
   let value: unknown;
   try { value = JSON.parse(clean); } catch { throw new Error('详情策划未返回有效 JSON，已保留原文供检查；没有开始生图。'); }
   const pages = (value as { pages?: unknown })?.pages;
-  if (!Array.isArray(pages) || pages.length !== count || pages.some(p => !p || typeof p.title !== 'string' || !p.title.trim() || typeof p.prompt !== 'string' || !p.prompt.trim() || p.prompt.length > 30000))
+  if (!Array.isArray(pages) || pages.length !== count || pages.some(p => !p || typeof p.title !== 'string' || !p.title.trim() || typeof p.prompt !== 'string' || !p.prompt.trim()))
     throw new Error(`详情策划必须包含 ${count} 屏完整标题和提示词，没有开始生图。`);
   return pages as { title: string; prompt: string }[];
 }

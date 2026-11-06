@@ -1,3 +1,4 @@
+import { normalizeProject, projectSupports } from './projectCanvases';
 import { isActiveItem } from "./lifecycle";
 import type { Project, StudioState } from "./types";
 import { now, uid } from "./utils";
@@ -5,8 +6,8 @@ import { now, uid } from "./utils";
 export type ProjectMode = "workbench" | "canvas";
 
 export const projectModeNames: Record<ProjectMode, string> = {
-  workbench: "设计工作台",
-  canvas: "无限画布",
+  workbench: "ChatStars",
+  canvas: "Infinite Canvas",
 };
 
 /** Legacy projects receive a deterministic mode; a view never changes ownership. */
@@ -37,7 +38,7 @@ export function activeModeProject(state: StudioState): Project | undefined {
     (p) =>
       isActiveItem(p) &&
       p.id === state.activeProjectId &&
-      resolveProjectMode(p) === mode,
+      projectSupports(p, mode),
   );
 }
 
@@ -47,16 +48,16 @@ export function activateProjectMode(
 ): StudioState {
   const current = activeModeProject(state);
   const remembered = { ...state.lastProjectByMode };
-  if (current) remembered[resolveProjectMode(current)] = current.id;
+  if (current) remembered[currentProjectMode(state)] = current.id;
   const project =
     state.projects.find(
       (p) =>
         isActiveItem(p) &&
-        p.id === remembered[mode] &&
-        resolveProjectMode(p) === mode,
+        p.id === (current && projectSupports(current, mode) ? current.id : remembered[mode]) &&
+        projectSupports(p, mode),
     ) ??
     state.projects.find(
-      (p) => isActiveItem(p) && resolveProjectMode(p) === mode,
+      (p) => isActiveItem(p) && projectSupports(p, mode),
     );
   if (project) remembered[mode] = project.id;
   else delete remembered[mode];
@@ -84,7 +85,7 @@ export function openModeProject(
     view: mode,
     lastProjectByMode: {
       ...state.lastProjectByMode,
-      ...(current ? { [resolveProjectMode(current)]: current.id } : {}),
+      ...(current ? { [currentProjectMode(state)]: current.id } : {}),
       [mode]: project.id,
     },
   };
@@ -93,10 +94,7 @@ export function openModeProject(
 export function normalizeProjectModes(state: StudioState): StudioState {
   const normalized = {
     ...state,
-    projects: state.projects.map((p) => ({
-      ...p,
-      mode: resolveProjectMode(p),
-    })),
+    projects: state.projects.map((p) => normalizeProject({ ...p, mode: resolveProjectMode(p) })),
   };
   const mode = currentProjectMode(normalized);
   const active = activeModeProject(normalized);
@@ -124,6 +122,7 @@ export function createProjectCopy(
   const id = options.idFactory ?? uid;
   const timestamp = options.timestamp ?? now();
   const copy = structuredClone(source);
+  delete copy.canvases; delete copy.activeCanvasId; delete copy.projectSchema; delete copy.kind;
   delete copy.maxWorkflow;
   delete copy.skillRunId;
   if (mode === "canvas") delete copy.skillBinding;

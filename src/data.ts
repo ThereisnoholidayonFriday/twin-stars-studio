@@ -62,13 +62,13 @@ export function makeProject(
       category === "set"
         ? "完整商业视觉 · Twin Stars Max"
         : category === "fine"
-          ? "精细制作 · 保留每一处细节"
-          : "快速出图 · 从一个灵感开始",
+          ? "ChatStars · 自由对话与生图"
+          : "Infinite Canvas · 自由创作",
     category,
     ...(!demo && category === 'set' ? { skillBinding: { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' } } : {}),
     updatedAt: now(),
     cover: demo ? "/images/chair.jpg" : "",
-    platform: demo ? "天猫" : "亚马逊",
+    platform: demo ? "天猫" : "",
     brand: demo ? "LOOM" : "",
     language: "简体中文",
     grade: "A",

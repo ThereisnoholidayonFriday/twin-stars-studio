@@ -16,7 +16,10 @@ it('reads the final part of long files, preserves unsupported coverage, and inva
   await fs.writeFile(path.join(input, 'unknown.bin'), Buffer.from([0, 255, 0]));
   const calls = [];
   const analyze = async f => { calls.push(f); return f.text; };
-  const first = await service.analyze(linked.id, 'reader', analyze);
+  const progress = [];
+  const first = await service.analyze(linked.id, 'reader', analyze, undefined, (_label, value) => progress.push(value));
+  expect(progress[0]).toMatchObject({ completed: 0, total: 6, file: 'long.txt', cached: false });
+  expect(progress.at(-1)).toMatchObject({ completed: 6, total: 6, completedFiles: 1 });
   expect(first.notes.at(-1).note).toContain('TAIL-FACT-830');
   expect(first.complete).toBe(false);
   expect(first.coverage.find(f => f.file === 'unknown.bin').warnings).toContain('暂不支持此格式');
@@ -24,6 +27,11 @@ it('reads the final part of long files, preserves unsupported coverage, and inva
   await fs.writeFile(path.join(input, 'long.txt'), 'CHANGED-FACT');
   const changed = await service.analyze(linked.id, 'reader', analyze);
   expect(changed.notes[0].note).toBe('CHANGED-FACT'); expect(calls.length).toBe(count + 1);
+  const stat=await fs.stat(path.join(input,'long.txt'));
+  await fs.writeFile(path.join(input,'long.txt'),'UPDATED-FACT');
+  await fs.utimes(path.join(input,'long.txt'),stat.atime,stat.mtime);
+  const sameMetadata=await service.analyze(linked.id,'reader',analyze);
+  expect(sameMetadata.notes[0].note).toBe('UPDATED-FACT');
 });
 it('retains all Office embedded images beyond one hundred', async () => {
   const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#eee' } }).png().toBuffer();

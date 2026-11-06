@@ -1,3 +1,4 @@
+import { isInlineParts } from './inlineContent';
 import { validProjectMemory } from "./projectMemory";
 import type { Asset, DocumentAsset, Project, StudioState } from "./types";
 export const uid = (prefix = "id") => `${prefix}-${crypto.randomUUID()}`;
@@ -426,13 +427,15 @@ export function validateImportedProject(data: unknown): Project {
   }
   const nodeIds = new Set(p.nodes.map((n) => n.id));
   if (p.memory !== undefined && !validProjectMemory(p.memory)) fail();
+  if (p.composerDraft !== undefined && !isInlineParts(p.composerDraft)) fail();
   if (p.canvasChat !== undefined) {
     if (!Array.isArray(p.canvasChat) || p.canvasChat.length > 10000) fail();
     uniqueIds(p.canvasChat);
     for (const message of p.canvasChat) {
+      if (message.inlineParts !== undefined && !isInlineParts(message.inlineParts)) fail();
       if (
         !oneOf(message.role, ["user", "assistant"]) ||
-        !str(message.content, 20000) ||
+        typeof message.content !== "string" ||
         !str(message.time, 100) ||
         !validSources(message.sourceRecords) ||
         (message.nodeIds !== undefined &&
@@ -470,7 +473,7 @@ export function validateImportedProject(data: unknown): Project {
     )
       fail();
     if (node.data.url !== undefined) resource(node.data.url);
-    if (node.data.prompt !== undefined && !str(node.data.prompt)) fail();
+    if (node.data.prompt !== undefined && typeof node.data.prompt !== "string") fail();
     if (node.data.operation !== undefined && !str(node.data.operation, 100))
       fail();
     if (
@@ -511,9 +514,16 @@ export function validateImportedProject(data: unknown): Project {
         !oneOf(angle.mode, ["subject", "camera"]) ||
         !finite(angle.rotation, -180, 180) ||
         !finite(angle.tilt, -60, 60) ||
-        !finite(angle.zoom, 50, 200)
+        !finite(angle.zoom, 50, 200) ||
+        (angle.framing !== undefined && !oneOf(angle.framing, ["original", "close", "medium", "wide"])) ||
+        (angle.lockPose !== undefined && typeof angle.lockPose !== "boolean")
       )
         fail();
+      if (angle.backReference !== undefined) {
+        const back = angle.backReference;
+        if (!record(back) || !str(back.name, 1000)) fail();
+        resource(back.url);
+      }
     }
     if (
       node.style &&
@@ -557,8 +567,9 @@ export function validateImportedProject(data: unknown): Project {
       fail();
   for (const msg of p.messages)
     if (
+      (msg.inlineParts !== undefined && !isInlineParts(msg.inlineParts)) ||
       !str(msg.role, 200) ||
-      !str(msg.text) ||
+      typeof msg.text !== "string" ||
       !str(msg.time, 200) ||
       !validSources(msg.sourceRecords) ||
       (msg.modelId !== undefined && !str(msg.modelId, 200)) ||
@@ -595,6 +606,26 @@ export function validateImportedProject(data: unknown): Project {
       (doc.relativePath !== undefined && !relativePath(doc.relativePath))
     )
       fail();
+  if (p.canvases !== undefined) {
+    if (!Array.isArray(p.canvases) || !p.canvases.length || p.canvases.length > 1000) fail();
+    uniqueIds(p.canvases);
+    if (p.projectSchema !== 2 || !oneOf(p.kind, ['chat', 'decision', 'canvas'])) fail();
+    const rootId = p.canvases[0].id;
+    for (const [i, canvas] of p.canvases.entries()) {
+      if (!str(canvas.name, 200) || (i === 0 ? canvas.parentId !== undefined : canvas.parentId !== rootId)) fail();
+      validateImportedProject({ format: 'twin-stars-project', version: 1, project: { ...p, canvases: undefined, conversations: undefined, activeConversationId: undefined, nodes: canvas.nodes, edges: canvas.edges, viewport: canvas.viewport, canvasChat: canvas.canvasChat, composerDraft: canvas.composerDraft, canvasDraft: canvas.canvasDraft } });
+    }
+    if (p.activeCanvasId && !p.canvases.some(c => c.id === p.activeCanvasId)) fail();
+  }
+  if (p.conversations !== undefined) {
+    if (!Array.isArray(p.conversations) || p.conversations.length > 1000) fail();
+    uniqueIds(p.conversations);
+    for (const chat of p.conversations) {
+      if (!str(chat.name, 120) || !chat.name.trim() || chat.id === `${p.id}-chat` || (chat.archivedAt !== undefined && !str(chat.archivedAt, 100))) fail();
+      validateImportedProject({format:'twin-stars-project',version:1,project:{...p,canvases:undefined,conversations:undefined,activeConversationId:undefined,messages:chat.messages,composerDraft:chat.composerDraft}});
+    }
+  }
+  if (p.activeConversationId !== undefined && p.activeConversationId !== `${p.id}-chat` && !p.conversations?.some(c=>c.id===p.activeConversationId&&!c.archivedAt)) fail();
   const documents = (p.documents || []).map(portableDocument);
   const brandDocuments = p.brandDocuments?.map(portableDocument);
   const researchDocuments = p.researchDocuments?.map(portableDocument);
@@ -626,11 +657,15 @@ export function validateImportedProject(data: unknown): Project {
     linkedFolders: undefined,
     folderMemories: undefined,
     id: uid("project"),
+    activeConversationId: p.conversations?.some(c=>c.id===p.activeConversationId) ? p.activeConversationId : undefined,
+    brandProfileId: undefined,
     archivedAt: undefined,
     deletedAt: undefined,
     autoRunPaused: true,
     // Imported project files cannot authorize automatic paid execution.
     maxWorkflow: undefined,
+    skillRunId: undefined,
+    skillBinding: undefined,
     documents,
     ...(brandDocuments ? { brandDocuments } : {}),
     ...(researchDocuments ? { researchDocuments } : {}),
@@ -643,6 +678,7 @@ export function recoverState(state: StudioState): StudioState {
     ...state,
     projects: state.projects.map((p) => ({
       ...p,
+      conversations: p.conversations?.map(chat => ({...chat,messages:chat.messages.map(message => message.delivery === 'pending' ? {...message,delivery:'failed' as const,errorDetail:'软件已重启，上次请求已中断。'} : message)})),
       messages: p.messages.map((message) =>
         message.delivery === "pending"
           ? {

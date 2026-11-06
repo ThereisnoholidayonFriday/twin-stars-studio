@@ -43,7 +43,7 @@ it("captures selected nodes and upstream image bytes without selecting upstream 
   const s = snapshot();
   expect(s.selectedIds).toEqual(["gen"]);
   expect(s.nodes.map((n) => n.id)).toEqual(["gen", "image"]);
-  expect(() => captureCanvasChat(project(), [])).toThrow("引用");
+  expect(captureCanvasChat(project(), []).nodes).toEqual([]);
 });
 it("expands group references and rejects too many images instead of silently dropping them", () => {
   const p = project();

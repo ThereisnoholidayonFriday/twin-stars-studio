@@ -2,13 +2,21 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const crypto = require('node:crypto');
 const { atomic, read, id, hash } = require('./service-storage.cjs');
-function createStudioServices({ profile, folders, web, credentials, notify, dialog, window, shell }) {
+function createStudioServices({ profile, folders, web, credentials, notify, dialog, window, shell, runnerFactory }) {
   const registry = require('./skill-registry.cjs').createSkillRegistry(profile);
   const materials = require('./material-service.cjs').createMaterialService(profile, folders, notify);
   const controller = require('./max-controller.cjs').createMaxController(profile);
-  const models = require('./studio-models.cjs').createStudioModels(credentials);
+  const ledger = require('./call-ledger.cjs').createCallLedger(profile);
+  const memory = require('./agent-memory.cjs').createAgentMemory(profile);
+  const models = require('./studio-models.cjs').createStudioModels(credentials, undefined, ledger);
   const lovart = require('./lovart-adapter.cjs').createLovartAdapter(profile, credentials);
-  const runner = require('./skill-runner.cjs').createSkillRunner({ profile, controller, materials, models, web, registry, lovart, notify });
+  const trackedLovart = { ...lovart,
+    generate: (input, trace) => ledger.run({ modelId: 'lovart' }, 'image', trace, () => lovart.generate(input)),
+    query: (taskId, trace) => ledger.run({ modelId: 'lovart' }, 'query', trace, () => lovart.query(taskId)),
+  };
+  const runner = (runnerFactory || require('./skill-runner.cjs').createSkillRunner)({ profile, controller, materials, models, web, registry, lovart: trackedLovart, memory, notify });
+  const deliveryPackages = require('./delivery-package.cjs').createDeliveryPackage(controller);
+  const diagnostics = require('./capability-audit.cjs').createCapabilityAudit({ profile, registry, credentials });
   const settingsPath = path.join(profile, 'assistant-settings.json'), chats = new Map();
   async function settings() { return read(settingsPath, { analysisModelId: '', visionModelId: '', imageModelId: '', webMode: 'auto' }); }
   async function chat(input) {
@@ -61,12 +69,13 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
         }
       }
       let skill = '', skillIncomplete = false;
-      if (input.skillBinding && input.skillBinding.id !== 'twin-stars-agent-max') {
-        const packageInfo = await registry.content(input.skillBinding);
+      const bindings = input.skillBindings?.length ? input.skillBindings : input.skillBinding ? [input.skillBinding] : [];
+      for (const binding of bindings.filter(item => item.id !== 'twin-stars-agent-max')) {
+        const packageInfo = await registry.content(binding);
         if (packageInfo.status === 'missing') throw new Error('技能引用缺失：' + packageInfo.missing.join('、'));
-        skill = '\n用户明确启用的技能（当前用户请求优先，脚本与未注册工具不可执行）：\n' + packageInfo.documents.map(d => `[${d.path}]\n${d.content}`).join('\n');
+        skill += '\n用户明确启用的技能（当前用户请求优先，脚本与未注册工具不可执行）：\n' + packageInfo.documents.map(d => `[${d.path}]\n${d.content}`).join('\n');
         if (packageInfo.status === 'partial') problems.push('技能包含尚未适配的脚本或工具，仅执行现有工具支持的部分');
-        skillIncomplete = packageInfo.status === 'partial';
+        skillIncomplete ||= packageInfo.status === 'partial';
       }
       progress('整理全部已完成资料并回答');
       const context = await models.summarize(main, notes, abort.signal);
@@ -89,7 +98,21 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
         await atomic(settingsPath, value); return value;
       }
       case 'skills.list': return registry.list();
+      case 'diagnostics.check': return diagnostics.check(input);
+      case 'diagnostics.latest': return diagnostics.latest(input);
+      case 'diagnostics.recovery': return read(path.join(profile, 'diagnostics', 'run-recovery.json'));
+      case 'runtime.status': return runner.health?.() || { mode: 'in_process', state: 'running' };
+      case 'runs.usage': return ledger.list(id(input.id));
+      case 'memory.query': return memory.query(input);
+      case 'memory.record': return memory.record(input);
+      case 'memory.invalidate': return memory.invalidate(input);
+      case 'skills.categories': return registry.categories();
+      case 'skills.category.save': return registry.saveCategory(input);
+      case 'skills.category.remove': return registry.removeCategory(input);
+      case 'skills.categorize': return registry.categorize(input);
+      case 'skills.remove': return registry.remove(input);
       case 'skills.content': return registry.content(input, true);
+      case 'skills.contentForRun': return registry.content(input);
       case 'skills.enable': await registry.enable(input, input.enabled); return true;
       case 'skills.check': return registry.checkVersions(input);
       case 'skills.import': {
@@ -103,24 +126,50 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
       case 'chat': return chat(input);
       case 'chat.cancel': chats.get(input.id)?.abort(); return true;
       case 'runs.start': return runner.start({ ...input, settings: { ...await settings(), ...input.settings } });
+      case 'coordinator.start': {
+        input = { ...input, project: await require('./project-inputs.cjs').linkProjectInputs(input.project, input.prompt, folders) };
+        const assigned = require('./project-coordinator.cjs').assignCoordinator(input.project, input.models, await settings());
+        return runner.start({ ...input, ...assigned, coordinator: true });
+      }
+      case 'coordinator.current': return runner.forProject(input.projectId);
+      case 'coordinator.refresh': {
+        input = { ...input, project: await require('./project-inputs.cjs').linkProjectInputs(input.project, '', folders) };
+        const assigned = require('./project-coordinator.cjs').assignCoordinator(input.project, input.models, await settings());
+        return runner.refreshInputs(input.id, input.project, assigned.models, assigned.settings);
+      }
       case 'runs.get': return runner.get(input.id);
+      case 'runs.events': return runner.events(input.id, input.after, input.limit);
       case 'runs.confirm': return runner.confirm(input.id, input);
       case 'runs.pause': return runner.pause(input.id);
       case 'runs.cancel': return runner.cancel(input.id);
       case 'runs.resume': return runner.resume(input.id);
-      case 'runs.control': return runner.control(input.id, input.action, input.value);
+      case 'runs.control':
+        if (input.action === 'resolve-unknown' && ledger.hasActiveRun(input.id)) throw new Error('主进程仍在等待原请求，尚不能确认未生成结果');
+        return runner.control(input.id, input.action, input.value);
       case 'runs.refresh': return runner.refreshInputs(input.id, input.project, input.models, await settings());
       case 'runs.source': {
         const chosen = await dialog.showOpenDialog(window, { title: '选择已准备的真实分层清单 layers.json', properties: ['openFile'], filters: [{ name: '分层清单', extensions: ['json'] }] });
         return chosen.canceled ? runner.get(input.id) : runner.sourceDelivery(input.id, input.assetId, chosen.filePaths[0], input.maxCalls || 0);
       }
-      case 'runs.image': return runner.image(input.id, input.assetId);
+      case 'runs.image': return runner.image(input.id, input.assetId, input.attemptId);
+      case 'runs.export': {
+        await deliveryPackages.inspect(input.id, input.version);
+        const chosen = await dialog.showOpenDialog(window, { title: '保存交付包到文件夹', properties: ['openDirectory', 'createDirectory'] });
+        if (chosen.canceled) return { cancelled: true };
+        return deliveryPackages.exportTo(input.id, chosen.filePaths[0], input.version);
+      }
+      case 'runs.open-delivery': {
+        const result = await deliveryPackages.inspect(input.id, input.version);
+        const error = await shell.openPath(result.directory);
+        if (error) throw new Error(error);
+        return { opened: true };
+      }
       case 'runs.open': await shell.openPath(runner.root(input.id)); return runner.get(input.id);
       case 'lovart.status': return lovart.status();
       case 'lovart.configure': return lovart.configure(input);
       default: throw new Error('未注册的软件工具');
     }
   }
-  return { call, materials, runner, recover: () => runner.recover() };
+  return { call, materials, runner, recover: () => runner.recover(), close: () => runner.close?.() || runner.shutdown() };
 }
 module.exports = { createStudioServices };

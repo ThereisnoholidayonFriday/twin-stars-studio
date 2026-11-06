@@ -8,6 +8,7 @@
 - https://gpt-best.apifox.cn/api-420361517
 
 OpenAI 兼容协议、api.apilio.ai 主机及 Banana/Gemini 图片模型默认启用适配，也可在图片服务适配中明确选择 Apilio。
+额度错误优先按服务商错误码识别：即使 HTTP 状态为 403，`insufficient_user_quota` 也显示账户额度不足，`insufficient_token_quota` 显示密钥额度不足；保留脱敏诊断且不自动重提。真正的权限拒绝仍显示权限提示。
 发送一次 JSON POST /v1/images/generations?async=true：model、prompt、aspect_ratio、image_size、response_format=b64_json；有参考图时加入 image 数组，按原顺序传入已验证的 base64 图片。
 不向该接口发送通用像素 size、multipart image[] 或多图 n。
 Banana 2.1 的三种清晰度分别使用 gemini-nano-banana-2.1、gemini-nano-banana-2.1-2k、gemini-nano-banana-2.1-4k，不覆盖保存的成员配置。其他模型 ID 不自动改写。原生 Gemini 协议保留原有调用方式。

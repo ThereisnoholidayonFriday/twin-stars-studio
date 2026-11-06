@@ -28,9 +28,12 @@ import {
 } from "./LifecycleControls";
 import "./LibraryHub.css";
 import RenameProjectDialog from "./RenameProjectDialog";
+import PromptLibrary from "./PromptLibrary";
+import AssetOrganization from "./AssetOrganization";
+import { assetFolderPath, folderContains } from "../assetOrganization";
 const ImageEditor = lazy(() => import("./ImageEditor"));
 
-export type LibrarySection = "projects" | "shared";
+export type LibrarySection = "projects" | "shared" | "prompts";
 export default function LibraryHub({
   state,
   section,
@@ -61,6 +64,9 @@ export default function LibraryHub({
   const [status, setStatus] = useState<ItemStatus>("active");
   const [limit, setLimit] = useState(60);
   const [importing, setImporting] = useState(false);
+  const [folder, setFolder] = useState('');
+  const [category, setCategory] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedAsset, setSelectedAsset] = useState<SharedAsset | null>(null);
   const [targetId, setTargetId] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -74,11 +80,14 @@ export default function LibraryHub({
   const assets = shared.filter(
     (a) =>
       itemStatus(a) === status &&
+      (!folder || (folder === '__none' ? !state.assetFolders?.some(f => f.id === a.folderId) : folderContains(state, folder, a.folderId))) &&
+      (!category || (category === '__none' ? !state.assetCategories?.some(c => c.id === a.categoryId) : a.categoryId === category)) &&
       a.name.toLowerCase().includes(query.toLowerCase()),
   );
   useEffect(() => {
     setLimit(60);
-  }, [query, status, section]);
+    setSelectedIds([]);
+  }, [query, status, section, folder, category]);
   useEffect(() => {
     if (selectedAsset) dialog.current?.showModal();
     else dialog.current?.close();
@@ -119,7 +128,7 @@ export default function LibraryHub({
         errors.push(`${file.name}：${(error as Error).message}`);
       }
     }
-    if (imported.length) onUpdate((s) => addSharedAssets(s, imported));
+    if (imported.length) onUpdate((s) => addSharedAssets(s, imported.map(a => ({...a, folderId: s.assetFolders?.some(f => f.id === folder) ? folder : undefined, categoryId: s.assetCategories?.some(c => c.id === category) ? category : undefined}))));
     onNotify(`已导入 ${imported.length} 张公共资产。${errors.join("；")}`);
     setImporting(false);
   };
@@ -147,8 +156,9 @@ export default function LibraryHub({
           <Images size={17} />
           资产库<span>{shared.filter(isActiveItem).length} 张</span>
         </button>
+        <button className={section === "prompts" ? "active" : ""} onClick={() => onSection("prompts")}><Search size={17}/>提示词库<span>模板与收藏</span></button>
       </nav>
-      {section === "projects" && selectedProject ? (
+      {section === "prompts" ? <PromptLibrary state={state} onUpdate={onUpdate} onNotify={onNotify}/> : section === "projects" && selectedProject ? (
         <>
           <div className="library-breadcrumb">
             <button className="button secondary" onClick={() => onProject("")}>
@@ -249,9 +259,12 @@ export default function LibraryHub({
                 value={status}
                 onChange={setStatus}
               />
+              <AssetOrganization state={state} folder={folder} category={category} onFolder={setFolder} onCategory={setCategory} selected={selectedIds.filter(id => assets.some(a => a.id === id && !a.deletedAt))} onClear={() => setSelectedIds([])} onUpdate={onUpdate} onNotify={onNotify}/>
+              {status !== 'deleted' && assets.length > 0 && <label className="asset-select-all"><input type="checkbox" checked={assets.every(a => selectedIds.includes(a.id))} onChange={e => setSelectedIds(e.target.checked ? assets.map(a => a.id) : [])}/>选择当前筛选结果（{assets.length} 张）</label>}
               <div className="asset-library-grid">
                 {assets.slice(0, limit).map((a) => (
                   <article className="asset-library-card" key={a.id}>
+                    {status !== 'deleted' && <label className="asset-library-select"><input aria-label={`选择资产 ${a.name}`} type="checkbox" checked={selectedIds.includes(a.id)} onChange={e => setSelectedIds(ids => e.target.checked ? [...ids, a.id] : ids.filter(id => id !== a.id))}/></label>}
                     <button
                       className="asset-library-image"
                       disabled={status !== "active"}
@@ -267,6 +280,7 @@ export default function LibraryHub({
                     </button>
                     <div>
                       <h3 title="双击重命名资产" onDoubleClick={() => { if (status !== "deleted") setRenaming(a); }}>{a.name}</h3>
+                      <p className="asset-library-location" title={assetFolderPath(state, a.folderId)}>{assetFolderPath(state, a.folderId)} · {state.assetCategories?.find(c => c.id === a.categoryId)?.name || '未分类'}</p>
                       <p>
                         {a.width} × {a.height}
                       </p>

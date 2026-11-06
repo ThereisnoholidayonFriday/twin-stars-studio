@@ -1,0 +1,12 @@
+.image-result-card { width:100%; overflow:hidden; border-radius:12px; background:var(--panel,#fff); border:1px solid var(--border,#e1e3e9); }
+.image-result-card .image-result-preview { display:block!important; width:100%!important; height:auto!important; padding:0!important; border:0!important; border-radius:0!important; background:transparent!important; }
+.image-result-card .image-result-preview img { display:block; width:100%!important; height:auto!important; max-height:620px; object-fit:contain!important; border-radius:0!important; }
+.image-result-card .image-result-actions { display:flex; align-items:center; justify-content:center; gap:12px; padding:9px; line-height:1; }
+.image-result-card .image-result-actions button { display:grid!important; place-items:center; width:36px!important; height:32px!important; padding:0!important; color:var(--text,#445062); background:transparent; border:0!important; border-radius:7px; }
+.image-result-actions button:hover { background:#7d8ca51c; }.image-result-actions button:focus-visible { outline:2px solid #519aff; }.image-result-actions button:disabled { opacity:.4; }
+.studio-picture .image-result-card { background:var(--canvas-surface); border:0; }
+.studio-picture .image-result-actions button { color:var(--canvas-text); }
+.wb-chat-gallery > div,.wb-project-images > div { display:grid!important; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))!important; gap:16px!important; }
+.wb-chat-gallery article,.wb-project-images article { width:100%!important; max-width:600px; border:0!important; background:transparent!important; }
+.wb-chat-gallery { width:min(100%,600px)!important; }
+.studio-shell.apple-ui .studio-picture { width:420px; }

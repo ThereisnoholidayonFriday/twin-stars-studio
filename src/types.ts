@@ -14,6 +14,7 @@ export type Asset = {
   archivedAt?: string;
   deletedAt?: string;
   generatedByModelId?: string;
+  generationSettings?: import("./workbenchImageSettings").WorkbenchImageSettings;
   referenceAssetIds?: string[];
   id: string;
   name: string;
@@ -29,6 +30,8 @@ export type Asset = {
   createdAt: string;
 };
 export type SharedAsset = Asset & {
+  folderId?: string;
+  categoryId?: string;
   sourceProjectId?: string;
   sourceProjectName?: string;
   sourceAssetId?: string;
@@ -55,6 +58,9 @@ export type AngleSettings = {
   rotation: number;
   tilt: number;
   zoom: number;
+  framing?: 'close' | 'medium' | 'wide' | 'original';
+  lockPose?: boolean;
+  backReference?: { url: string; name: string };
 };
 export type Task = {
   inputAssetId?: string;
@@ -70,6 +76,7 @@ export type Task = {
   error?: string;
 };
 export type Message = {
+  inlineParts?: import('./inlineContent').InlinePart[];
   sourceRecords?: import("./projectResources").ResourceSource[];
   callDetails?: string;
   requestPrompt?: string;
@@ -143,6 +150,16 @@ export type CanvasNodeData = {
   [key: string]: unknown;
 };
 export type Project = {
+  projectSchema?: 2;
+  kind?: 'chat' | 'decision' | 'canvas';
+  canvases?: ProjectCanvas[];
+  activeCanvasId?: string;
+  conversations?: ProjectConversation[];
+  activeConversationId?: string;
+  brandProfileId?: string;
+  composerDraft?: import('./inlineContent').InlinePart[];
+  canvasDraft?: { operation: import('./canvasOperations').OperationId; value: import('./components/CanvasComposer').CanvasComposerValue; referenceIds: string[] | null; attachmentIds: string[] };
+  coordinator?: import('./projectCoordinator').CoordinatorConfig;
   skillBinding?: { id: string; version: string };
   skillRunId?: string;
   memory?: import("./projectMemory").ProjectMemory;
@@ -206,6 +223,30 @@ export type Project = {
   defaultWidth: number;
   defaultHeight: number;
 };
+export type ProjectCanvas = {
+  id: string;
+  name: string;
+  parentId?: string;
+  nodes: Project['nodes'];
+  edges: Project['edges'];
+  viewport?: Project['viewport'];
+  canvasChat?: Project['canvasChat'];
+  composerDraft?: import('./inlineContent').InlinePart[];
+  canvasDraft?: { operation: import('./canvasOperations').OperationId; value: import('./components/CanvasComposer').CanvasComposerValue; referenceIds: string[] | null; attachmentIds: string[] };
+};
+export type ProjectConversation = {
+  id: string;
+  name: string;
+  messages: Message[];
+  composerDraft?: import('./inlineContent').InlinePart[];
+  archivedAt?: string;
+};
+export type BrandProfile = Pick<Project, 'brand' | 'language' | 'brandRules' | 'brandGuidance' | 'brandDocuments'> & {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt?: string;
+};
 export type DesignSet = {
   id: string;
   directionId: string;
@@ -255,7 +296,13 @@ export type Connector = {
   status: "unconfigured" | "demo" | "unverified";
 };
 export type StudioState = {
+  brands?: BrandProfile[];
+  activeBrandId?: string;
+  promptLibrary?: import("./promptLibrary").PromptEntry[];
+  promptCategories?: string[];
   sharedAssets?: SharedAsset[];
+  assetFolders?: { id: string; name: string; parentId?: string }[];
+  assetCategories?: { id: string; name: string }[];
   hermes?: HermesConnection;
   activeMode?: "workbench" | "canvas";
   lastProjectByMode?: Partial<Record<"workbench" | "canvas", string>>;
@@ -294,6 +341,10 @@ export type WorkbenchProps = {
   onSettings: () => void;
 };
 export type CanvasProps = {
+  requestedRun?: {id:string;nodeId:string};
+  onRequestedRunHandled?: () => void;
+  promptTemplates?: import("./promptLibrary").PromptEntry[];
+  onSavePrompt?: (nodeId: string) => void;
   project: Project;
   models: ModelConfig[];
   onChange: (patch: Partial<Project>) => void;

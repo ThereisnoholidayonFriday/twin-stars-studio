@@ -1,13 +1,15 @@
 {
   "name": "twin-stars-studio",
   "private": true,
-  "version": "0.1.54",
+  "version": "0.1.55",
   "type": "module",
   "description": "Twin Stars Studio local design workspace and infinite canvas",
   "author": "Twin Stars Studio",
   "license": "UNLICENSED",
   "main": "desktop/main.cjs",
   "scripts": {
+    "agent:eval": "node scripts/agent-eval.mjs",
+    "agent:smoke": "node node_modules/electron/cli.js scripts/agent-operations-smoke.cjs",
     "release:push": "node scripts/push-release.mjs",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",

@@ -392,8 +392,17 @@ else {
       const credentials = createCredentialStore(profilePath, safeStorage);
       const studioServices = require('./studio-services.cjs').createStudioServices({
         profile: profilePath, folders: folderReader, web: webReader, credentials,
+        runnerFactory: require('./agent-process.cjs').createAgentProcess,
         dialog, window: mainWindow, shell,
         notify: (value) => { if (!mainWindow.isDestroyed()) mainWindow.webContents.send('studio:services:event', value); },
+      });
+      let agentClosed = false, agentClosing = false;
+      app.on('before-quit', event => {
+        if (agentClosed) return;
+        event.preventDefault();
+        if (agentClosing) return;
+        agentClosing = true;
+        void studioServices.close().catch(error => errors.push('agent shutdown: ' + error.message)).finally(() => { agentClosed = true; app.quit(); });
       });
       ipcMain.handle('studio:services:call', async (event, request) => {
         if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || !isAppUrl(event.senderFrame.url)) throw new Error('不允许的软件工具请求');

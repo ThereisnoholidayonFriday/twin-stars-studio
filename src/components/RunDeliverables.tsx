@@ -1,0 +1,67 @@
+import { useEffect, useState } from 'react';
+import { studioCall } from '../studioServices';
+import './RunDeliverables.css';
+
+const labels: Record<string, string> = {
+  in_flight: '原请求待返回', budget_exhausted: '额度已用完', revision_pending: '待修订',
+  passed: '独立终检通过', sample_passed: '样图自检通过', needs_repair: '需要返修',
+  awaiting_review: '待审核', pending: '待制作', not_selected: '未选入当前范围', awaiting_approval: '待方案确认', needs_probe: '规格待实测',
+};
+const deliveryLabels: Record<string, string> = { complete: '完整交付', partial: '部分交付', delivered_unreviewed: '未审核交付' };
+
+export function RunImagePreview({ runId, asset }: { runId: string; asset: any }) {
+  const [url, setUrl] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false), [zoom, setZoom] = useState(false), [size, setSize] = useState('');
+  useEffect(() => { setUrl(''); setError(''); }, [runId, asset.attemptId]);
+  useEffect(() => {
+    if (!url) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setUrl(''); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [url]);
+  return <><button className="run-preview-button" disabled={busy} onClick={async () => {
+    setBusy(true); setError(''); setZoom(false); setSize('');
+    try { setUrl(await studioCall('runs.image', { id: runId, assetId: asset.assetId, attemptId: asset.attemptId })); }
+    catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
+  }}>{busy ? '读取原图…' : `查看 ${asset.assetId} 原图`}</button>
+    {error && <small role="alert">{error}</small>}
+    {url && <div className="run-image-backdrop" role="dialog" aria-modal="true" aria-label={`${asset.assetId} 当前原图`} onClick={() => setUrl('')}>
+      <section onClick={event => event.stopPropagation()}><header><b>{asset.assetId} · 目标 {asset.width} × {asset.height}{size && ` · 实图 ${size}`}</b><button autoFocus onClick={() => setZoom(!zoom)}>{zoom ? '适应窗口' : '100% 尺寸'}</button><button onClick={() => setUrl('')}>关闭原图</button></header><div className="run-image-scroll"><img className={zoom ? 'actual-size' : ''} src={url} alt={`${asset.assetId} 当前真实版本`} onLoad={event => setSize(`${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight}`)} /></div><small>{asset.reviewed ? '当前版本已通过独立终检；套图交付状态以交付清单为准。' : '样图自检用于方向选择；成品还需独立终检。'}</small></section>
+    </div>}
+  </>;
+}
+
+export default function RunDeliverables({ run, busy, onPartial, onProbe }: { run: any; busy: boolean; onPartial: () => void; onProbe?: (asset: any) => void }) {
+  const [saving, setSaving] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
+  useEffect(() => { setMessage(''); setError(''); }, [run?.id, run?.deliveryInfo?.version]);
+  if (!run?.assetTasks?.length) return null;
+  const delivery = run.deliveryInfo;
+  const active = ['running', 'queued'].includes(run.status) || run.workerActive;
+  async function act(action: string) {
+    setSaving(true); setError(''); setMessage('');
+    try {
+      const result = await studioCall(action, { id: run.id, version: delivery.version });
+      if (result.directory) setMessage(`已保存 ${result.assetCount} 张：${result.directory}`);
+    } catch (cause) { setError((cause as Error).message); } finally { setSaving(false); }
+  }
+  return <section className="run-deliverables" aria-label="逐图制作与交付">
+    <h3>逐图制作与交付</h3><p>样图、失败和返修共用每张逻辑资产的额度。预占中的原请求也计入已用次数。</p>
+    <div className="skill-table-wrap"><table className="skill-table"><thead><tr><th>图片 / 尺寸</th><th>当前结果</th><th>已用 / 上限</th><th>问题与版本</th></tr></thead><tbody>
+      {run.assetTasks.map((asset: any) => <tr key={asset.assetId}><td><b>{asset.assetId}</b><small>{asset.width} × {asset.height} · {asset.deliverable ? '独立成品' : '风格预览'}</small></td><td>{labels[asset.status] || asset.status}{!asset.inScope && asset.status !== 'not_selected' && <small>不在当前制作范围</small>}</td><td>{asset.used} / {asset.ceiling}<small>当前可用 {asset.remaining} 次</small></td><td>
+        {asset.issues.length > 0 && <details><summary>{asset.issues.length} 项待处理</summary><ul>{asset.issues.map((issue: any, index: number) => <li key={index}>{typeof issue === 'string' ? issue : JSON.stringify(issue)}</li>)}</ul></details>}
+        {asset.history.length > 0 && <details><summary>{asset.history.length} 次记录</summary>{asset.history.map((item: any) => <p key={item.attemptId}>第 {item.ordinal} 次 · {item.status}{item.selected ? ' · 当前版本' : ''}<small>{item.attemptId}</small></p>)}</details>}
+        {asset.attemptId && <RunImagePreview runId={run.id} asset={asset} />}
+        {asset.needsProbe && !asset.reviewed && onProbe && <details><summary>验证这张图的输出规格</summary><p>使用当前 {asset.width} × {asset.height} 成品任务试做。确认会为本图追加授权 1 次，已有次数保留；实际输出仍须检查尺寸与质量。成功后可复用为成品。</p><button className="button secondary" disabled={busy || active} onClick={() => onProbe(asset)}>为 {asset.assetId} 授权试做并追加 1 次</button></details>}
+      </td></tr>)}
+    </tbody></table></div>
+    <div className="run-delivery-summary">
+      <b>{delivery ? deliveryLabels[delivery.status] || '交付记录需核对' : '尚未生成交付包'}</b>
+      {delivery && <><p>{delivery.assetIds?.length || 0} 张图片 · {delivery.fileCount || 0} 个文件{delivery.contents?.length ? `，包含${delivery.contents.join('、')}。` : '。'}</p>{delivery.status === 'partial' && <p>单图已通过；本包不代表整套审核完成。</p>}{delivery.status === 'delivered_unreviewed' && <p>按明确要求跳过终检，图片质量尚未认证。</p>}
+        {delivery.unfinished?.length > 0 && <details open><summary>尚未完成 {delivery.unfinished.length} 张</summary>{delivery.unfinished.map((item: any) => <p key={item.asset_id}>{item.asset_id}：{item.reason}</p>)}</details>}
+        {delivery.stale && <p role="alert">交付包需重新生成：{delivery.issues.join('；')}</p>}
+        <div className="skill-actions"><button className="button primary" disabled={busy || saving || active || delivery.stale} onClick={() => void act('runs.export')}>{saving ? '核对并保存…' : '另存交付包'}</button><button className="button secondary" disabled={busy || saving || active || delivery.stale} onClick={() => void act('runs.open-delivery')}>打开交付文件夹</button></div>
+      </>}
+      {run.coordinator?.reviewedAssets > 0 && run.status !== 'complete' && <button className="button secondary" disabled={busy || saving || active} onClick={onPartial}>生成当前合格图片的交付包</button>}
+      {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
+    </div>
+  </section>;
+}

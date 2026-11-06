@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useConfirm } from './LifecycleControls';
+import { Fragment, useEffect, useState } from "react";
 import type { ModelConfig, Project } from "../types";
 import { studioCall } from "../studioServices";
 import { resolveProjectMode } from "../projectMode";
@@ -14,6 +15,11 @@ export default function SkillHub({
   onProjectChange: (patch: Partial<Project>) => void;
   onOpenProject: () => void;
 }) {
+  const confirm = useConfirm();
+  const [categories, setCategories] = useState<{id:string;name:string}[]>([]);
+  const [category, setCategory] = useState('all');
+  const [categoryName, setCategoryName] = useState('');
+  const [editingCategory, setEditingCategory] = useState('');
   const [skills, setSkills] = useState<any[]>([]),
     [settings, setSettings] = useState<any>({ webMode: "auto" });
   const [detail, setDetail] = useState<any>(),
@@ -36,7 +42,7 @@ export default function SkillHub({
   const canUseProject =
     !!project && resolveProjectMode(project) === "workbench";
   const visibleSkills = skills.filter((skill) =>
-    `${skill.name} ${skill.description}`
+    (category === 'all' || (category === 'builtin' ? skill.builtin : !skill.builtin && (category === 'mine' || (skill.categoryId || 'uncategorized') === category))) && `${skill.name} ${skill.description}`
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );
@@ -56,6 +62,7 @@ export default function SkillHub({
   }
   async function refresh() {
     setSkills(await studioCall("skills.list"));
+    setCategories(await studioCall("skills.categories"));
     setPendingBinding(undefined);
   }
   useEffect(() => {
@@ -165,11 +172,11 @@ export default function SkillHub({
         </label>
         <p className="skill-project-context">
           {canUseProject
-            ? `当前项目：${project.name}。选择技能后，在设计工作台发送任务即可使用。`
-            : "先在设计工作台打开或新建项目，再回来选择要使用的 Skill。"}
+            ? `当前项目：${project.name}。选择技能后，在ChatStars发送任务即可使用。`
+            : "先在ChatStars打开或新建项目，再回来选择要使用的 Skill。"}
           {
             <button className="settings-text-button" onClick={onOpenProject}>
-              打开设计工作台
+              打开ChatStars
             </button>
           }
         </p>
@@ -181,8 +188,16 @@ export default function SkillHub({
               : "还没有安装 Skill，从上方选择文件进行安装。"}
           </p>
         )}
-        {visibleSkills.map((skill) => (
-          <article className="skill-entry" key={skill.id + skill.version}>
+        <div className="skill-categories">
+          <select aria-label="Skill 分类" value={category} onChange={e => setCategory(e.target.value)}><option value="all">全部</option><option value="builtin">内置流程</option><option value="mine">我的 Skill</option><option value="uncategorized">未分类</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+          <input aria-label="分类名称" placeholder="新分类名称" value={categoryName} onChange={e => setCategoryName(e.target.value)} />
+          <button disabled={busy || !categoryName.trim()} onClick={() => action(async () => { await studioCall('skills.category.save', { id: editingCategory || undefined, name: categoryName }); setCategoryName(''); setEditingCategory(''); await refresh(); })}>{editingCategory ? '保存分类' : '添加分类'}</button>
+          {categories.some(c => c.id === category) && <><button onClick={() => { setEditingCategory(category); setCategoryName(categories.find(c => c.id === category)!.name); }}>重命名</button><button onClick={() => action(async () => { await studioCall('skills.category.remove', { id: category }); setCategory('uncategorized'); await refresh(); })}>删除分类</button></>}
+        </div>
+        {[...visibleSkills].sort((a,b) => Number(b.builtin) - Number(a.builtin)).map((skill,index,list) => (
+          <Fragment key={skill.id + skill.version}>
+          {(index === 0 || !!list[index-1].builtin !== !!skill.builtin) && <h3>{skill.builtin ? '内置流程' : '我的 Skill'}</h3>}
+          <article className="skill-entry">
             <div>
               <b>{skill.name}</b>
               <span className="skill-badge">
@@ -201,20 +216,16 @@ export default function SkillHub({
                     : "缺少能力"}
                 {!skill.enabled && " · 已停用"}
               </small>
-              {skill.missing?.length > 0 && (
-                <p>缺失引用：{skill.missing.join("、")}</p>
-              )}
-              {skill.scripts?.length > 0 && (
-                <p>附带脚本不会自动执行：{skill.scripts.join("、")}</p>
-              )}
             </div>
             <div className="skill-actions">
+              {!skill.builtin && <><select aria-label={`${skill.name}分类`} value={skill.categoryId || ''} onChange={e => action(async () => { await studioCall('skills.categorize', { id: skill.id, version: skill.version, categoryId: e.target.value }); await refresh(); })}><option value="">未分类</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select><button className="button secondary" disabled={busy} onClick={async () => { if (await confirm({ title: `删除 ${skill.name}？`, description: '从已安装列表移除。原始文件不受影响，项目固定版本保留用于恢复。', confirmLabel: '删除 Skill' })) await action(async () => { await studioCall('skills.remove', skill); await refresh(); }); }}>删除</button></>}
+
               <button
                 className="button secondary"
                 disabled={busy || !desktopAvailable}
                 onClick={() =>
                   action(async () =>
-                    setDetail(await studioCall("skills.content", skill)),
+                    setDetail({ ...await studioCall("skills.content", skill), description: skill.description, missing: skill.missing, scripts: skill.scripts }),
                   )
                 }
               >
@@ -274,7 +285,7 @@ export default function SkillHub({
                 </button>
               )}
             </div>
-          </article>
+          </article></Fragment>
         ))}
         {project?.skillRunId && (
           <p>
@@ -282,7 +293,7 @@ export default function SkillHub({
           </p>
         )}
         {!project?.skillRunId && project && project.category !== "set" && (
-          <p>内置 Max 适用于套图项目；自定义 Skill 可用于当前项目。</p>
+          <p>内置 Max 适用于方案决策项目；自定义 Skill 可用于当前项目。</p>
         )}
         {pendingBinding && (
           <div className="skill-confirm">
@@ -302,7 +313,7 @@ export default function SkillHub({
                   maxWorkflow: undefined,
                 });
                 setVersionInfo(
-                  `已为「${project?.name}」选择「${pendingBinding.name}」，前往设计工作台发送任务即可使用。`,
+                  `已为「${project?.name}」选择「${pendingBinding.name}」，前往ChatStars发送任务即可使用。`,
                 );
                 setPendingBinding(undefined);
               }}
@@ -320,6 +331,9 @@ export default function SkillHub({
         {detail && (
           <details open>
             <summary>{detail.name} · 技能内容</summary>
+            <p>{detail.description}</p>
+            {!!detail.missing?.length && <p>缺失引用：{detail.missing.join("、")}</p>}
+            {!!detail.scripts?.length && <p>附带脚本不会自动执行：{detail.scripts.join("、")}</p>}
             {detail.documents?.map((doc: any) => (
               <div key={doc.path}>
                 <h3>{doc.path}</h3>

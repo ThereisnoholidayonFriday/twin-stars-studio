@@ -27,7 +27,8 @@ function createMaterialService(profile, folders, notify = () => {}) {
             try {
               const actual = await fs.realpath(file); within(root, path.relative(root, actual));
               const stat = await fs.stat(actual), relativePath = path.relative(root, actual);
-              const version = hash([relativePath, stat.size, stat.mtimeMs, PARSER_VERSION]);
+              const contentHash = stat.size <= 50 * 1024 * 1024 ? hash(await fs.readFile(actual)) : null;
+              const version = hash([relativePath, contentHash || [stat.size, stat.mtimeMs], PARSER_VERSION]);
               const old = previous?.files.find(f => f.version === version && ['parsed', 'partial'].includes(f.status));
               state.files.push(old || { id: hash(relativePath), relativePath, version, size: stat.size, status: supported(entry.name) && stat.size <= 50 * 1024 * 1024 ? 'pending' : 'unsupported', reason: stat.size > 50 * 1024 * 1024 ? '单文件超过 50 MB 解析保护限制' : supported(entry.name) ? '' : '暂不支持此格式' });
             } catch (e) { state.warnings.push(`${entry.name}：${e.message}`); }
@@ -69,18 +70,21 @@ function createMaterialService(profile, folders, notify = () => {}) {
     if (state.status !== 'ready') throw new Error('资料解析已暂停');
     const notePath = path.join(base, id(folderId), 'notes-' + hash(modelKey) + '.json');
     const notes = await read(notePath, {}), output = [], coverage = [];
+    const total = state.files.reduce((sum, file) => sum + (file.fragments || 0), 0);
     for (const file of state.files) {
       let done = 0; const errors = [];
       for (let index = 0; index < (file.fragments || 0); index++) {
         signal?.throwIfAborted();
         const key = `${file.version}:${index}`;
-        onProgress(`读取 ${file.relativePath} · ${index + 1}/${file.fragments}`);
+        const progress = { folderId, folderName: state.name, file: file.relativePath, fragment: index + 1, fragments: file.fragments, total, completed: output.length, totalFiles: state.files.length, completedFiles: coverage.length, cached: !!notes[key] };
+        await onProgress(`读取 ${file.relativePath} · ${index + 1}/${file.fragments}`, progress);
         try {
           if (!notes[key]) { notes[key] = await analyzeFragment(await fragment(folderId, file.id, index)); await atomic(notePath, notes); }
-          output.push({ source: `${file.relativePath} [${index + 1}]`, note: notes[key] }); done++;
+          output.push({ source: `${file.relativePath} [${index + 1}]`, sourceId: `${file.id}:${index}`, fileSha256: file.sha256, version: file.version, note: notes[key] }); done++;
+          await onProgress(`已读取 ${file.relativePath} · ${index + 1}/${file.fragments}`, { ...progress, completed: output.length, completedFiles: coverage.length + (index + 1 === file.fragments ? 1 : 0) });
         } catch (e) { if (signal?.aborted || e.message === 'STUDIO_PAUSED') throw e; errors.push(e.message); }
       }
-      coverage.push({ file: file.relativePath, total: file.fragments || 0, analyzed: done, status: file.status === 'parsed' && done === file.fragments ? 'analyzed' : 'partial', warnings: [...(file.warnings || []), ...(file.reason ? [file.reason] : []), ...errors] });
+      coverage.push({ file: file.relativePath, total: file.fragments || 0, analyzed: done, readError: file.status === 'failed' || errors.length > 0, status: file.status === 'parsed' && done === file.fragments ? 'analyzed' : 'partial', warnings: [...(file.warnings || []), ...(file.reason ? [file.reason] : []), ...errors] });
     }
     return { notes: output, coverage, warnings: state.warnings, complete: !state.warnings.length && coverage.every(f => f.status === 'analyzed') };
   }

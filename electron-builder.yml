@@ -9,6 +9,8 @@ electronDist: node_modules/electron/dist
 directories:
   output: release
 extraResources:
+  - from: docs/third-party
+    to: third-party-licenses
   - from: docs/semantic-model-license.txt
     to: semantic-model/LICENSE.txt
   - from: resources/semantic-model
