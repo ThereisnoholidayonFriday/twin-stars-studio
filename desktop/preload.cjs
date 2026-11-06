@@ -302,6 +302,12 @@ if (process.argv.includes("--studio-smoke")) {
           document.querySelector('button[aria-label="关联本地文件夹"]') ||
           folderButton
         ).click();
+        // The attachment entry now opens the shared project resource dialog.
+        // Add the folder there, then reopen from the member toolbar to verify
+        // that both entry points show the same persisted project links.
+        (await waitFor(".resource-dialog .resource-primary")).click();
+        await waitFor(".resource-folder");
+        document.querySelector('[aria-label="关闭项目资料"]').click();
         (await waitFor(".project-members .project-resources-button")).click();
         await waitFor(".resource-folder");
         folderLinkUiPassed =
