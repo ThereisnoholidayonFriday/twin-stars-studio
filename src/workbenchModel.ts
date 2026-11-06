@@ -43,6 +43,11 @@ export async function requestWorkbenchModel(
       ? buildProjectContext(project, prompt, action)
       : "";
     const imageContext = projectContext + imageReferenceContext(references);
+    const contextMessages = [...messages];
+    if (projectContext && !messages.some(m => m.content === projectContext)) {
+      const firstUser = contextMessages.findIndex(m => m.role !== 'system');
+      contextMessages.splice(firstUser < 0 ? contextMessages.length : firstUser, 0, {role:'user',content:projectContext});
+    }
     if (references.length > 128)
       throw new Error("本轮最多读取 128 张图片，请分轮分析。");
     if (action === "chat" && references.length > 4) {
@@ -82,7 +87,7 @@ export async function requestWorkbenchModel(
       const reply = await modelRequest(model, "chat", {
         signal,
         messages: [
-          ...messages.slice(0, -1),
+          ...contextMessages.slice(0, -1),
           {
             role: "system",
             content:
@@ -106,8 +111,8 @@ export async function requestWorkbenchModel(
       };
     }
     const images = await prepareModelImages(references, signal);
-    const withImages = messages.map((message, index) =>
-      index === messages.length - 1 && message.role === "user"
+    const withImages = contextMessages.map((message, index) =>
+      index === contextMessages.length - 1 && message.role === "user"
         ? {
             ...message,
             content:

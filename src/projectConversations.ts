@@ -1,5 +1,6 @@
 import type { Project } from "./types";
 import { mergeSharedPatch } from "./projectSharedPatch";
+import { attachProjectHistory } from './projectHistory';
 
 export const rootConversationId = (p: Project) => `${p.id}-chat`;
 export const activeConversationId = (p: Project) =>
@@ -13,9 +14,9 @@ export function conversationProject(
   id = activeConversationId(p),
 ): Project {
   const child = p.conversations?.find((c) => c.id === id);
-  if (!child) return { ...p, activeConversationId: rootConversationId(p) };
+  if (!child) return attachProjectHistory({ ...p, activeConversationId: rootConversationId(p) }, p, 'workbench', rootConversationId(p));
   // Free conversations share product evidence, but do not start another project coordinator.
-  return {
+  return attachProjectHistory({
     ...p,
     activeConversationId: child.id,
     messages: child.messages,
@@ -25,7 +26,7 @@ export function conversationProject(
     skillRunId: undefined,
     skillBinding: undefined,
     maxWorkflow: undefined,
-  };
+  }, p, 'workbench', child.id);
 }
 export function patchConversation(
   p: Project,

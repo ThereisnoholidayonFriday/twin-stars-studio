@@ -6,6 +6,8 @@ import {
   rootConversationId,
 } from "../projectConversations";
 import "./ProjectTree.css";
+import { LifecycleActions } from './LifecycleControls';
+import type { LifecycleAction } from '../lifecycle';
 
 export default function ProjectTree({
   project,
@@ -17,6 +19,8 @@ export default function ProjectTree({
   onRenameConversation,
   onRename,
   onRemove,
+  onRenameProject,
+  onProjectAction,
 }: {
   project: Project;
   active: boolean;
@@ -27,19 +31,24 @@ export default function ProjectTree({
   onRemove: (id: string) => void;
   onAddConversation: () => void;
   onRenameConversation: (id: string, name: string) => void;
+  onRenameProject: () => void;
+  onProjectAction: (action: LifecycleAction) => void;
 }) {
   const p = normalizeProject(project);
   const [expanded, setExpanded] = useState(active);
   const [editing, setEditing] = useState("");
   return (
     <div className="project-tree">
-      <button
+      <div className="project-tree-heading"><button
         className="project-tree-title"
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
+        onDoubleClick={onRenameProject}
       >
         {expanded ? "▾" : "▸"} {p.name}
       </button>
+      <LifecycleActions item={project} name={`项目 ${p.name}`} floating onRename={onRenameProject} onAction={onProjectAction}/>
+      </div>
       {expanded && (
         <div className="project-tree-children">
           {p.kind !== "canvas" && (

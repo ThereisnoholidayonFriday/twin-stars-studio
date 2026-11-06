@@ -1,5 +1,6 @@
 import { projectFolders } from "./projectResources";
 import type { Asset, Project } from "./types";
+import { canonicalHistory } from "./projectHistory";
 
 export type MemoryEntry = {
   id: string;
@@ -13,6 +14,11 @@ export type ProjectMemory = {
   entries: MemoryEntry[];
 };
 type Conversation = {
+  key: string;
+  session: string;
+  sessionId: string;
+  incomplete?: boolean;
+  hasSources?: boolean;
   id: string;
   channel: "workbench" | "canvas";
   role: string;
@@ -55,38 +61,96 @@ export function projectMemory(project: Project): ProjectMemory {
     ? project.memory
     : { version: 1, enabled: true, entries: [] };
 }
-export function projectConversation(project: Project): Conversation[] {
-  return [
-    ...project.messages
-      .filter(
-        (m) => !m.deletedAt && (m.role === "user" || m.delivery === "complete"),
+export function projectConversation(
+  view: Project,
+  includeIncomplete = false,
+): Conversation[] {
+  const project = canonicalHistory(view);
+  const chats = [
+    { id: `${project.id}-chat`, name: "主对话", messages: project.messages },
+    ...(project.conversations || []),
+  ];
+  const canvases = project.canvases?.length
+    ? project.canvases.map((c, i) =>
+        i === 0
+          ? { ...c, canvasChat: project.canvasChat, nodes: project.nodes }
+          : c,
       )
-      .map((m) => ({
-        id: m.id,
-        channel: "workbench" as const,
-        role: m.role,
-        text: m.text,
-        time: m.time,
-        assetIds: m.assetIds || [],
-      })),
-    ...(project.canvasChat || [])
-      .filter((m) => !m.deletedAt)
-      .map((m) => ({
-        id: m.id,
-        channel: "canvas" as const,
-        role: m.role,
-        text: m.content,
-        time: m.time,
-        assetIds: (m.nodeIds || []).flatMap((id) => {
-          const a = project.nodes.find((n) => n.id === id)?.data.assetId;
-          return typeof a === "string" ? [a] : [];
-        }),
-      })),
+    : [
+        {
+          id: `${project.id}-canvas`,
+          name: "默认画布",
+          canvasChat: project.canvasChat,
+          nodes: project.nodes,
+        },
+      ];
+  return [
+    ...chats.flatMap((c) =>
+      c.messages
+        .filter(
+          (m) =>
+            !m.deletedAt &&
+            (includeIncomplete ||
+              m.role === "user" ||
+              !m.delivery ||
+              m.delivery === "complete"),
+        )
+        .map((m) => ({
+          key: `workbench:${c.id}:${m.id}`,
+          session: c.name,
+          sessionId: c.id,
+          id: m.id,
+          channel: "workbench" as const,
+          role: m.role,
+          text: m.text,
+          time: m.time,
+          assetIds: m.assetIds || [],
+          incomplete: m.delivery === "pending" || m.delivery === "failed",
+          hasSources: !!m.sourceRecords?.length,
+        })),
+    ),
+    ...canvases.flatMap((c) =>
+      (c.canvasChat || [])
+        .filter((m) => !m.deletedAt)
+        .map((m) => ({
+          key: `canvas:${c.id}:${m.id}`,
+          session: c.name,
+          sessionId: c.id,
+          id: m.id,
+          channel: "canvas" as const,
+          role: m.role,
+          text: m.content,
+          time: m.time,
+          hasSources: !!m.sourceRecords?.length,
+          assetIds: (m.nodeIds || []).flatMap((id) => {
+            const assetId = c.nodes.find((n) => n.id === id)?.data.assetId;
+            return typeof assetId === "string" ? [assetId] : [];
+          }),
+        })),
+    ),
   ].sort((a, b) => {
     const x = Date.parse(a.time),
       y = Date.parse(b.time);
     return Number.isFinite(x) && Number.isFinite(y) ? x - y : 0;
   });
+}
+export function searchProjectConversation(project: Project, query: string) {
+  const needle = query.trim().toLocaleLowerCase();
+  return projectConversation(project, true).filter(
+    (m) =>
+      !needle || `${m.session}\n${m.text}`.toLocaleLowerCase().includes(needle),
+  );
+}
+export function exportProjectConversation(project: Project): string {
+  return (
+    `# ${project.name} · 完整项目对话\n\n` +
+    projectConversation(project, true)
+      .map(
+        (m) =>
+          `## ${m.session} · ${m.role} · ${m.time}${m.incomplete ? " · 未完成" : ""}\n\n${m.text}${m.assetIds.length ? "\n\n图片引用：" + m.assetIds.join("、") : ""}`,
+      )
+      .join("\n\n")
+  );
 }
 export function activeMemoryEntries(project: Project): MemoryEntry[] {
   const history = projectConversation(project);
@@ -230,60 +294,74 @@ export function buildProjectContext(
       .join("\n"),
     true,
   );
-  const fileMessages = new Set([
-    ...project.messages
-      .filter((m) => m.sourceRecords?.length)
-      .map((m) => "workbench:" + m.id),
-    ...(project.canvasChat || [])
-      .filter((m) => m.sourceRecords?.length)
-      .map((m) => "canvas:" + m.id),
-  ]);
-  const history = projectConversation(project).filter(
-    (m) => !fileMessages.has(m.channel + ":" + m.id),
-  );
-  const recent = history.slice(-12);
-  const keys = terms(query);
-  const relevant = history
-    .slice(0, -12)
-    .map((m, index) => ({ m, index, score: relevance(m.text, keys) }))
-    .filter((r) => r.score > 0)
-    .sort((a, b) => b.score - a.score || b.index - a.index)
-    .slice(0, 6);
-  const retrievalStart = used;
-  for (const { m } of relevant) {
-    const line = JSON.stringify({
-      id: m.id,
-      speaker: m.role,
-      text: excerpt(m.text, 1000),
-    });
-    if (
-      used - retrievalStart + estimatedTokens(line) > 3500 ||
-      used + estimatedTokens(line) > limit - 3500
-    )
-      continue;
-    add("相关历史原文摘录", line);
-  }
-  // Selection prioritizes newest entries, serialization preserves chronology. Do not assign another member's response to the current assistant role.
-  const selected: string[] = [];
-  const recentTitle = "近期对话（按时间排列；图片 ID 是索引，不是图片内容）\n";
-  used += estimatedTokens(recentTitle) + 30;
-  for (const m of [...recent].reverse()) {
-    const line = JSON.stringify({
+  const history = projectConversation(project).filter((m) => !m.hasSources);
+  const serialize = (m: Conversation, text = m.text, offset = 0) =>
+    JSON.stringify({
       channel: m.channel,
+      conversation: m.session,
+      sessionId: m.sessionId,
       id: m.id,
       speaker: m.role,
-      text: excerpt(m.text, 2200),
+      time: m.time,
+      text,
+      offset,
       imageIds: m.assetIds,
     });
-    const cost = estimatedTokens(line + "\n");
-    if (used + cost > limit - 800) continue;
-    selected.unshift(line);
-    used += cost;
+  const full = history.map((m) => serialize(m)).join("\n");
+  if (
+    used + estimatedTokens("完整项目对话记录\n" + full + "\n\n") <=
+    limit - 500
+  ) {
+    add("完整项目对话记录", full);
+  } else {
+    add(
+      "项目对话记忆范围",
+      `本项目共保留 ${history.length} 条有效对话原文，涵盖主对话、子对话和各画布。以下为本轮相关片段与近期记录，并非全部原文；不能声称读过未提供的内容。`,
+    );
+    const keys = terms(query);
+    const relevant = history
+      .flatMap((m, index) => {
+        const pieces: {
+          m: Conversation;
+          index: number;
+          offset: number;
+          text: string;
+          score: number;
+        }[] = [];
+        for (let offset = 0; offset < m.text.length; offset += 1000) {
+          const text = m.text.slice(offset, offset + 1200),
+            score = relevance(text, keys);
+          if (score) pieces.push({ m, index, offset, text, score });
+        }
+        return pieces;
+      })
+      .sort((a, b) => b.score - a.score || b.index - a.index)
+      .slice(0, 6);
+    const retrievalStart = used;
+    for (const { m, text, offset } of relevant) {
+      const line = serialize(m, text, offset);
+      if (
+        used - retrievalStart + estimatedTokens(line) > 5000 ||
+        used + estimatedTokens(line) > limit - 3000
+      )
+        continue;
+      add("相关历史原文片段", line);
+    }
+    const selected: string[] = [];
+    const recentTitle =
+      "近期对话（按时间排列；图片 ID 是索引，不是图片内容）\n";
+    used += estimatedTokens(recentTitle) + 30;
+    for (const m of history.slice(-12).reverse()) {
+      const line = serialize(m, excerpt(m.text, 2200));
+      const cost = estimatedTokens(line + "\n");
+      if (used + cost > limit - 800) continue;
+      selected.unshift(line);
+      used += cost;
+    }
+    if (selected.length) chunks.push(recentTitle + selected.join("\n"));
+    for (const line of historyDigest(project).split("\n").reverse())
+      add("较早用户要求摘录（可能已被后续要求替代）", line);
   }
-  if (selected.length) chunks.push(recentTitle + selected.join("\n"));
-  // Fixed-size local digest, no hidden API request and no invented facts.
-  for (const line of historyDigest(project).split("\n").reverse())
-    add("较早用户要求摘录（可能已被后续要求替代）", line);
   // Folder notes are injected only by the reader after live source-version validation.
   const scope = projectFolders(project).length ? undefined : project.id;
   for (const memory of Object.values(project.folderMemories || {})) {

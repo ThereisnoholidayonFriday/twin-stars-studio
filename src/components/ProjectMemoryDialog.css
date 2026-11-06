@@ -1,3 +1,10 @@
+.project-memory-history-tools { display:flex; gap:8px; flex-wrap:wrap; }
+.project-memory-history-tools input { flex:1; min-width:180px; padding:10px; border:1px solid #dce2ec; border-radius:8px; }
+.project-memory-history-list { max-height:360px; overflow:auto; }
+.project-memory-history-list article { padding:12px 0; border-bottom:1px solid #e9ecf2; }
+.project-memory-history-list small { color:#647087; font-size:11px; }
+.project-memory-dialog .project-memory-history-list pre { max-height:none; margin:8px 0; }
+.project-memory-pagination { display:flex; justify-content:space-between; align-items:center; padding-top:12px; font-size:12px; }
 .project-memory-dialog {
   width: min(640px, calc(100vw - 32px));
   max-height: min(850px, calc(100dvh - 48px));

@@ -1,6 +1,8 @@
 import { isChildConversation } from '../projectConversations';
 import ProjectConversations from './ProjectConversations';
 import ProjectResourcesButton from './ProjectResources';
+import ProjectMemoryDialog from './ProjectMemoryDialog';
+import { projectConversation, projectMemory } from '../projectMemory';
 import { useConfirm } from './LifecycleControls';
 import { useSessionBusy } from "../projectActivity";
 import { useState, useRef, useEffect, type ReactNode } from "react";
@@ -29,6 +31,7 @@ export default function ProjectMembers({
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => { const node = menuRef.current; const close = () => setOpen(false); node?.addEventListener('dismiss-menu', close); return () => node?.removeEventListener('dismiss-menu', close); }, []);
   const [open, setOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const [coordinatorBusy, setCoordinatorBusy] = useState(false);
   const workbenchBusy = useSessionBusy(isChildConversation(project) ? `workbench:${project.id}:${project.activeConversationId}` : `workbench:${project.id}`);
   const canvasBusy = useSessionBusy(`canvas:${project.id}:${project.activeCanvasId}`);
@@ -44,6 +47,8 @@ export default function ProjectMembers({
     <div className="project-members">
       <span>项目成员</span>
       <ProjectConversations project={project}/>
+      <button className="project-memory-button" title="自动保存整个项目的对话，查看和搜索全部原文" onClick={()=>setMemoryOpen(true)}>项目记忆 · {projectMemory(project).enabled ? `${projectConversation(project,true).length} 条` : '已暂停引用'}</button>
+      {memoryOpen && <ProjectMemoryDialog project={project} onChange={onChange} onClose={()=>setMemoryOpen(false)}/>}
       {isChildConversation(project) ? null : project.kind === 'chat' ? <button className="project-coordinator-chip" onClick={async () => { if (await confirm({ title: '升级为方案决策？', description: '保留对话、资料和画布，启用 Twin Stars 完整流程。', confirmLabel: '升级为方案决策' })) onChange({ kind: 'decision', category: 'set', skillBinding: { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' } }); }}>升级为方案决策</button> : project.kind === 'canvas' ? null : <ProjectCoordinator project={project} models={models} onChange={onChange} disabled={otherBusy} onBusyChange={setCoordinatorBusy} workspace={coordinatorWorkspace} />}
       {project.kind !== 'decision' && <ProjectResourcesButton project={project} onChange={onChange}/>}
       {ids.map((id) => (

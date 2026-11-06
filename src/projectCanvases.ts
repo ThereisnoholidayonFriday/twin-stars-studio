@@ -1,4 +1,5 @@
 import type { Project, ProjectCanvas } from './types';
+import { attachProjectHistory } from './projectHistory';
 
 export function normalizeProject(project: Project): Project {
   if (project.projectSchema === 2 && project.canvases?.length) {
@@ -13,7 +14,7 @@ export function normalizeProject(project: Project): Project {
 export function canvasProject(project: Project, canvasId?: string): Project {
   const p = project.projectSchema === 2 && project.canvases?.length ? project : normalizeProject(project);
   const canvas = p.canvases!.find(c => c.id === (canvasId || p.activeCanvasId)) || p.canvases![0];
-  return { ...p, ...canvas, composerDraft: canvas.composerDraft, canvasDraft: canvas.canvasDraft, id: p.id, name: p.name, activeCanvasId: canvas.id, activeConversationId: undefined };
+  return attachProjectHistory({ ...p, ...canvas, composerDraft: canvas.composerDraft, canvasDraft: canvas.canvasDraft, id: p.id, name: p.name, activeCanvasId: canvas.id, activeConversationId: undefined }, p, 'canvas', canvas.id);
 }
 export function patchCanvas(project: Project, canvasId: string, patch: Partial<Project>): Project {
   const p = normalizeProject(project);

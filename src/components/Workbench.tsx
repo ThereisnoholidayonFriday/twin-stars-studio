@@ -5,7 +5,6 @@ import { compileInline, decodeParts, encodePart, displayInline } from '../inline
 import {
   buildProjectContext,
   projectMemory,
-  rememberMessage,
   resolveFollowupImages,
 } from "../projectMemory";
 import ProjectMembers from "./ProjectMembers";
@@ -25,7 +24,6 @@ import { useConfirm } from "./LifecycleControls";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowRight,
-  BookmarkPlus,
   Trash2,
   Check,
   CheckCheck,
@@ -1798,34 +1796,6 @@ export default function Workbench({
                       <Copy size={15} />
                     </button>
                   )}
-                  {!showDeletedMessages &&
-                    entry.delivery !== "pending" &&
-                    entry.delivery !== "failed" && (
-                      <button
-                        type="button"
-                        className="icon-button"
-                        title="记住这条"
-                        aria-label="记住这条"
-                        disabled={chatBusy}
-                        onClick={() => {
-                          try {
-                            patch({
-                              memory: rememberMessage(
-                                projectRef.current,
-                                "workbench",
-                                entry.id,
-                              ),
-                              folderMemories: undefined,
-                            });
-                            onNotify("已加入项目记忆。");
-                          } catch (error) {
-                            onNotify((error as Error).message);
-                          }
-                        }}
-                      >
-                        <BookmarkPlus size={15} />
-                      </button>
-                    )}
                   {user && !showDeletedMessages && (
                     <button
                       type="button"

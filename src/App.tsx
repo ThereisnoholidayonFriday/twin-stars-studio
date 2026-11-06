@@ -844,6 +844,8 @@ function Studio() {
               </button>
             </div>
             {modeProjects.slice(0, 12).map(p => <ProjectTree key={p.id} project={p} active={p.id === project?.id} mode={mode}
+              onRenameProject={() => setRenameProjectId(p.id)}
+              onProjectAction={action => void manageProject(p.id, action)}
               onOpen={(view, canvasId) => setState(prev => prev ? { ...prev, activeProjectId: p.id, activeMode: view, view, sidebarCollapsed: view === "canvas" ? true : prev.sidebarCollapsed, projects: prev.projects.map(item => item.id === p.id && canvasId ? { ...normalizeProject(item), ...(view === 'canvas' ? {activeCanvasId:canvasId} : {activeConversationId:canvasId}) } : item) } : prev)}
               onAdd={() => setState(prev => prev ? { ...prev, activeProjectId: p.id, activeMode: 'canvas', view: 'canvas', sidebarCollapsed: true, projects: prev.projects.map(item => item.id === p.id ? addCanvas(item, uid('canvas'), `子画布 ${normalizeProject(item).canvases!.length}`) : item) } : prev)}
               onAddConversation={() => setState(prev => prev ? {...prev,activeProjectId:p.id,activeMode:'workbench',view:'workbench',projects:prev.projects.map(item=>item.id===p.id?addConversation(item,uid('chat'),`子对话 ${(item.conversations?.length||0)+1}`):item)}:prev)}

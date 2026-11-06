@@ -340,3 +340,16 @@ it("does not dispatch an already cancelled request", async () => {
   expect(reply.assets).toEqual([]);
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('sends unpinned parent and sibling history when a child conversation invokes a text model',async()=>{
+ const {normalizeProject}=await import('./projectCanvases');
+ const {addConversation,patchConversation,conversationProject}=await import('./projectConversations');
+ const fetcher=mockResult({ok:true,text:'已读取项目上下文',elapsedMs:1});
+ let p=normalizeProject(makeProject('API上下文验收'));
+ p.messages=[{id:'parent',role:'user',text:'主对话确认材质为陶瓷',time:'now'}];
+ p=addConversation(p,'child-a','子对话A');p=patchConversation(p,'child-a',{messages:[{id:'sibling',role:'assistant',text:'子对话A建议米白色背景',delivery:'complete',time:'now'}]});
+ p=addConversation(p,'child-b','子对话B');
+ await requestWorkbenchModel({...model,category:'reasoning',capabilities:['text']},'继续',[{role:'user',content:'继续'}],new AbortController().signal,[],[],undefined,undefined,undefined,conversationProject(p,'child-b'));
+ const sent=JSON.parse((fetcher.mock.calls as unknown as [string,RequestInit][])[0][1].body as string);
+ const history=JSON.stringify(sent.messages);expect(history).toContain('主对话确认材质为陶瓷');expect(history).toContain('子对话A建议米白色背景');expect(fetcher).toHaveBeenCalledOnce();
+});

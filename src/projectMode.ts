@@ -136,6 +136,8 @@ export function createProjectCopy(
   delete copy.linkedFolders;
   delete copy.linkedFolder;
   delete copy.canvasChat;
+  delete copy.conversations;
+  delete copy.activeConversationId;
   const assetIds = new Map(copy.assets.map((a) => [a.id, id("asset")]));
   copy.assets = copy.assets.map((asset) => ({
     ...asset,

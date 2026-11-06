@@ -1,3 +1,9 @@
+.project-tree-heading { display:flex; align-items:center; gap:2px; }
+.project-tree-heading .project-tree-title { flex:1; min-width:0; width:auto; white-space:nowrap; }
+.project-tree-heading .lifecycle-menu { color:#667085; }
+.lifecycle-menu-floating { width:184px; max-height:calc(100vh - 16px); overflow:auto; }
+body:has(.canvas-mode) .lifecycle-menu-floating { background:#232730; color:#edf1f7; border-color:#3d4553; }
+body:has(.canvas-mode) .lifecycle-menu-floating button:hover { background:#353c49; }
 .project-tree-children button.project-tree-entry {
   display: flex;
   align-items: center;

@@ -186,7 +186,7 @@ it("keeps long canvas history available instead of discarding it at 100 messages
     content: i === 0 ? "禁止改变灯珠形状" : "其他说明",
     time: new Date(1700000000000 + i).toISOString(),
   }));
-  expect(projectConversation(p)).toHaveLength(130);
+  expect(projectConversation(p).filter(m=>m.channel === "canvas")).toHaveLength(130);
   expect(buildProjectContext(p, "灯珠形状")).toContain("禁止改变灯珠形状");
   expect(
     validateImportedProject({
@@ -243,4 +243,34 @@ it("rejects malformed imported memory and oversized remembered messages", () => 
       project: p,
     }),
   ).toThrow();
+});
+
+it('automatically indexes all conversation branches, legacy replies and all canvases without pinning', async()=>{
+ const {normalizeProject,addCanvas,patchCanvas,canvasProject}=await import('./projectCanvases');
+ const {addConversation,patchConversation,conversationProject,rootConversationId}=await import('./projectConversations');
+ const {searchProjectConversation,exportProjectConversation}=await import('./projectMemory');
+ let p=normalizeProject(makeProject('全项目记忆'));
+ p.messages=[message(1,'主对话完整原文'),{...message(2,'旧版助手原文','assistant'),delivery:undefined}];
+ p=addConversation(p,'child-a','设计讨论');p=patchConversation(p,'child-a',{messages:[message(3,'子对话A原文')]});
+ p=addConversation(p,'child-b','文案讨论');p=patchConversation(p,'child-b',{messages:[message(4,'子对话B原文')]});
+ p=patchCanvas(p,p.canvases![0].id,{canvasChat:[{id:'canvas-root',role:'assistant',content:'默认画布原文',time:'now'}]});
+ p=addCanvas(p,'canvas-child','细节画布');p=patchCanvas(p,'canvas-child',{canvasChat:[{id:'canvas-other',role:'user',content:'子画布原文',time:'now'}]});
+ for(const view of [p,conversationProject(p,rootConversationId(p)),conversationProject(p,'child-a'),canvasProject(p,'canvas-child')]){
+   const history=projectConversation(view);expect(history).toHaveLength(6);
+   const context=buildProjectContext(view,'继续');
+   for(const content of ['主对话完整原文','旧版助手原文','子对话A原文','子对话B原文','默认画布原文','子画布原文'])expect(context).toContain(content);
+   expect(context).toContain('完整项目对话记录');expect(projectMemory(view).entries).toEqual([]);
+ }
+ const view={...conversationProject(p,'child-a'),messages:[message(3,'修订后的子对话A')]};
+ expect(buildProjectContext(view,'继续')).toContain('修订后的子对话A');expect(buildProjectContext(view,'继续')).not.toContain('子对话A原文');
+ expect(searchProjectConversation(view,'修订后')).toHaveLength(1);
+ expect(exportProjectConversation(view)).toContain('子画布原文');
+ const copy=createProjectCopy(view,'canvas');expect(projectConversation(copy)).toEqual([]);
+ expect(JSON.stringify(view)).not.toContain('project-history-source');
+ expect(structuredClone(view).id).toBe(p.id);
+});
+it('retrieves a matching passage after the first 1000 characters of an old assistant reply',()=>{
+ const p=makeProject('长对话');p.messages=[message(1,'无关段落。'.repeat(1000)+'关键决定：穹顶接头采用蓝色陶瓷。','assistant'),...Array.from({length:60},(_,i)=>message(i+2,'最近其他讨论。'.repeat(100)))];
+ const context=buildProjectContext(p,'穹顶接头是什么材质？');
+ expect(context).toContain('穹顶接头采用蓝色陶瓷');expect(estimatedTokens(context)).toBeLessThanOrEqual(14000);
 });

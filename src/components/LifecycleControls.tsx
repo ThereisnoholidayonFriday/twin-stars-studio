@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   Archive,
   MoreHorizontal,
@@ -27,22 +28,30 @@ export function LifecycleActions({
   onAction,
   onRename,
   disabled = false,
+  floating = false,
 }: {
   item: { archivedAt?: string; deletedAt?: string };
   name: string;
   onAction: (action: LifecycleAction) => void;
   onRename?: () => void;
   disabled?: boolean;
+  floating?: boolean;
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{left:number;top:number}>();
+  const closeMenu = () => {
+    if (ref.current) ref.current.open = false;
+    setPosition(undefined);
+  };
   useEffect(() => {
     const close = (e: Event) => {
       if (
         ref.current &&
-        (!ref.current.contains(e.target as Node) ||
+        ((!ref.current.contains(e.target as Node) && !menuRef.current?.contains(e.target as Node)) ||
           (e as KeyboardEvent).key === "Escape")
       )
-        ref.current.open = false;
+        closeMenu();
     };
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", close);
@@ -51,21 +60,24 @@ export function LifecycleActions({
       document.removeEventListener("keydown", close);
     };
   }, []);
+  useEffect(() => {
+    if (!floating || !position) return;
+    const dismiss = (e: Event) => { if (!menuRef.current?.contains(e.target as Node)) closeMenu(); };
+    window.addEventListener('scroll', dismiss, true);
+    window.addEventListener('resize', dismiss);
+    return () => { window.removeEventListener('scroll', dismiss, true); window.removeEventListener('resize', dismiss); };
+  }, [floating, position]);
   const status = itemStatus(item);
   const action = (value: LifecycleAction) => {
-    if (ref.current) ref.current.open = false;
+    closeMenu();
     onAction(value);
   };
-  return (
-    <details className="lifecycle-menu" ref={ref}>
-      <summary aria-label={`管理${name}`} title={`管理${name}`}>
-        <MoreHorizontal size={17} />
-      </summary>
-      <div className="lifecycle-menu-items" aria-label={`${name}管理操作`}>
+  const menu = (
+      <div ref={menuRef} className={`lifecycle-menu-items${floating ? ' lifecycle-menu-floating' : ''}`} style={floating ? {position:'fixed',left:position?.left,top:position?.top,right:'auto',zIndex:1000} : undefined} aria-label={`${name}管理操作`}>
         {onRename && status !== "deleted" && (
           <button
             onClick={() => {
-              if (ref.current) ref.current.open = false;
+              closeMenu();
               onRename();
             }}
           >
@@ -102,6 +114,18 @@ export function LifecycleActions({
           </button>
         )}
       </div>
+  );
+  return (
+    <details className="lifecycle-menu" ref={ref} onToggle={() => {
+      if (!floating) return;
+      if (!ref.current?.open) { setPosition(undefined); return; }
+      const rect = ref.current.getBoundingClientRect();
+      setPosition({left:Math.max(8,Math.min(rect.right-184,window.innerWidth-192)),top:Math.max(8,Math.min(rect.bottom+4,window.innerHeight-160))});
+    }}>
+      <summary aria-label={`管理${name}`} title={`管理${name}`}>
+        <MoreHorizontal size={17} />
+      </summary>
+      {floating ? position && createPortal(menu,document.body) : menu}
     </details>
   );
 }

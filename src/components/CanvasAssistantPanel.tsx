@@ -4,7 +4,7 @@ import { compileInline, encodePart, decodeParts, displayInline } from '../inline
 import { ResourceSources } from "./ProjectResources";
 import { projectFolders, type ResourceSource } from "../projectResources";
 import { memberTaskIssue } from "../projectMembers";
-import { rememberMessage } from "../projectMemory";
+
 import { useProjectActivity } from "../projectActivity";
 import { useConfirm } from "./LifecycleControls";
 import { useEffect, useRef, useState } from "react";
@@ -18,7 +18,7 @@ import {
   Copy,
   Trash2,
   RotateCcw,
-  BookmarkPlus,
+
 } from "lucide-react";
 import type { ModelConfig, Project } from "../types";
 import { modelIsImage } from "../modelApi";
@@ -332,29 +332,6 @@ export default function CanvasAssistantPanel(props: Props) {
                   }}
                 >
                   <Copy size={14} />
-                </button>
-              )}
-              {!showDeleted && (
-                <button
-                  title="记住这条"
-                  aria-label="记住这条"
-                  disabled={busy || props.running}
-                  onClick={() => {
-                    try {
-                      props.onProjectChange({
-                        memory: rememberMessage(
-                          props.getProject(),
-                          "canvas",
-                          m.id,
-                        ),
-                        folderMemories: undefined,
-                      });
-                    } catch (error) {
-                      setError((error as Error).message);
-                    }
-                  }}
-                >
-                  <BookmarkPlus size={14} />
                 </button>
               )}
               <button
