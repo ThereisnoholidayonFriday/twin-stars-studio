@@ -54,10 +54,13 @@ export async function resolveSkillPrompt(text: string, fallback?: { id: string; 
     if (part.type !== 'skill') continue;
     const installed = list.find(s => s.id === part.id && s.version === part.version && s.enabled);
     if (!installed) throw new Error(`Skill「${part.label}」已删除或停用，请重新选择。`);
-    if (installed.builtin || ['twin-stars','twin-stars-agent-max'].includes(installed.name.toLowerCase())) throw new Error('完整流程请从项目总管启动；自由对话请先点击「升级为方案决策」。');
     if (!parsed.skills.some(s => s.id === installed.id && s.version === installed.version)) parsed.skills.push(installed);
   }
-  if (parsed.skills.some(s => s.builtin || ['twin-stars','twin-stars-agent-max'].includes(s.name.toLowerCase()))) throw new Error('请在项目总管中启动完整流程；自由对话请先升级为方案决策。');
+  const coordinator = parsed.skills.some(s => s.builtin || ['twin-stars','twin-stars-agent-max'].includes(s.name.toLowerCase()));
+  if (coordinator) {
+    if (parsed.skills.some(s => !s.builtin && !['twin-stars','twin-stars-agent-max'].includes(s.name.toLowerCase()))) throw new Error('完整 Max 流程请单独调用，其他技能可以在后续对话中使用。');
+    return { coordinator: true, bindings: [], prompt: parsed.prompt || '根据项目资料开始完整制作流程', instructions: '', partial: false };
+  }
   const bindings = parsed.skills.length ? parsed.skills : fallback && fallback.id !== 'twin-stars-agent-max' ? [fallback] : [];
   let partial = false;
   const sections: string[] = [];
@@ -68,6 +71,7 @@ export async function resolveSkillPrompt(text: string, fallback?: { id: string; 
     sections.push(`技能：${skill.name}\n` + skill.documents.map(d => `[${d.path}]\n${d.content}`).join('\n'));
   }
   return {
+    coordinator: false,
     bindings: parsed.skills.map(({ id, version }) => ({ id, version })),
     prompt: parsed.prompt || (bindings.length ? '请按所选 Skill 开始工作；如需更多资料，请先向我说明。' : compiled.text),
     instructions: sections.length ? '\n用户本次明确选择的 Skill（当前用户要求优先；保持应用的工具、确认与返回格式要求；附带脚本及未注册工具不可执行）：\n' + sections.join('\n\n') : '',

@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { FolderOpen, Plus, RefreshCw, X } from "lucide-react";
 import type { Project } from "../types";
 import type { LinkedFolder } from "../folderAgent";
-import { projectFolders, type ResourceSource } from "../projectResources";
+import { linkedFolderPatch, projectFolders, type ResourceSource } from "../projectResources";
+import { importProjectFolders, folderImportSummary, importedFolderCounts, type FolderImportReport } from '../projectFolderImport';
 import "./ProjectResources.css";
 type Props = { project: Project; onChange: (patch: Partial<Project>) => void };
 type Status = {
@@ -493,7 +494,7 @@ export default function ProjectResourcesButton({ project, onChange }: Props) {
     </>
   );
 }
-function ResourceLibrary({
+export function ResourceLibrary({
   project,
   onChange,
   onClose,
@@ -515,6 +516,17 @@ function ResourceLibrary({
     [error, setError] = useState(""),
     [preview, setPreview] = useState<ResourceSource>();
   const key = folders.map((f) => f.id).join("|");
+  const [extracting, setExtracting] = useState(false), [extractionProgress, setExtractionProgress] = useState('');
+  const [extractionReport, setExtractionReport] = useState<FolderImportReport>();
+  async function extract(folderId?: string) {
+    if (extracting || busy) return;
+    setExtracting(true); setBusy(true); setError(''); setExtractionReport(undefined);
+    try {
+      const result = await importProjectFolders(() => projectRef.current, patch => { projectRef.current = { ...projectRef.current, ...patch }; onChange(patch); }, message => { if (alive.current) setExtractionProgress(message); }, folderId ? [folderId] : undefined);
+      if (alive.current) { setExtractionReport(result.report); setExtractionProgress(folderImportSummary(result.report)); }
+    } catch (error) { fail(error); }
+    finally { if (alive.current) { setExtracting(false); setBusy(false); } }
+  }
   const fail = (e: unknown) => {
     if (alive.current) setError(e instanceof Error ? e.message : String(e));
   };
@@ -568,15 +580,7 @@ function ResourceLibrary({
         return;
       }
       if (result.folder && alive.current) {
-        const current = projectFolders(projectRef.current);
-        onChange({
-          linkedFolders: [
-            ...current.filter((f) => f.id !== result.folder!.id),
-            result.folder,
-          ],
-          linkedFolder: undefined,
-          folderMemories: undefined,
-        });
+        onChange(linkedFolderPatch(projectRef.current, result.folder));
       }
     } catch (e) {
       fail(e);
@@ -673,7 +677,7 @@ function ResourceLibrary({
       <header>
         <div>
           <h2>项目资料</h2>
-          <p>关联一次，按需读取。用于分析的内容会发送给当前项目成员的 API。</p>
+          <p>关联目录后可提取文档正文、原文件和图片到项目。总管启动前会自动提取；用于分析的内容会发送给当前项目成员的 API。</p>
         </div>
         <button aria-label="关闭项目资料" onClick={onClose}>
           <X size={18} />
@@ -690,7 +694,10 @@ function ResourceLibrary({
             关联文件夹
           </button>
           <span>仅在授权目录内读取</span>
+          {!!folders.length && <button disabled={busy || extracting} onClick={() => void extract()}>提取全部资料到项目</button>}
         </div>
+        {extractionProgress && <p role="status">{extractionProgress}</p>}
+        {!!extractionReport?.warnings.length && <details className="resource-warning"><summary>提取提示 · {extractionReport.warnings.length}</summary>{extractionReport.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
         {!folders.length && (
           <p className="resource-empty">
             添加产品资料、品牌规范或参考素材所在目录，无需逐个上传文件。
@@ -698,6 +705,7 @@ function ResourceLibrary({
         )}
         {folders.map((f) => {
           const s = statuses[f.id] || {};
+          const imported = importedFolderCounts(project, f.id);
           return (
             <article className="resource-folder" key={f.id}>
               <div>
@@ -706,6 +714,7 @@ function ResourceLibrary({
                   {f.name}
                 </strong>
                 <small title={f.path}>{f.path}</small>
+                <p>已提取到项目 · {imported.documents} 份资料 · {imported.images} 张图片</p>
                 <p role="status">
                   {s.state === "indexing"
                     ? `正在同步 · 已扫描 ${s.processed || 0} 个文件`
@@ -735,6 +744,7 @@ function ResourceLibrary({
                 )}
               </div>
               <div className="resource-folder-controls">
+                <button disabled={busy || extracting} onClick={() => void extract(f.id)}>提取到项目</button>
                 <select
                   aria-label={`${f.name} 资料分类`}
                   value={f.category || "产品资料"}

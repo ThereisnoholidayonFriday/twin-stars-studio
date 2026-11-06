@@ -81,8 +81,9 @@ import {
 import { projectSets } from "../designSets";
 import { formatLatency, type ChatInput } from "../modelApi";
 import { requestWorkbenchModel, workbenchModelAction } from "../workbenchModel";
-import { projectFolders } from "../projectResources";
-import { ResourceSources } from "./ProjectResources";
+import { linkedFolderPatch, projectFolders } from "../projectResources";
+import { isChildConversation } from '../projectConversations';
+import { ResourceLibrary, ResourceSources } from "./ProjectResources";
 import ModelCallDetails from "./ModelCallDetails";
 import ImageGenerationProgress from "./ImageGenerationProgress";
 import RequestElapsed from "./RequestElapsed";
@@ -182,6 +183,9 @@ export default function Workbench({
   onAngle,
   onNotify,
   onSettings,
+  onAssetFolders,
+  assetFolderRequest,
+  onAssetFolderRequestHandled,
 }: WorkbenchProps) {
   const confirm = useConfirm();
   const imageSettings = workbenchImageSettings(project.workbenchImageSettings);
@@ -194,6 +198,17 @@ export default function Workbench({
     project.stage === "complete" ? "review" : project.stage,
   );
   const [message, setMessage] = useState(() => (project.composerDraft || []).map(encodePart).join(""));
+  useEffect(() => {
+    if (!assetFolderRequest) return;
+    const existing = new Set(decodeParts(message).flatMap(part => part.type === "image" ? [part.id] : []));
+    const candidates = project.assets.filter(asset => assetFolderRequest.assetIds.includes(asset.id) && !existing.has(asset.id) && isActiveItem(asset));
+    const images = candidates.slice(0, Math.max(0, 128 - existing.size));
+    setMessage(message + images.map(asset => encodePart({ type: "image", id: asset.id, label: asset.name, version: String(asset.version) })).join(""));
+    onNotify(candidates.length > images.length
+      ? `文件夹已关联，本轮新增 ${images.length} 张引用；已达到 128 张上限，其余 ${candidates.length - images.length} 张保留在项目图片中。`
+      : images.length ? `文件夹已关联，已将 ${images.length} 张图片加入本轮引用。` : "文件夹已关联，其中图片已在本轮引用中。");
+    onAssetFolderRequestHandled?.();
+  }, [assetFolderRequest?.id]);
   const [composerExpanded, setComposerExpanded] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   const [currentRequest, setCurrentRequest] = useState<{
@@ -237,6 +252,7 @@ export default function Workbench({
     documentIds.includes(document.id),
   );
   const [referencePickerOpen, setReferencePickerOpen] = useState(false);
+  const [resourcesOpen, setResourcesOpen] = useState(false);
   const [projectImagesOpen, setProjectImagesOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const referenceAssets = referenceIds.flatMap((id) => {
@@ -495,16 +511,7 @@ export default function Workbench({
       const result = await bridge.choose(initialPath, activeId);
       if (!mountedRef.current || activeId !== projectRef.current.id) return;
       if (result.ok && result.folder) {
-        patch({
-          linkedFolders: [
-            ...projectFolders(projectRef.current).filter(
-              (f) => f.id !== result.folder!.id,
-            ),
-            result.folder,
-          ],
-          linkedFolder: undefined,
-          folderMemories: {},
-        });
+        patch(linkedFolderPatch(projectRef.current, result.folder));
         addMessage(
           `已关联「${result.folder.name}」，可直接提问，助手会按需读取文件。`,
           "system",
@@ -688,23 +695,34 @@ export default function Workbench({
     finally { resolvingSkill.current = false; }
     if (!mountedRef.current || projectRef.current.id !== projectId) return;
     const text = invocation.prompt;
+    if (invocation.coordinator && isChildConversation(projectRef.current)) {
+      onNotify('请在项目主对话中调用 Max，子对话与主项目共享资料，不另建总管任务。');
+      return;
+    }
+    if (invocation.coordinator && projectRef.current.skillRunId) {
+      window.dispatchEvent(new CustomEvent('studio:coordinator-open', { detail: projectRef.current.id }));
+      onNotify('项目总管已有任务，已打开当前进度。输入内容已保留。');
+      return;
+    }
     const folder = localFolderPath(text);
-    if (folder) {
+    if (folder && !invocation.coordinator) {
       if (await linkFolder(folder)) setMessage("");
       setEditingMessageId(null);
       draftBeforeEdit.current = null;
       return;
     }
     if (
-      projectRef.current.kind !== "chat" &&
-      (projectRef.current.skillBinding?.id === "twin-stars-agent-max" || /^@项目总管(?:\s|$)/.test(rawText)) &&
+      (invocation.coordinator || projectRef.current.kind !== "chat") &&
+      (invocation.coordinator || projectRef.current.skillBinding?.id === "twin-stars-agent-max" || /^@项目总管(?:\s|$)/.test(rawText)) &&
       !invocation.bindings.length &&
       !projectRef.current.skillRunId
     ) {
       setChatBusy(true);
       try {
         const current = projectRef.current;
-        const result = await startMaxProject(current, models, text.replace(/^@项目总管\s*/, ''));
+        const prepared = invocation.coordinator ? { ...current, kind: 'decision' as const, category: 'set' as const, skillBinding: { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' } } : current;
+        if (invocation.coordinator) patch({ kind: prepared.kind, category: prepared.category, skillBinding: prepared.skillBinding });
+        const result = await startMaxProject(prepared, models, text.replace(/^@项目总管\s*/, ''), patch, onNotify, () => projectRef.current);
         patch({
           skillRunId: result.id,
           autoRunPaused: true,
@@ -1547,6 +1565,7 @@ export default function Workbench({
           void upload(event.dataTransfer.files);
       }}
     >
+      {resourcesOpen && <ResourceLibrary project={project} onChange={patch} onClose={() => setResourcesOpen(false)} />}
       {materialSelection && (
         <MaterialImport
           selection={materialSelection}
@@ -1600,6 +1619,7 @@ export default function Workbench({
           onSettings={onSettings}
         />
         <div className="management-actions" style={{ padding: "8px 24px" }}>
+          {onAssetFolders && <button className="button secondary" onClick={onAssetFolders}><FolderOpen size={14} />关联资产文件夹{project.linkedAssetFolderIds?.length ? ` · ${project.linkedAssetFolderIds.length}` : ""}</button>}
           {showDeletedMessages && (
             <button
               className="button secondary"
@@ -1927,6 +1947,11 @@ export default function Workbench({
             <button onClick={() => go("production")}>制作进度</button>
           </div>
           <div className="wb-composer">
+            {projectFolders(project).length > 0 && (
+              <button type="button" className="wb-link-folder" title={projectFolders(project).map(folder => folder.path).join("\n")} onClick={() => setResourcesOpen(true)}>
+                <FolderOpen size={14} />项目资料 · {projectFolders(project).length} 个关联文件夹
+              </button>
+            )}
             <div className="wb-editor-heading">
               {composerExpanded && <span>编辑消息</span>}
               <button
@@ -2213,11 +2238,11 @@ export default function Workbench({
                       e.currentTarget
                         .closest("details")
                         ?.removeAttribute("open");
-                      void linkFolder(localFolderPath(message) || undefined);
+                      setResourcesOpen(true);
                     }}
                   >
                     <FolderOpen size={16} />
-                    关联本地文件夹
+                    关联本地文件夹{projectFolders(project).length ? ` · ${projectFolders(project).length}` : ""}
                   </button>
                 </div>
               </details>

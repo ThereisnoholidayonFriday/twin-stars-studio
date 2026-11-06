@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -10,8 +11,12 @@ import {
 import { createPortal } from "react-dom";
 import {
   Archive,
+  Grid2X2,
+  MessageSquarePlus,
   MoreHorizontal,
   Pencil,
+  Pin,
+  PinOff,
   RotateCcw,
   Trash2,
 } from "lucide-react";
@@ -27,13 +32,19 @@ export function LifecycleActions({
   name,
   onAction,
   onRename,
+  onAddCanvas,
+  onAddConversation,
+  onTogglePin,
   disabled = false,
   floating = false,
 }: {
-  item: { archivedAt?: string; deletedAt?: string };
+  item: { archivedAt?: string; deletedAt?: string; pinnedAt?: string };
   name: string;
   onAction: (action: LifecycleAction) => void;
   onRename?: () => void;
+  onAddCanvas?: () => void;
+  onAddConversation?: () => void;
+  onTogglePin?: () => void;
   disabled?: boolean;
   floating?: boolean;
 }) {
@@ -67,6 +78,13 @@ export function LifecycleActions({
     window.addEventListener('resize', dismiss);
     return () => { window.removeEventListener('scroll', dismiss, true); window.removeEventListener('resize', dismiss); };
   }, [floating, position]);
+  useLayoutEffect(() => {
+    if (!floating || !position || !menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    const left = Math.max(8, Math.min(position.left, window.innerWidth - rect.width - 8));
+    const top = Math.max(8, Math.min(position.top, window.innerHeight - rect.height - 8));
+    if (left !== position.left || top !== position.top) setPosition({ left, top });
+  }, [floating, position]);
   const status = itemStatus(item);
   const action = (value: LifecycleAction) => {
     closeMenu();
@@ -74,6 +92,17 @@ export function LifecycleActions({
   };
   const menu = (
       <div ref={menuRef} className={`lifecycle-menu-items${floating ? ' lifecycle-menu-floating' : ''}`} style={floating ? {position:'fixed',left:position?.left,top:position?.top,right:'auto',zIndex:1000} : undefined} aria-label={`${name}管理操作`}>
+        {status === "active" && (onAddCanvas || onAddConversation) && (
+          <>
+            {onAddConversation && <button disabled={disabled} onClick={() => { closeMenu(); onAddConversation(); }}>
+              <MessageSquarePlus size={14} />新建子对话
+            </button>}
+            {onAddCanvas && <button disabled={disabled} onClick={() => { closeMenu(); onAddCanvas(); }}>
+              <Grid2X2 size={14} />创建子画布
+            </button>}
+            <div className="lifecycle-menu-divider" role="separator" />
+          </>
+        )}
         {onRename && status !== "deleted" && (
           <button
             onClick={() => {
@@ -83,6 +112,12 @@ export function LifecycleActions({
           >
             <Pencil size={14} />
             重命名
+          </button>
+        )}
+        {onTogglePin && status === 'active' && (
+          <button disabled={disabled} onClick={() => { closeMenu(); onTogglePin(); }}>
+            {item.pinnedAt ? <PinOff size={14} /> : <Pin size={14} />}
+            {item.pinnedAt ? '取消置顶' : '置顶'}
           </button>
         )}
         {status === "active" && (

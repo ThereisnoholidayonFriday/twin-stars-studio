@@ -3,9 +3,9 @@ import { projectHasLocalActivity } from "./projectActivity";
 
 export type ItemStatus = "active" | "archived" | "deleted";
 export type LifecycleAction = "archive" | "trash" | "restore" | "purge";
-type ManagedItem = { archivedAt?: string; deletedAt?: string };
+type ManagedItem = { archivedAt?: string; deletedAt?: string; purgedAt?: string };
 export function itemStatus(item: ManagedItem): ItemStatus {
-  return item.deletedAt ? "deleted" : item.archivedAt ? "archived" : "active";
+  return item.deletedAt || item.purgedAt ? "deleted" : item.archivedAt ? "archived" : "active";
 }
 export function isActiveItem(item: ManagedItem) {
   return itemStatus(item) === "active";

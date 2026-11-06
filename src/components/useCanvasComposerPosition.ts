@@ -21,11 +21,12 @@ export function useCanvasComposerPosition(
       const node = anchorId ? nodeLookup.get(anchorId) : undefined;
       const width = Math.max(0, Math.min(expanded ? 920 : 620, size.width - 28));
       const height = Math.max(100, size.height - 28);
+      const actionHeight = node?.data.url && ["image", "result"].includes(String(node.data.kind)) ? 40 : 0;
       const anchor = node ? {
         x: node.internals.positionAbsolute.x * transform[2] + transform[0],
         y: node.internals.positionAbsolute.y * transform[2] + transform[1],
         width: (node.measured.width || node.width || 480) * transform[2],
-        height: (node.measured.height || node.height || 340) * transform[2],
+        height: ((node.measured.height || node.height || 340) + actionHeight) * transform[2],
       } : undefined;
       const position = expanded ? {left: (size.width - width) / 2, top: 14} : composerPosition(size, {width, height: size.panelHeight}, anchor);
       Object.assign(panel.style, {

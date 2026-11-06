@@ -1,9 +1,16 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { invocableSkills, insertSkill, parseSkillInvocations, resolveSkillPrompt, skillQueryAt, type InvocableSkill } from './skillInvocation';
 import { studioCall } from './studioServices';
+import { encodePart } from './inlineContent';
 vi.mock('./studioServices', () => ({ studioCall: vi.fn() }));
 const skill = (name: string, extra: Partial<InvocableSkill> = {}): InvocableSkill => ({ id: name, name, version: 'v1', enabled: true, status: 'ready', ...extra });
 beforeEach(() => vi.mocked(studioCall).mockReset());
+it('routes explicit Max text and chips to the coordinator without treating skill documents as a chat prompt', async () => {
+  vi.mocked(studioCall).mockResolvedValue([skill('twin-stars-agent-max', { builtin: true })]);
+  expect(await resolveSkillPrompt('$twin-stars-agent-max 开始')).toMatchObject({ coordinator: true, prompt: '开始', instructions: '' });
+  expect(await resolveSkillPrompt(encodePart({ type: 'skill', id: 'twin-stars-agent-max', version: 'v1', label: 'Twin Stars Agent Max' }) + '开始')).toMatchObject({ coordinator: true, prompt: '开始' });
+  expect(vi.mocked(studioCall).mock.calls.every(([action]) => action === 'skills.list')).toBe(true);
+});
 it('opens slash and dollar suggestions at word boundaries, not URLs or code', () => {
   expect(skillQueryAt('/文案', 3)?.query).toBe('文案');
   expect(skillQueryAt('请用 $writer', 10)?.prefix).toBe('$');

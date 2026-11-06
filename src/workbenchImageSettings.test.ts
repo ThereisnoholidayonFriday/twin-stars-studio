@@ -58,7 +58,7 @@ it("preserves Auto and forwards it without fixed size while retaining resolution
   );
   expect(payload).toMatchObject({ aspectRatio: "auto", imageResolution: "4K" });
   expect(payload).not.toHaveProperty("size");
-  expect(payload.prompt).toContain("自动决定画幅比例");
+  expect(payload.prompt).toContain("自动决定合适的画幅比例");
 });
 it.each(["1K", "2K", "4K"] as const)(
   "sends %s and all selected ratios without losing orientation",

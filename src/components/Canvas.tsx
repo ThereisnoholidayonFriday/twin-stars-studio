@@ -1,7 +1,9 @@
 import { angleBackReference } from "../multiAngle";
 import { visibleCanvasEdges } from '../canvasEdges';
+import { isCanvasTextFile, readCanvasTextFile } from '../canvasTextImport';
+import { canvasNodeOutputSettings, canvasReferenceTaskData, generationProgressEdges, replayCanvasResult, snapshotCanvasVisualInputs, type CanvasGenerationReplay, type CanvasGenerationSettings } from '../canvasGeneration';
 import { insertInline } from './InlineInput';
-import { compileInline, displayInline, encodePart } from '../inlineContent';
+import { compileInline, displayInline } from '../inlineContent';
 import {
   useProjectActivity,
   useProjectSessionVisibility,
@@ -44,6 +46,7 @@ import {
   ChevronRight,
   Copy,
   FileText,
+  FolderOpen,
   Focus,
   Group,
   ImagePlus,
@@ -75,7 +78,7 @@ import {
   Square,
   ListChecks,
 } from "lucide-react";
-import { resolveNodePorts, validateNodePorts, connectionPortIssue, inputHandle, outputHandle, outputKind } from '../canvasPorts';
+import { resolveNodePorts, validateNodePorts, connectedNodePrompt, connectionPortIssue, inputHandle, outputHandle, outputKind } from '../canvasPorts';
 import { isImageOperation } from '../canvasOperationTasks';
 import { composeGrid } from '../canvasPixels';
 import { requestCanvasModel, selectCanvasModel } from "../canvasModel";
@@ -126,7 +129,7 @@ import {
 } from "../canvasAssistant";
 import { linkNewNode, type PendingCanvasLink } from "../canvasNodeUI";
 import {
-  AVAILABLE_OPERATIONS,
+  CANVAS_NODE_OPERATIONS,
   isAvailableOperation,
   CATEGORY_LABELS,
   getOperation,
@@ -150,6 +153,7 @@ type CanvasRun = {
   cancelled: boolean;
   projectId: string;
   workflow?: boolean;
+  replay?: CanvasGenerationReplay;
   controller: AbortController;
 };
 type ConnectionDrag = {
@@ -160,12 +164,12 @@ type ConnectionDrag = {
 };
 const uid = () => crypto.randomUUID();
 const kindNames = {
-  image: "参考图片",
-  prompt: "提示词",
-  generate: "图片生成",
+  image: "导入图片",
+  prompt: "文本",
+  generate: "生成图片",
   result: "生成结果",
   detail: "详情项目",
-  group: "节点组",
+  group: "创建组",
 };
 
 export function reachableNodes(
@@ -438,6 +442,7 @@ export function canConnectCards(
 function GenerationPlaceholder({ data }: NodeProps<StudioNode>) {
   return (
     <div className="canvas-generation-placeholder">
+      <Handle id="progress-input" type="target" position={Position.Left} isConnectable={false} />
       <ImageGenerationProgress
         progressKey={String(data.progressKey)}
         label={data.label}
@@ -471,6 +476,7 @@ function CanvasWorkspace({
   promptTemplates,
   requestedRun,
   onRequestedRunHandled,
+  onAssetFolders,
 }: CanvasProps) {
   const [dragNodes, setDragNodes] = useState<StudioNode[] | null>(null);
   const nodeDragging = useRef(false);
@@ -514,7 +520,7 @@ function CanvasWorkspace({
   const [undoStack, setUndoStack] = useState<Snapshot[]>([]);
   const [redoStack, setRedoStack] = useState<Snapshot[]>([]);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(true);
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [nodeSidebarOpen, setNodeSidebarOpen] = useState(false);
   const [zoom, setZoom] = useState(() =>
@@ -982,6 +988,37 @@ function CanvasWorkspace({
     },
     [onEdit],
   );
+  const importCanvasFiles = async (files: FileList | File[], point?: { x: number; y: number }, targetId?: string) => {
+    const list = Array.from(files);
+    const images = list.filter(file => file.type.startsWith('image/'));
+    const texts = list.filter(isCanvasTextFile);
+    const projectId = projectRef.current.id;
+    if (images.length) await importImages(images, targetId);
+    if (projectRef.current.id !== projectId) return;
+    const imported: CanvasNodeData[] = [];
+    for (const file of texts) {
+      try { imported.push(await readCanvasTextFile(file)); }
+      catch (error) { onNotify(error instanceof Error ? error.message : `无法读取 ${file.name}。`); }
+    }
+    const p = projectRef.current;
+    if (p.id !== projectId) { onNotify('项目已切换，本次文本未加入其他项目。'); return; }
+    if (!imported.length) {
+      if (!images.length && !texts.length) onNotify('请导入图片或 TXT 文本文件。');
+      return;
+    }
+    const target = p.nodes.find(node => node.id === targetId);
+    const targetPoint = target ? nodeWorldPosition(target, p.nodes) : undefined;
+    const position = point || (targetPoint ? { x: targetPoint.x - 380, y: targetPoint.y } : flow.screenToFlowPosition({ x: window.innerWidth * 0.45, y: window.innerHeight * 0.35 }));
+    const nodes: StudioNode[] = imported.map((data, index) => ({ id: uid(), type: 'studio', data, selected: !target, position: { x: position.x + index * 380, y: position.y } }));
+    const connected = target && acceptsCanvasSource(nodes[0].data, target.data);
+    const edges = connected ? [...p.edges, ...nodes.map(node => ({ id: uid(), source: node.id, sourceHandle: outputHandle('text'), target: target.id, type: 'default' }))] : p.edges;
+    history();
+    const patch = { nodes: invalidateResults([...p.nodes.map(node => ({ ...node, selected: node.id === target?.id })), ...nodes], edges, target ? [target.id] : [], false), edges };
+    projectRef.current = { ...p, ...patch };
+    onChange(patch);
+    setSelectedId(target?.id || nodes[0].id);
+    onNotify(`已导入 ${nodes.length} 份文本${connected ? '并连接到当前节点' : '，可连接到生成图片节点'}。`);
+  };
   const getInputs = (node: StudioNode) => {
     const p = projectRef.current;
     const directSources = resolveOperationSources(p.nodes, p.edges, node.id);
@@ -1001,8 +1038,8 @@ function CanvasWorkspace({
     const groups = directSources.filter((n) => n.data.kind === "group");
     const resolved = resolveNodePorts(p.nodes, p.edges, node);
     const operationInputs = getOperation(inferOperation(node.data)).inputs;
-    const upstreamText = operationInputs.filter(role => ['text', 'document', 'brand'].includes(role.kind)).flatMap(role => resolved.ports[role.key].filter(n => n.data.prompt).map(n => `${role.label}：\n${n.data.prompt}`));
-    const inline = compileInline([node.data.prompt || '', ...upstreamText].filter(Boolean).join('\n'));
+    const upstreamText = connectedNodePrompt(node, resolved);
+    const inline = compileInline([node.data.prompt || '', upstreamText].filter(Boolean).join('\n'));
     const missingInline: string[] = [];
     for (const imageId of inline.images) {
       let source = p.nodes.find(n => (n.id === imageId || n.data.assetId === imageId) && n.data.url);
@@ -1053,6 +1090,12 @@ function CanvasWorkspace({
       missingInline,
     };
   };
+  const firstSizeReference = (input: ReturnType<typeof getInputs>) => {
+    const first = input.roleImages.find(reference => reference.role !== 'mask')?.node || input.imageNodes[0];
+    if (!first) return undefined;
+    const asset = projectRef.current.assets.find(asset => asset.id === first.data.assetId);
+    return { width: first.data.width ?? asset?.width ?? 0, height: first.data.height ?? asset?.height ?? 0 };
+  };
   const angleNode = (id: string) => {
     const p = projectRef.current;
     const node = p.nodes.find((n) => n.id === id);
@@ -1080,10 +1123,33 @@ function CanvasWorkspace({
     let p = projectRef.current;
     let node = p.nodes.find((n) => n.id === id);
     if (!node || run.cancelled || run.projectId !== p.id) return false;
-    const operationId = inferOperation(node.data);
+    const replay = run.replay?.nodeId === id ? run.replay : undefined;
+    const visualInputs = replay?.visualInputs || snapshotCanvasVisualInputs(node.data);
+    const operationId = replay?.operation || inferOperation(node.data);
     const definition = getOperation(operationId);
-    const params = normalizeOperationParams(operationId, node.data.params);
+    const params = normalizeOperationParams(operationId, replay?.params || node.data.params);
     const input = getInputs(node);
+    const originalInputPrompt = input.prompt;
+    const originalInputImages = input.imageNodes.map(n => [n.id, n.data.url]);
+    if (replay?.prompt !== undefined) input.prompt = replay.prompt;
+    if (replay?.references) {
+      input.resolved = { ports: Object.fromEntries(definition.inputs.map(role => [role.key, []])), errors: [] };
+      input.roleImages = replay.references.map(reference => {
+        const source = p.nodes.find(n => n.id === reference.nodeId);
+        const asset = p.assets.find(a => a.id === reference.assetId);
+        if (asset?.deletedAt || asset?.archivedAt) throw new Error('原生成参考图已归档或删除，请恢复后再试。');
+        const refNode: StudioNode | undefined = asset ? { id: reference.nodeId, position: { x: 0, y: 0 }, data: { kind: 'image', label: asset.name, url: asset.url, assetId: asset.id, width: asset.width, height: asset.height } } : source;
+        if (!refNode?.data.url) throw new Error('原生成参考图已不可用，请恢复参考图后再试。');
+        input.resolved.ports[reference.role]?.push(refNode);
+        return { node: refNode, role: reference.role };
+      });
+      input.imageNodes = input.roleImages.map(reference => reference.node);
+      input.refNode = input.imageNodes[0];
+      input.ref = p.assets.find(asset => asset.id === input.refNode?.data.assetId);
+      input.pendingSources = [];
+      input.groups = [];
+      input.missingInline = [];
+    }
     if (input.missingInline.length) throw new Error("行内引用的图片已不可用，请重新选择。");
     if (input.pendingSources.length) {
       onNotify(
@@ -1092,11 +1158,11 @@ function CanvasWorkspace({
       return false;
     }
     if (input.imageNodes.some(n => n.data.assetId && p.assets.some(a => a.id === n.data.assetId && (a.deletedAt || a.archivedAt)))) throw new Error('参考图片已归档或移至回收站，请恢复后再运行。');
-    const portErrors = validateNodePorts(node, input.resolved);
-    if (node.data.selectionMask) {
+    const portErrors = validateNodePorts(replay ? { ...node, data: { ...node.data, operation: operationId, prompt: input.prompt } } : node, input.resolved);
+    if (visualInputs.selectionMask) {
       if (input.resolved.ports.mask?.length) portErrors.push('请在接入蒙版和手绘选区中保留一种，避免选区冲突。');
       const sourceRole = operationId === 'migrate' ? 'target' : 'source';
-      if (node.data.selectionMaskSourceId && !input.resolved.ports[sourceRole]?.some(n => n.id === node!.data.selectionMaskSourceId))
+      if (visualInputs.selectionMaskSourceId && !input.resolved.ports[sourceRole]?.some(n => n.id === visualInputs.selectionMaskSourceId))
         portErrors.push('选区对应的原图已更换，请重新绘制选区。');
       if (operationId === 'migrate' && input.resolved.ports.target.length > 1) portErrors.push('使用手绘选区时每次只能迁移到一张对应场景。');
     }
@@ -1199,26 +1265,12 @@ function CanvasWorkspace({
       }
     }
     let actualSize = resolveOperationSize({
-      sizeMode:
-        (node.data.outputSizeMode === "original"
-          ? "auto"
-          : node.data.outputSizeMode) ||
-        (node.data.sizeMode === "manual" ? "custom" : "auto"),
+      ...canvasNodeOutputSettings(node.data),
       ratio: node.data.ratio,
-      resolution: (node.data.resolution === "original"
-        ? "2K"
-        : node.data.resolution || "2K") as CanvasComposerValue["resolution"],
       width: node.data.width,
       height: node.data.height,
       prompt: input.prompt,
-      reference:
-        input.ref ||
-        (input.refNode
-          ? {
-              width: input.refNode.data.width || 1024,
-              height: input.refNode.data.height || 1024,
-            }
-          : undefined),
+      reference: firstSizeReference(input),
       defaults: { width: p.defaultWidth, height: p.defaultHeight },
     });
     if (input.refNode && ['repair', 'retouch', 'compose', 'migrate', 'relight', 'cutout', 'layer-separate', 'upscale', 'outpaint'].includes(operationId)) {
@@ -1228,6 +1280,7 @@ function CanvasWorkspace({
       if (operationId !== 'outpaint' || !['ratio', 'custom'].includes(String(node.data.outputSizeMode)))
         actualSize = { width: Math.round(width * factor), height: Math.round(height * factor), source: 'original', sourceLabel: '输入图像素', conflict: false, warnings: [] };
     }
+    if (replay?.size) actualSize = replay.size;
     if (isLocalImageOperation(operationId, params) || operationId === 'grid') {
       if (!input.refNode?.data.url) {
         onNotify("先连接一张图片，或在画布上选择图片再使用该工具。");
@@ -1251,16 +1304,8 @@ function CanvasWorkspace({
           const targetSize =
             operationId === "resize"
               ? resolveOperationSize({
-                  sizeMode:
-                    node.data.outputSizeMode === "original"
-                      ? "auto"
-                      : node.data.outputSizeMode ||
-                        (node.data.sizeMode === "manual" ? "custom" : "auto"),
+                  ...canvasNodeOutputSettings(node.data),
                   ratio: node.data.ratio,
-                  resolution: (node.data.resolution === "original"
-                    ? "2K"
-                    : node.data.resolution ||
-                      "2K") as CanvasComposerValue["resolution"],
                   width: node.data.width,
                   height: node.data.height,
                   prompt: input.prompt,
@@ -1381,7 +1426,7 @@ function CanvasWorkspace({
     }
     const imageOutput = isImageOperation(operationId);
     // An explicitly selected model must never silently fall back to another provider.
-    const requestedModelId = node.data.modelId;
+    const requestedModelId = replay?.modelId || node.data.modelId;
     const model = requestedModelId
       ? models.find((m) => m.id === requestedModelId)
       : selectCanvasModel(models, operationId, params);
@@ -1408,23 +1453,26 @@ function CanvasWorkspace({
       throw new Error(
         "连接的图片含旧版演示预览（带白边和演示文字）。请连接原图，或在旧结果下点击“从原图重新生成”。",
       );
+    const resolution = replay?.resolution || node.data.resolution;
+    const count = replay?.count || node.data.count || Number(params.count || 1);
+    const language = replay?.language || node.data.language;
     const outputTarget: ImageOutputTarget = {
       size: actualSize,
       nativeBudget:
-        model.imageAdapter === "evolink-gpt" && node.data.resolution === "4K"
+        model.imageAdapter === "evolink-gpt" && resolution === "4K"
           ? 8294400
           : undefined,
-      count: (node.data.count || Number(params.count || 1)) * (operationId === 'migrate' ? Math.max(1, input.resolved.ports.target.length) : operationId === 'replicate' ? Math.max(1, input.resolved.ports.reference.length) : 1),
+      count: count * (operationId === 'migrate' ? Math.max(1, input.resolved.ports.target.length) : operationId === 'replicate' ? Math.max(1, input.resolved.ports.reference.length) : 1),
       resolution:
-        node.data.resolution === "1K" || node.data.resolution === "4K"
-          ? node.data.resolution
+        resolution === "1K" || resolution === "4K"
+          ? resolution
           : "2K",
       nativeTier:
         (model.protocol === "gemini" ||
           usesApilioBanana(model) ||
           model.imageAdapter === "evolink-gemini" ||
           model.imageAdapter === "evolink-gpt") &&
-        !["custom", "original", "prompt-pixels"].includes(actualSize.source),
+        !["custom", "original"].includes(actualSize.source),
     };
     // Capture the actual combined prompt, not the mutable upstream draft.
     if (prompt.trim()) {
@@ -1451,16 +1499,17 @@ function CanvasWorkspace({
         model,
         prompt,
         params,
-        language: node.data.language,
+        language,
         references: [ ...input.roleImages.map(({ node: n, role }) => ({ url: n.data.url!, name: n.data.label, role })),
-          ...(operationId === 'angle' ? angleBackReference(node.data.angle) : []),
-          ...(typeof node.data.selectionMask === 'string' ? [{ url: node.data.selectionMask, name: '手绘选区', role: 'mask' }] : []) ],
+          ...(operationId === 'angle' ? angleBackReference(visualInputs.angle) : []),
+          ...(visualInputs.selectionMask ? [{ url: visualInputs.selectionMask, name: '手绘选区', role: 'mask' }] : []) ],
         plannerModel: selectCanvasModel(models, 'prompt-reverse'),
-        count: node.data.count || Number(params.count || 1),
-        resolution: outputTarget.nativeTier
+        count,
+        resolution: !["custom", "original"].includes(actualSize.source)
           ? outputTarget.resolution
           : undefined,
         size: imageOutput ? actualSize : undefined,
+        ...(actualSize.aspectRatio ? { aspectRatio: actualSize.aspectRatio } : {}),
       },
       run.controller.signal,
       (index, progress) => {
@@ -1478,10 +1527,10 @@ function CanvasWorkspace({
       JSON.stringify(currentNode.data) !== JSON.stringify(node.data) ||
       JSON.stringify(latest.edges.filter((e) => e.target === id)) !==
         JSON.stringify(p.edges.filter((e) => e.target === id)) ||
-      getInputs(currentNode).prompt !== prompt ||
+      getInputs(currentNode).prompt !== originalInputPrompt ||
       JSON.stringify(
         getInputs(currentNode).imageNodes.map((n) => [n.id, n.data.url]),
-      ) !== JSON.stringify(imageNodes.map((n) => [n.id, n.data.url]));
+      ) !== JSON.stringify(originalInputImages);
     const outputAssets: Asset[] = reply.images.map((url, index) => ({
       id: uid(),
       name: `${node.data.label} · ${model.name} ${index + 1}`,
@@ -1563,10 +1612,10 @@ function CanvasWorkspace({
     const stale =
       changed ||
       JSON.stringify(liveNode.data) !== JSON.stringify(currentNode.data) ||
-      getInputs(liveNode).prompt !== prompt ||
+      getInputs(liveNode).prompt !== originalInputPrompt ||
       JSON.stringify(
         getInputs(liveNode).imageNodes.map((n) => [n.id, n.data.url]),
-      ) !== JSON.stringify(imageNodes.map((n) => [n.id, n.data.url]));
+      ) !== JSON.stringify(originalInputImages);
     const status = stale
       ? "输入已变化 · 历史结果"
       : incomplete
@@ -1605,6 +1654,7 @@ function CanvasWorkspace({
             kind: "result",
             prompt,
             generationPrompt: prompt,
+            generationSettings: { operation: operationId, modelId: model.id, params: { ...params }, resolution, language, count, visualInputs, references: input.roleImages.map(({ node: source, role }) => ({ nodeId: source.id, role, assetId: source.data.assetId })) } satisfies CanvasGenerationSettings,
             label: asset.name,
             assetId: asset.id,
             url: asset.url,
@@ -1702,10 +1752,10 @@ function CanvasWorkspace({
     if (!node || run.cancelled || projectRef.current.id !== run.projectId)
       return false;
     setRunStates((states) => ({ ...states, [id]: "running" }));
-    const imageRun = isImageOperation(inferOperation(node.data));
+    const imageRun = isImageOperation(run.replay?.operation || inferOperation(node.data));
     const count = Math.max(
       1,
-      Math.min(4, Number(node.data.count || node.data.params?.count || 1)),
+      Math.min(4, Number(run.replay?.count || node.data.count || node.data.params?.count || 1)),
     );
     const keys = Array.from({ length: imageRun ? count : 0 }, (_, index) =>
       generationKey("canvas", run.projectId, id, String(index)),
@@ -1713,20 +1763,13 @@ function CanvasWorkspace({
     if (imageRun) {
       const p = projectRef.current;
       const input = getInputs(node);
-      const size = resolveOperationSize({
-        sizeMode: node.data.outputSizeMode || "auto",
+      const size = run.replay?.size || resolveOperationSize({
+        ...canvasNodeOutputSettings(node.data),
         ratio: node.data.ratio,
         width: node.data.width,
         height: node.data.height,
-        resolution: (node.data.resolution || "2K") as "2K",
-        reference:
-          input.ref ||
-          (input.refNode
-            ? {
-                width: input.refNode.data.width || 1024,
-                height: input.refNode.data.height || 1024,
-              }
-            : undefined),
+        prompt: input.prompt,
+        reference: firstSizeReference(input),
       });
       const point = outputPosition(node, p.nodes, p.edges);
       keys.forEach((key) => setGenerationProgress(key, { stage: "queued" }));
@@ -1745,6 +1788,7 @@ function CanvasWorkspace({
               ? `${node.data.label} · ${index + 1} / ${count}`
               : node.data.label,
           progressKey: key,
+          generationSourceId: id,
           width: size.width,
           height: size.height,
         },
@@ -1794,12 +1838,13 @@ function CanvasWorkspace({
     onRequestedRunHandled?.();
     void runNode(requestedRun.nodeId);
   }, [requestedRun?.id, visible, project.nodes]);
-  const runNode = async (id: string) => {
+  const runNode = async (id: string, replay?: CanvasGenerationReplay) => {
     if (activeRun.current) return;
     const run: CanvasRun = {
       startedAt: Date.now(),
       cancelled: false,
       projectId: projectRef.current.id,
+      replay,
       controller: new AbortController(),
     };
     activeRun.current = run;
@@ -1942,10 +1987,11 @@ function CanvasWorkspace({
           isImageOperation(inferOperation(n.data)),
       );
     if (producers.length !== 1) {
-      onNotify("未找到唯一的原生成节点，请把原图连接到图片生成节点后运行。");
+      onNotify("未找到唯一的原生成节点，请把原图连接到生成图片节点后运行。");
       return;
     }
-    void runNode(producers[0].id);
+    const result = p.nodes.find(node => node.id === id);
+    if (result) void runNode(producers[0].id, replayCanvasResult(producers[0], result.data));
   };
   const removeSelected = useCallback(() => {
     const p = projectRef.current;
@@ -2708,19 +2754,11 @@ function CanvasWorkspace({
   const composerValue: CanvasComposerValue = editingOperation
     ? {
         prompt: editingOperation.data.prompt || "",
-        modelId: editingOperation.data.modelId || "",
-        sizeMode:
-          (editingOperation.data.outputSizeMode === "original"
-            ? "auto"
-            : editingOperation.data.outputSizeMode) ||
-          (editingOperation.data.sizeMode === "manual" ? "custom" : "auto"),
+        modelId: editingOperation.data.modelId || selectCanvasModel(models, activeOperation, editingOperation.data.params)?.id || "",
+        ...canvasNodeOutputSettings(editingOperation.data),
         ratio: editingOperation.data.ratio || "1:1",
         width: editingOperation.data.width || 1024,
         height: editingOperation.data.height || 1024,
-        resolution: (editingOperation.data.resolution === "original"
-          ? "2K"
-          : editingOperation.data.resolution ||
-            "2K") as CanvasComposerValue["resolution"],
         language: editingOperation.data.language || project.language,
         count:
           editingOperation.data.count ||
@@ -2742,13 +2780,12 @@ function CanvasWorkspace({
           ? draft.primaryReferenceId
           : composerRefs[0]?.id,
       };
-  const composerMain =
-    composerRefs.find((a) => a.id === composerValue.primaryReferenceId) ||
-    composerRefs[0];
+  const firstInline = compileInline(composerValue.prompt).images[0];
+  const composerMain = composerRefs.find(a => a.id === firstInline) || project.assets.find(a => a.id === firstInline) || composerRefs[0];
   const composerSize = resolveOperationSize({
     ...composerValue,
     prompt: editingOperation ? inputs?.prompt : composerValue.prompt,
-    reference: composerMain,
+    reference: editingOperation && inputs ? firstSizeReference(inputs) : composerMain,
     defaults: { width: project.defaultWidth, height: project.defaultHeight },
   });
   const toNodeData = (value: CanvasComposerValue): Partial<CanvasNodeData> => ({
@@ -2936,6 +2973,10 @@ function CanvasWorkspace({
   };
   const importAttachments = async (files: File[]) => {
     const projectId = projectRef.current.id;
+    const textFiles = files.filter(isCanvasTextFile);
+    if (textFiles.length) await importCanvasFiles(textFiles, undefined, editingOperation?.id);
+    files = files.filter(file => !isCanvasTextFile(file));
+    if (!files.length || projectRef.current.id !== projectId) return;
     try {
       const { importLocalDocuments } = await import("../localLibrary");
       const { documents, warnings } = await importLocalDocuments(files);
@@ -2986,6 +3027,9 @@ function CanvasWorkspace({
       projectRef.current = { ...current, nodes };
       onChange({ nodes });
       setSelectedId(id);
+      const node = nodes.find(item => item.id === id);
+      setNodeSidebarOpen(!!node && hasNodeSidebar(node.data));
+      setInspectorOpen(false);
       focusNodes([id]);
     };
     if (node.hidden && node.parentId) {
@@ -3082,18 +3126,18 @@ function CanvasWorkspace({
   );
   const renderedEdges = useMemo(
     () =>
-      visibleCanvasEdges(project.nodes, project.edges).map((edge) => ({
+      [...visibleCanvasEdges(project.nodes, project.edges), ...generationProgressEdges(project.nodes, generationCards)].map((edge) => ({
         ...edge,
         type: "default",
         interactionWidth: 20,
         style: { ...edge.style, stroke: "#858585", strokeWidth: 1.4 },
       })),
-    [project.edges, project.nodes],
+    [project.edges, project.nodes, generationCards],
   );
   const size = selected
     ? { ...composerSize, source: composerSize.sourceLabel }
     : null;
-  const paletteOperations = AVAILABLE_OPERATIONS.filter((op) => {
+  const paletteOperations = CANVAS_NODE_OPERATIONS.filter((op) => {
     if (
       !`${op.label} ${op.description} ${op.id}`
         .toLowerCase()
@@ -3130,7 +3174,10 @@ function CanvasWorkspace({
       const atom = { type: 'image' as const, id: node.data.assetId || node.id, label: node.data.label, url: node.data.url };
       const input = workspaceElement.current?.querySelector<HTMLTextAreaElement>('.cc-composer .inline-input');
       if (input && !input.closest('[hidden]')) insertInline(input, atom, prompt => changeComposer({ prompt }));
-      else { focusSidebarNode(id); setDraft(current => ({ ...current, prompt: current.prompt + encodePart(atom) })); }
+      else {
+        const targetId = createNode('generate', '生成图片', '', { ...canvasReferenceTaskData(node.data, selectCanvasModel(models, 'generate')?.id), primaryReferenceId: id }, [id]);
+        if (targetId) { setNodeSidebarOpen(false); setInspectorOpen(false); }
+      }
     },
     savingImages,
     configure: (id) => {
@@ -3142,6 +3189,9 @@ function CanvasWorkspace({
       projectRef.current = { ...p, nodes };
       onChange({ nodes });
       setSelectedId(id);
+      const node = nodes.find(item => item.id === id);
+      setNodeSidebarOpen(!!node && hasNodeSidebar(node.data));
+      setInspectorOpen(false);
     },
     patch: patchById,
     models,
@@ -3209,18 +3259,19 @@ function CanvasWorkspace({
       onDrop={(e) => {
         if (e.dataTransfer.files.length) {
           e.preventDefault();
-          void importImages(e.dataTransfer.files);
+          void importCanvasFiles(e.dataTransfer.files, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
         }
       }}
     >
       <input
         ref={fileInput}
         type="file"
-        accept="image/*"
+        accept="image/*,.txt,text/plain"
+        aria-label="导入图片或 TXT 文本"
         multiple
         hidden
         onChange={(e) => {
-          if (e.target.files) void importImages(e.target.files);
+          if (e.target.files) void importCanvasFiles(e.target.files);
           e.target.value = "";
         }}
       />
@@ -3309,9 +3360,10 @@ function CanvasWorkspace({
           </button>
           <button title="抓手 · H" aria-label="抓手工具" className={handTool ? 'active' : ''} onClick={() => setHandTool(true)}><Hand size={20}/></button>
           <button title="画布资产" aria-label="画布资产" onClick={() => setNavigatorOpen(v => !v)}><Search size={20}/></button>
+          {onAssetFolders && <button title="关联资产文件夹" aria-label="关联资产文件夹" onClick={onAssetFolders}><FolderOpen size={20}/></button>}
           <button title="画布对话" aria-label="画布对话" onClick={() => { setAssistantOpen(v => !v); setNodeSidebarOpen(false); setInspectorOpen(false); }}><MessageSquare size={20}/></button>
           <button title="生成历史" aria-label="生成历史" onClick={() => setLogOpen(v => !v)}><ListChecks size={20}/></button>
-          <button title="导入图片" onClick={() => fileInput.current?.click()}>
+          <button title="导入图片或 TXT 文本" onClick={() => fileInput.current?.click()}>
             <ImagePlus size={20} />
             <span>图片</span>
           </button>
@@ -3327,7 +3379,7 @@ function CanvasWorkspace({
             <span>创建组</span>
           </button>
           <div className="canvas-tool-divider" />
-          <button title="图片生成" onClick={() => createNode("generate")}>
+          <button title="生成图片" onClick={() => createNode("generate")}>
             <Sparkles size={20} />
             <span>生成</span>
           </button>
@@ -3585,9 +3637,8 @@ function CanvasWorkspace({
                   nodes.filter((node) => node.selected).length > 1 ||
                   hasNodeSidebar(n.data)
                 ) {
-                  setNodeSidebarOpen(false);
+                  setNodeSidebarOpen(true);
                   setInspectorOpen(false);
-                  setAssistantOpen(false);
                 } else setNodeSidebarOpen(false);
               }}
               onPaneClick={() => {
@@ -3713,20 +3764,22 @@ function CanvasWorkspace({
           </NodeContext.Provider>
           <CanvasComposer
             anchorId={selectionCount === 1 ? selected?.id : undefined}
-            visible={selectionCount > 0 || project.nodes.length === 0}
+            visible={!nodeSidebarOpen && selectionCount === 1 && !!selected && (selected.data.kind === 'result' || (!!editingOperation && activeOperation !== 'text-join'))}
             promptTemplates={promptTemplates}
             operation={activeOperation}
             value={composerValue}
+            connectedPrompt={editingOperation && inputs ? connectedNodePrompt(editingOperation, inputs.resolved) : undefined}
             refs={composerRefs}
+            referenceRoles={editingOperation && inputs ? Object.fromEntries(Object.entries(inputs.resolved.ports).map(([role, nodes]) => [role, nodes.map(node => node.data.assetId || node.id)])) : undefined}
             models={models}
             onChange={changeComposer}
             onOperationChange={changeOperation}
             onSubmit={submitComposer}
-            onImportImages={(files) =>
-              void importImages(files, editingOperation?.id)
+            onImportImages={(files, role) =>
+              void importImages(files, editingOperation?.id, role)
             }
-            onChooseReferences={() =>
-              openReferences(editingOperation?.id || "draft")
+            onChooseReferences={(role) =>
+              openReferences(editingOperation?.id || "draft", role)
             }
             onTranslate={(language) =>
               createTranslation(
@@ -3774,10 +3827,10 @@ function CanvasWorkspace({
                 <Sparkles size={30} />
               </div>
               <h2>从一个灵感开始</h2>
-              <p>拖入图片，连接想法。双击空白处添加节点。</p>
+              <p>拖入图片或 TXT 文本，连接想法。双击空白处添加节点。</p>
               <button onClick={() => fileInput.current?.click()}>
                 <Plus size={16} />
-                添加第一张图片
+                导入图片或文本
               </button>
             </div>
           )}
@@ -3995,6 +4048,7 @@ function CanvasWorkspace({
               project={project}
               models={models}
               images={sidebarInputs?.imageNodes || []}
+              promptTemplates={promptTemplates}
               sources={sidebarInputs?.directSources || []}
               groupImages={
                 sidebarNode?.data.kind === "group"
@@ -4168,7 +4222,7 @@ function CanvasWorkspace({
                           ))}
                         </div>
                         <p className="canvas-help">
-                          主参考用于 Auto 尺寸。其余图片仍保留在输入集合中。
+                          Auto 使用实际输入顺序中的第一张参考图比例。主参考选择不改变该顺序。
                         </p>
                       </div>
                     )}
@@ -4242,7 +4296,7 @@ function CanvasWorkspace({
                               ))}
                           </select>
                           <p className="canvas-help">
-                            Auto 尺寸在提示词无尺寸时沿用主参考图。
+                            Auto 优先提示词中的尺寸或比例；没有时使用第一张输入图比例，并结合所选分辨率。
                           </p>
                         </>
                       )}
@@ -4623,7 +4677,7 @@ function CanvasWorkspace({
                   }}
                 >
                   <Group size={16} />
-                  <span>创建图片组</span>
+                  <span>创建组</span>
                   <span className="canvas-menu-key">多图输入</span>
                 </button>
               )}
@@ -4643,7 +4697,7 @@ function CanvasWorkspace({
                   </button>
                 )}
               {(!paletteQuery ||
-                "图片输入 image upload".includes(paletteQuery.toLowerCase())) &&
+                "导入图片 image upload".includes(paletteQuery.toLowerCase())) &&
                 !menu?.sourceId &&
                 (!menu?.targetId ||
                   acceptsCanvasSource(
@@ -4657,7 +4711,7 @@ function CanvasWorkspace({
                     }}
                   >
                     <ImagePlus size={16} />
-                    <span>图片输入</span>
+                    <span>导入图片</span>
                     <span className="canvas-menu-key">图片</span>
                   </button>
                 )}
@@ -4671,9 +4725,9 @@ function CanvasWorkspace({
                     { kind: "prompt", label: "文本" },
                     project.nodes.find((n) => n.id === menu.targetId)!.data,
                   )) && (
-                  <button onClick={() => createNode("prompt", "文本提示词")}>
+                  <button onClick={() => createNode("prompt", "文本")}>
                     <TextCursorInput size={16} />
-                    <span>文本提示词</span>
+                    <span>文本</span>
                   </button>
                 )}
               {Object.entries(CATEGORY_LABELS)

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { uniqueImageDownloadName } from "../imageDownloads";
 import {
   Stage,
   Layer,
@@ -33,8 +34,31 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  ArrowLeft,
+  Sparkles,
+  Scissors,
+  Eraser,
+  SlidersHorizontal,
+  Box,
+  LoaderCircle,
 } from "lucide-react";
-import type { EditorLayer, EditorProps } from "../types";
+import type { AngleSettings, Asset, EditorLayer, EditorProps } from "../types";
+import type { PixelData } from "ag-psd";
+import { requestCanvasModel, selectCanvasModel } from "../canvasModel";
+import { modelIsImage } from "../modelApi";
+import { angleBackReference } from "../multiAngle";
+import { loadPixels, pixelCanvas } from "../canvasPixels";
+import { runLocalImageOperation } from "../localImageOperations";
+import {
+  buildEditorPhotoshopDocument,
+  assertEditorExportBudget,
+  createBlankEditorLayer,
+  downloadEditorBlob,
+  editorActionLabels,
+  editorActionRequest,
+  type EditorAction,
+} from "../imageEditorTools";
+import MultiAngle from "./MultiAngle";
 import "./ImageEditor.css";
 
 const uid = () => crypto.randomUUID();
@@ -106,6 +130,8 @@ type EditSnapshot = { layers: EditorLayer[]; width: number; height: number };
 export default function ImageEditor({
   asset,
   destination = "project",
+  models = [],
+  preferredModelId,
   onSave,
   onClose,
   onNotify,
@@ -147,6 +173,28 @@ export default function ImageEditor({
   const [redoStack, setRedoStack] = useState<EditSnapshot[]>([]);
   const [cropRatio, setCropRatio] = useState("1:1");
   const [saving, setSaving] = useState(false);
+  const [action, setAction] = useState<EditorAction | null>(null);
+  const [editPrompt, setEditPrompt] = useState("");
+  const [oldText, setOldText] = useState("");
+  const [newText, setNewText] = useState("");
+  const [color, setColor] = useState({
+    brightness: 100,
+    contrast: 100,
+    saturation: 100,
+  });
+  const [semantic, setSemantic] = useState(false);
+  const [extractText, setExtractText] = useState(false);
+  const [repairOcclusion, setRepairOcclusion] = useState(false);
+  const [modelId, setModelId] = useState(preferredModelId || "");
+  const [job, setJob] = useState("");
+  const [jobError, setJobError] = useState("");
+  const [exportFormat, setExportFormat] = useState<"png" | "psd" | "psb">(
+    "png",
+  );
+  const [angleAsset, setAngleAsset] = useState<Asset | null>(null);
+  const [closePrompt, setClosePrompt] = useState(false);
+  const jobRef = useRef<AbortController | null>(null);
+  const liveRef = useRef(true);
   const saveGuardRef = useRef(false);
   const stageRef = useRef<Konva.Stage>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
@@ -155,6 +203,19 @@ export default function ImageEditor({
   const drawingRef = useRef<string | null>(null);
   const layersRef = useRef(layers);
   layersRef.current = layers;
+  useEffect(() => {
+    liveRef.current = true;
+    return () => {
+      liveRef.current = false;
+      jobRef.current?.abort();
+    };
+  }, []);
+  useEffect(() => {
+    if (closePrompt)
+      document
+        .querySelector<HTMLButtonElement>(".editor-close-confirm button")
+        ?.focus();
+  }, [closePrompt]);
   const selected = layers.find((l) => l.id === selectedId);
   const scale =
     Math.max(
@@ -234,6 +295,7 @@ export default function ImageEditor({
     setRedoStack((s) => s.slice(0, -1));
   };
   const deleteLayer = () => {
+    if (jobRef.current) return;
     if (!selected) return;
     record();
     setLayers((s) => s.filter((l) => l.id !== selectedId));
@@ -241,6 +303,32 @@ export default function ImageEditor({
   };
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
+      if (closePrompt) {
+        if (
+          (e.ctrlKey || e.metaKey) &&
+          ["s", "z"].includes(e.key.toLowerCase())
+        ) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setClosePrompt(false);
+        }
+        return;
+      }
+      if (angleAsset) return;
+      if (jobRef.current) {
+        if (
+          (e.ctrlKey || e.metaKey) &&
+          ["s", "z"].includes(e.key.toLowerCase())
+        ) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+        return;
+      }
       const saveShortcut =
         (e.ctrlKey || e.metaKey) &&
         (e.key.toLowerCase() === "s" || e.code === "KeyS");
@@ -309,9 +397,18 @@ export default function ImageEditor({
     ]);
     setSelectedId(id);
     setTool("select");
+    setAction(null);
+  };
+  const addBlank = () => {
+    record();
+    const layer = createBlankEditorLayer(artSize.width, artSize.height);
+    setLayers((current) => [...current, layer]);
+    setSelectedId(layer.id);
+    setTool("select");
+    setAction(null);
   };
   const addImage = async (file?: File) => {
-    if (!file) return;
+    if (!file || jobRef.current) return;
     if (!file.type.startsWith("image/")) {
       onNotify("请选择图片文件。");
       return;
@@ -332,6 +429,7 @@ export default function ImageEditor({
           image.src = src;
         },
       );
+      if (!liveRef.current || jobRef.current) return;
       record();
       const fit = Math.min(
         (artSize.width * 0.65) / size.width,
@@ -397,6 +495,7 @@ export default function ImageEditor({
   const startDraw = (
     event: Konva.KonvaEventObject<MouseEvent | TouchEvent>,
   ) => {
+    if (jobRef.current) return;
     if (tool !== "mask") {
       if (event.target === event.target.getStage()) setSelectedId(null);
       return;
@@ -463,12 +562,286 @@ export default function ImageEditor({
       stage.draw();
     }
   };
+  const currentAsset = (): Asset => ({ ...asset, url: getPNG(), ...artSize });
+  const openAction = (next: EditorAction) => {
+    if (next === "text" && selected?.type === "text") {
+      setAction(null);
+      setTool("select");
+      return;
+    }
+    setAction(next);
+    setJobError("");
+    setTool(next === "erase" ? "mask" : "select");
+    if (next === "erase") setSelectedId(null);
+  };
+  const maskPNG = () => {
+    const masks = layers.filter(
+      (layer) => layer.type === "mask" && layer.visible && layer.points?.length,
+    );
+    if (!masks.length) throw new Error("请先涂抹需要消除的区域。");
+    const { canvas, context } = pixelCanvas(artSize.width, artSize.height);
+    context.fillStyle = "#000";
+    context.fillRect(0, 0, artSize.width, artSize.height);
+    context.strokeStyle = "#fff";
+    context.fillStyle = "#fff";
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    for (const layer of masks) {
+      const points = layer.points!;
+      context.lineWidth = layer.strokeWidth || brushSize;
+      context.beginPath();
+      context.arc(
+        points[0] + layer.x,
+        points[1] + layer.y,
+        context.lineWidth / 2,
+        0,
+        Math.PI * 2,
+      );
+      context.fill();
+      context.beginPath();
+      context.moveTo(points[0] + layer.x, points[1] + layer.y);
+      for (let i = 2; i < points.length; i += 2)
+        context.lineTo(points[i] + layer.x, points[i + 1] + layer.y);
+      context.stroke();
+    }
+    return canvas.toDataURL("image/png");
+  };
+  const replaceComposition = (
+    next: EditorLayer[],
+    width = artSize.width,
+    height = artSize.height,
+  ) => {
+    record();
+    // Keep the source editable and undoable, but don't show it behind a transparent cutout.
+    setLayers((current) => [
+      ...current.map((layer) => ({ ...layer, visible: false })),
+      ...next,
+    ]);
+    setArtSize({ width, height });
+    setSelectedId(next.find((layer) => layer.visible)?.id || null);
+    setTool("select");
+    setAction(null);
+  };
+  const runAction = async (
+    requested: EditorAction | "angle",
+    angle?: AngleSettings,
+    sourceOverride?: Asset,
+  ) => {
+    if (jobRef.current) return;
+    const controller = new AbortController();
+    jobRef.current = controller;
+    const label =
+      requested === "angle" ? "多角度" : editorActionLabels[requested];
+    setJob(`${label}处理中`);
+    setJobError("");
+    try {
+      const source = sourceOverride || currentAsset();
+      if (requested === "color") {
+        const [output] = await runLocalImageOperation({
+          operation: "color-adjust",
+          source,
+          params: color,
+        });
+        controller.signal.throwIfAborted();
+        replaceComposition(
+          [
+            {
+              id: uid(),
+              type: "image",
+              name: "调色结果",
+              src: output.url,
+              x: 0,
+              y: 0,
+              width: output.width,
+              height: output.height,
+              visible: true,
+            },
+          ],
+          output.width,
+          output.height,
+        );
+      } else {
+        const request =
+          requested === "angle"
+            ? {
+                operation: "angle" as const,
+                prompt: "按指定主体或摄像机参数生成新视角。",
+                params: { ...angle },
+              }
+            : editorActionRequest(requested, {
+                prompt: editPrompt,
+                oldText,
+                newText,
+                semantic,
+                extractText,
+                repairOcclusion,
+              });
+        const model = modelId
+          ? models.find((candidate) => candidate.id === modelId)
+          : selectCanvasModel(models, request.operation, request.params);
+        if (!model)
+          throw new Error("请先在 API 设置中配置支持图片编辑的图像模型。");
+        const planner = models.find(
+          (candidate) =>
+            candidate.status !== "demo" &&
+            !modelIsImage(candidate) &&
+            candidate.capabilities.includes("vision") &&
+            candidate.baseUrl &&
+            candidate.modelId,
+        );
+        const mask =
+          requested === "erase"
+            ? [{ url: maskPNG(), name: "消除选区", role: "mask" }]
+            : [];
+        const result = await requestCanvasModel(
+          {
+            ...request,
+            model,
+            plannerModel: planner,
+            references: [
+              { url: source.url, name: source.name, role: "source" },
+              ...mask,
+              ...angleBackReference(angle),
+            ],
+            size: { width: source.width, height: source.height },
+          },
+          controller.signal,
+        );
+        controller.signal.throwIfAborted();
+        if (!result.ok) throw new Error(result.error || "未返回有效结果。");
+        if (result.layers?.length)
+          replaceComposition(result.layers, source.width, source.height);
+        else {
+          if (result.images.length !== 1)
+            throw new Error("模型未返回一张有效图片。");
+          const output = await loadPixels(result.images[0]);
+          controller.signal.throwIfAborted();
+          replaceComposition(
+            [
+              {
+                id: uid(),
+                type: "image",
+                name: `${label}结果`,
+                src: result.images[0],
+                x: 0,
+                y: 0,
+                width: output.width,
+                height: output.height,
+                visible: true,
+              },
+            ],
+            output.width,
+            output.height,
+          );
+        }
+      }
+      if (liveRef.current)
+        onNotify(`${label}完成，原图层已保留，可撤销或显示。`);
+    } catch (error) {
+      if (liveRef.current)
+        setJobError(
+          controller.signal.aborted
+            ? "已取消处理，原图层保留。"
+            : (error as Error).message,
+        );
+    } finally {
+      jobRef.current = null;
+      if (liveRef.current) setJob("");
+    }
+  };
+  const exportPhotoshop = async (format: "psd" | "psb") => {
+    if (jobRef.current) return;
+    const controller = new AbortController();
+    jobRef.current = controller;
+    setJob(`正在导出 ${format.toUpperCase()}`);
+    setJobError("");
+    try {
+      assertEditorExportBudget(artSize.width, artSize.height, layers);
+      const stage = stageRef.current!;
+      if (!stage) throw new Error("画布未准备好。");
+      const psd = await import("ag-psd");
+      controller.signal.throwIfAborted();
+      const pixels = new Map<string, PixelData>();
+      const saved = stage
+        .find("Image,Text,Line,Rect,Transformer")
+        .map((node) => ({ node, visible: node.visible() }));
+      const capture = () => {
+        const canvas = stage.toCanvas({ pixelRatio: 1 / scale });
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("无法读取图层像素。");
+        return context.getImageData(0, 0, canvas.width, canvas.height);
+      };
+      let composite: PixelData;
+      try {
+        for (const { node } of saved)
+          if (
+            node.hasName("editor-mask") ||
+            node.hasName("editor-crop") ||
+            node.getClassName() === "Transformer"
+          )
+            node.hide();
+        stage.draw();
+        composite = capture();
+        saved.forEach(({ node }) => node.hide());
+        for (const layer of layers) {
+          if (layer.type === "blank") continue;
+          const node = stage.findOne(`#${layer.id}`);
+          if (
+            !node ||
+            (node.getClassName() === "Image" && !(node as Konva.Image).image())
+          )
+            throw new Error(`图层「${layer.name}」尚未载入。`);
+          node.show();
+          stage.draw();
+          pixels.set(layer.id, capture());
+          node.hide();
+        }
+      } finally {
+        saved.forEach(({ node, visible }) => node.visible(visible));
+        stage.draw();
+      }
+      const exportLayers = layers.map((layer) =>
+        layer.type === "text"
+          ? {
+              ...layer,
+              height: stage.findOne(`#${layer.id}`)?.height() || layer.height,
+            }
+          : layer,
+      );
+      const document = buildEditorPhotoshopDocument(
+        exportLayers,
+        pixels,
+        composite!,
+      );
+      const buffer = psd.writePsd(document, {
+        psb: format === "psb",
+        noBackground: true,
+      });
+      downloadEditorBlob(
+        new Blob([buffer], { type: "image/vnd.adobe.photoshop" }),
+        `${uniqueImageDownloadName(`${asset.name.replace(/\.[^.]+$/, "")}-图层`)}.${format}`,
+      );
+      onNotify(
+        `${format.toUpperCase()} 已导出，保留独立图层、隐藏原图及可编辑文字。`,
+      );
+    } catch (error) {
+      if (liveRef.current)
+        setJobError((error as Error).message || "源文件导出失败。");
+    } finally {
+      jobRef.current = null;
+      if (liveRef.current) setJob("");
+    }
+  };
   const download = () => {
+    if (exportFormat !== "png") {
+      void exportPhotoshop(exportFormat);
+      return;
+    }
     try {
       const url = getPNG();
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${asset.name.replace(/\.[^.]+$/, "")}-编辑.png`;
+      a.download = `${uniqueImageDownloadName(`${asset.name.replace(/\.[^.]+$/, "")}-编辑`)}.png`;
       a.click();
       onNotify("PNG 已导出，遮罩单独保存在图层中。");
     } catch {
@@ -477,7 +850,7 @@ export default function ImageEditor({
   };
   const save = () => {
     // A ref closes the gap before React commits the disabled state or unmounts.
-    if (saveGuardRef.current) return;
+    if (saveGuardRef.current || jobRef.current) return;
     saveGuardRef.current = true;
     setSaving(true);
     try {
@@ -495,13 +868,25 @@ export default function ImageEditor({
         layers: structuredClone(layers),
         createdAt: new Date().toISOString(),
       });
+      return true;
     } catch {
       saveGuardRef.current = false;
       setSaving(false);
       onNotify("保存失败，请确认图片已加载完成后重试。");
+      return false;
     }
   };
-  const importTextOnly = !layers.some((l) => l.type !== "mask" && l.visible);
+  const discardAndClose = () => {
+    jobRef.current?.abort();
+    onClose();
+  };
+  const requestClose = () => {
+    if (undoStack.length) setClosePrompt(true);
+    else discardAndClose();
+  };
+  const importTextOnly = !layers.some(
+    (l) => !["mask", "blank"].includes(l.type) && l.visible,
+  );
 
   return (
     <div
@@ -510,9 +895,17 @@ export default function ImageEditor({
       aria-modal="true"
       aria-label="图片图层编辑器"
     >
-      <div className="editor-shell">
+      <div className="editor-shell" inert={closePrompt}>
         <header className="editor-header">
           <div>
+            <button
+              className="editor-back"
+              onClick={requestClose}
+              title="返回"
+              aria-label="返回上一页"
+            >
+              <ArrowLeft size={17} />
+            </button>
             <span className="editor-brand-icon">
               <Layers2 size={18} />
             </span>
@@ -526,29 +919,68 @@ export default function ImageEditor({
           </div>
           <div className="editor-header-actions">
             <span className="editor-version-note">保存为新版本 · 原图保留</span>
-            <button className="editor-download" onClick={download}>
+            <select
+              className="editor-export-format"
+              aria-label="导出格式"
+              disabled={!!job}
+              value={exportFormat}
+              onChange={(event) =>
+                setExportFormat(event.target.value as typeof exportFormat)
+              }
+            >
+              <option value="png">PNG</option>
+              <option value="psd">PSD · 图层</option>
+              <option value="psb">PSB · 图层</option>
+            </select>
+            <button
+              className="editor-download"
+              disabled={!!job}
+              onClick={download}
+            >
               <ArrowDownToLine size={15} />
-              导出 PNG
+              导出
             </button>
-            <button className="editor-save" disabled={saving} onClick={save}>
+            <button
+              className="editor-save"
+              disabled={saving || !!job}
+              onClick={save}
+            >
               <Save size={15} />
               保存新版本
             </button>
             <button
               className="editor-close"
               aria-label="关闭图片编辑器"
-              onClick={onClose}
+              onClick={requestClose}
             >
               <X size={19} />
             </button>
           </div>
         </header>
-        <div className="editor-main">
+        {job && (
+          <div className="editor-job" role="status">
+            <LoaderCircle size={15} className="editor-spin" />
+            <span>{job}</span>
+            <button onClick={() => jobRef.current?.abort()}>取消处理</button>
+          </div>
+        )}
+        {jobError && (
+          <div className="editor-job-error" role="alert">
+            {jobError}
+            <button aria-label="关闭提示" onClick={() => setJobError("")}>
+              <X size={14} />
+            </button>
+          </div>
+        )}
+        <fieldset className="editor-main" disabled={!!job}>
           <nav className="editor-tools" aria-label="图片编辑工具">
             <button
               title="选择与变换"
               className={tool === "select" ? "active" : ""}
-              onClick={() => setTool("select")}
+              onClick={() => {
+                setTool("select");
+                setAction(null);
+              }}
             >
               <MousePointer2 size={19} />
               <span>选择</span>
@@ -566,6 +998,7 @@ export default function ImageEditor({
               className={tool === "mask" ? "active" : ""}
               onClick={() => {
                 setTool("mask");
+                setAction(null);
                 setSelectedId(null);
               }}
             >
@@ -576,6 +1009,7 @@ export default function ImageEditor({
               className={tool === "crop" ? "active" : ""}
               onClick={() => {
                 setTool("crop");
+                setAction(null);
                 setSelectedId(null);
               }}
             >
@@ -605,6 +1039,40 @@ export default function ImageEditor({
                 </button>
               </div>
             </div>
+            <div className="editor-quick-tools" aria-label="快捷编辑工具">
+              {(
+                [
+                  ["quick", Sparkles],
+                  ["upscale", ImagePlus],
+                  ["cutout", Scissors],
+                  ["split", Layers2],
+                  ["color", SlidersHorizontal],
+                  ["text", Type],
+                  ["erase", Eraser],
+                ] as const
+              ).map(([id, Icon]) => (
+                <button
+                  key={id}
+                  className={action === id ? "active" : ""}
+                  onClick={() => openAction(id)}
+                >
+                  <Icon size={15} />
+                  <span>{editorActionLabels[id]}</span>
+                </button>
+              ))}
+              <button
+                onClick={() => {
+                  try {
+                    setAngleAsset(currentAsset());
+                  } catch (error) {
+                    setJobError((error as Error).message);
+                  }
+                }}
+              >
+                <Box size={15} />
+                <span>多角度</span>
+              </button>
+            </div>
             <div
               className={`editor-art-container tool-${tool}`}
               ref={artContainer}
@@ -633,19 +1101,24 @@ export default function ImageEditor({
                   onMouseLeave={endDraw}
                 >
                   <Layer>
-                    <Rect
-                      width={artSize.width}
-                      height={artSize.height}
-                      fill="#ffffff"
-                      listening={false}
-                    />
                     {layers.map((layer) =>
-                      layer.type === "image" ? (
+                      layer.type === "blank" ? (
+                        <Rect
+                          key={layer.id}
+                          id={layer.id}
+                          x={layer.x}
+                          y={layer.y}
+                          width={layer.width}
+                          height={layer.height}
+                          visible={layer.visible}
+                          listening={false}
+                        />
+                      ) : layer.type === "image" ? (
                         <ImageShape
                           key={layer.id}
                           layer={layer}
                           selected={selectedId === layer.id}
-                          editable={tool === "select"}
+                          editable={tool === "select" && !job}
                           onSelect={() => {
                             if (tool === "select") setSelectedId(layer.id);
                           }}
@@ -665,7 +1138,7 @@ export default function ImageEditor({
                           width={layer.width}
                           rotation={layer.rotation || 0}
                           visible={layer.visible}
-                          draggable={tool === "select"}
+                          draggable={tool === "select" && !job}
                           onClick={() => {
                             if (tool === "select") setSelectedId(layer.id);
                           }}
@@ -840,15 +1313,196 @@ export default function ImageEditor({
               <SettingsLabel />
               <span>属性</span>
             </div>
-            {tool === "mask" ? (
+            {action && (
+              <div className="editor-properties editor-action-properties">
+                <div className="editor-property-title">
+                  <Sparkles size={16} />
+                  {editorActionLabels[action]}
+                </div>
+                <p className="editor-action-scope">
+                  处理范围：当前可见画面
+                  {action === "erase" ? "中的涂抹选区" : "（全部可见图层）"}
+                </p>
+                {action !== "color" && (
+                  <label>
+                    图像模型
+                    <select
+                      value={modelId}
+                      onChange={(event) => setModelId(event.target.value)}
+                    >
+                      <option value="">自动选择可用模型</option>
+                      {models
+                        .filter(
+                          (model) =>
+                            modelIsImage(model) &&
+                            model.status !== "demo" &&
+                            model.capabilities.includes("edit"),
+                        )
+                        .map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                )}
+                {action === "quick" && (
+                  <label>
+                    修改要求
+                    <textarea
+                      rows={4}
+                      value={editPrompt}
+                      onChange={(event) => setEditPrompt(event.target.value)}
+                      placeholder="描述要修改的内容，例如将背景改为暖灰色，保留产品和文字"
+                    />
+                  </label>
+                )}
+                {action === "text" && (
+                  <>
+                    <label>
+                      图中的原文字
+                      <input
+                        value={oldText}
+                        onChange={(event) => setOldText(event.target.value)}
+                        placeholder="逐字填写要替换的文字"
+                      />
+                    </label>
+                    <label>
+                      替换为
+                      <textarea
+                        rows={3}
+                        value={newText}
+                        onChange={(event) => setNewText(event.target.value)}
+                      />
+                    </label>
+                    <p className="editor-help">
+                      已分离的文字图层可直接选中修改；图片内文字通过所选模型替换。
+                    </p>
+                  </>
+                )}
+                {action === "color" && (
+                  <>
+                    {(["brightness", "contrast", "saturation"] as const).map(
+                      (key) => (
+                        <label key={key}>
+                          {
+                            {
+                              brightness: "亮度",
+                              contrast: "对比度",
+                              saturation: "饱和度",
+                            }[key]
+                          }
+                          <span>{color[key]}%</span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={200}
+                            value={color[key]}
+                            onChange={(event) =>
+                              setColor((current) => ({
+                                ...current,
+                                [key]: Number(event.target.value),
+                              }))
+                            }
+                          />
+                        </label>
+                      ),
+                    )}
+                    <button
+                      className="editor-secondary"
+                      onClick={() =>
+                        setColor({
+                          brightness: 100,
+                          contrast: 100,
+                          saturation: 100,
+                        })
+                      }
+                    >
+                      重置调色
+                    </button>
+                    <p className="editor-help">
+                      本地调整当前画面，不消耗模型调用。
+                    </p>
+                  </>
+                )}
+                {action === "split" && (
+                  <>
+                    <label className="editor-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={semantic}
+                        onChange={(event) => setSemantic(event.target.checked)}
+                      />
+                      按独立对象拆层
+                    </label>
+                    <label className="editor-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={extractText}
+                        onChange={(event) =>
+                          setExtractText(event.target.checked)
+                        }
+                      />
+                      提取可编辑文字
+                    </label>
+                    <label className="editor-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={repairOcclusion}
+                        onChange={(event) =>
+                          setRepairOcclusion(event.target.checked)
+                        }
+                      />
+                      补全被遮挡背景
+                    </label>
+                    <p className="editor-help">
+                      默认拆为前景与背景。独立对象和文字提取需要支持看图的文本模型；每个对象分别生成蒙版，可能产生多次模型调用。
+                    </p>
+                  </>
+                )}
+                {action === "cutout" && (
+                  <p className="editor-help">
+                    生成主体蒙版，提取原图像素并保留透明背景。
+                  </p>
+                )}
+                {action === "upscale" && (
+                  <p className="editor-help">
+                    调用图像模型增强细节，再输出 2 倍像素尺寸。
+                  </p>
+                )}
+                {action === "erase" && (
+                  <p className="editor-help">
+                    在画面上涂抹需要移除的内容，再执行消除。选区以外保留原始像素。
+                  </p>
+                )}
+                <button
+                  className="editor-primary"
+                  onClick={() => void runAction(action)}
+                >
+                  <Check size={14} />
+                  {action === "color"
+                    ? "应用调色"
+                    : `执行${editorActionLabels[action]}`}
+                </button>
+                <button
+                  className="editor-secondary"
+                  onClick={() => {
+                    setAction(null);
+                    setTool("select");
+                  }}
+                >
+                  返回图层
+                </button>
+              </div>
+            )}
+            {action && action !== "erase" ? null : tool === "mask" ? (
               <div className="editor-properties">
                 <div className="editor-property-title">
                   <Paintbrush size={16} />
                   修复遮罩
                 </div>
                 <p className="editor-help">
-                  涂抹需要修复的区域。这里只编辑遮罩，实际 AI
-                  修复在生成任务中执行。
+                  涂抹需要修复的区域。选择「智能消除」即可在当前编辑器内处理。
                 </p>
                 <label>
                   画笔大小 <span>{brushSize} px</span>
@@ -923,7 +1577,9 @@ export default function ImageEditor({
                     ? "文字图层"
                     : selected.type === "mask"
                       ? "遮罩图层"
-                      : "图片图层"}
+                      : selected.type === "blank"
+                        ? "空白图层"
+                        : "图片图层"}
                 </div>
                 <label>
                   图层名称
@@ -1080,7 +1736,11 @@ export default function ImageEditor({
                 <Layers2 size={14} />
                 <span>图层</span>
                 <span className="editor-layer-count">{layers.length}</span>
-                <button title="添加文字图层" onClick={addText}>
+                <button
+                  title="新建空白图层"
+                  aria-label="新建空白图层"
+                  onClick={addBlank}
+                >
                   <Plus size={15} />
                 </button>
               </div>
@@ -1095,6 +1755,7 @@ export default function ImageEditor({
                       onClick={() => {
                         setSelectedId(layer.id);
                         setTool("select");
+                        setAction(null);
                       }}
                     >
                       <span className="editor-layer-thumb">
@@ -1102,6 +1763,8 @@ export default function ImageEditor({
                           <img src={layer.src} alt="" />
                         ) : layer.type === "text" ? (
                           <Type size={17} />
+                        ) : layer.type === "blank" ? (
+                          <Layers2 size={16} />
                         ) : (
                           <Paintbrush size={16} />
                         )}
@@ -1113,7 +1776,9 @@ export default function ImageEditor({
                             ? "遮罩 · 导出时隐藏"
                             : layer.type === "text"
                               ? "可编辑文本"
-                              : "图片"}
+                              : layer.type === "blank"
+                                ? "空白 · 透明"
+                                : "图片"}
                         </small>
                       </span>
                     </button>
@@ -1133,10 +1798,12 @@ export default function ImageEditor({
             </div>
             <div className="editor-save-note">
               <span />
-              {destination === "shared" ? `保存为资产库新版本 v${asset.version + 1}，原图及项目副本保留。` : `保存后作为 v${asset.version + 1} 返回项目，审核状态重置为待检查。`}
+              {destination === "shared"
+                ? `保存为资产库新版本 v${asset.version + 1}，原图及项目副本保留。`
+                : `保存后作为 v${asset.version + 1} 返回项目，审核状态重置为待检查。`}
             </div>
           </aside>
-        </div>
+        </fieldset>
         <input
           ref={fileInput}
           type="file"
@@ -1148,6 +1815,42 @@ export default function ImageEditor({
           }}
         />
       </div>
+      {angleAsset && (
+        <MultiAngle
+          asset={angleAsset}
+          onClose={() => setAngleAsset(null)}
+          onApply={(settings, source) => {
+            setAngleAsset(null);
+            void runAction("angle", settings, source || angleAsset);
+          }}
+        />
+      )}
+      {closePrompt && (
+        <div className="editor-close-confirm">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="editor-close-title"
+          >
+            <h3 id="editor-close-title">保存本次编辑？</h3>
+            <p>当前图层和处理结果尚未保存。保存后会生成一个新版本。</p>
+            {job && <p>图片仍在处理中，继续编辑可等待处理完成。</p>}
+            <div>
+              <button onClick={() => setClosePrompt(false)}>继续编辑</button>
+              <button onClick={discardAndClose}>放弃更改</button>
+              <button
+                className="editor-save"
+                disabled={!!job || saving}
+                onClick={() => {
+                  if (save()) onClose();
+                }}
+              >
+                保存新版本
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

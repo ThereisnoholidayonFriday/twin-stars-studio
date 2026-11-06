@@ -15,21 +15,17 @@ import {
   Orbit,
   FileText,
   Loader2,
-  Search,
   Maximize2,
   Minimize2,
 } from "lucide-react";
 import { useCanvasComposerPosition } from "./useCanvasComposerPosition";
 import type { Asset, ModelConfig } from "../types";
 import {
-  CATEGORY_LABELS,
-  AVAILABLE_OPERATIONS,
   getOperation,
   supportsOperationModel,
   type OperationId,
-  type OperationCategory,
 } from "../canvasOperations";
-import { nodeControls } from "../canvasNodeUI";
+import { nodeControls, OUTPUT_RATIOS } from "../canvasNodeUI";
 import {
   CanvasOutputSettings,
   CanvasTextTools,
@@ -52,16 +48,18 @@ export type CanvasComposerProps = {
   operation: OperationId;
   value: CanvasComposerValue;
   refs: Asset[];
+  referenceRoles?: Record<string, string[]>;
   models: ModelConfig[];
   onChange: (patch: Partial<CanvasComposerValue>) => void;
   onOperationChange: (operation: OperationId) => void;
   onSubmit: () => void;
-  onImportImages: (files: File[]) => void;
+  onImportImages: (files: File[], role?: string) => void;
   onImportAttachment: (files: File[]) => void;
   onEditReference: (asset: Asset) => void;
   onAngleReference: (asset: Asset) => void;
   onDetail: () => void;
   contextLabel?: string;
+  connectedPrompt?: string;
   busy?: boolean;
   resolvedSize?: {
     width: number;
@@ -71,7 +69,7 @@ export type CanvasComposerProps = {
   };
   attachmentNames?: string[];
   onRemoveReference?: (asset: Asset) => void;
-  onChooseReferences?: () => void;
+  onChooseReferences?: (role?: string) => void;
   onTranslate?: (language: string) => void;
 };
 
@@ -80,9 +78,9 @@ export default function CanvasComposer({
   operation,
   value,
   refs,
+  referenceRoles,
   models,
   onChange,
-  onOperationChange,
   onSubmit,
   onImportImages,
   onImportAttachment,
@@ -96,6 +94,7 @@ export default function CanvasComposer({
   onChooseReferences,
   onTranslate,
   anchorId,
+  connectedPrompt,
   visible = true,
 }: CanvasComposerProps) {
   const definition = getOperation(operation),
@@ -103,11 +102,13 @@ export default function CanvasComposer({
   const root = useRef<HTMLDivElement>(null),
     imageInput = useRef<HTMLInputElement>(null),
     attachmentInput = useRef<HTMLInputElement>(null);
+  const importRole = useRef<string | undefined>(undefined);
+  const openImages = (role?: string) => {
+    importRole.current = role;
+    imageInput.current?.click();
+  };
   const [collapsed, setCollapsed] = useState(false),
-    [paramsOpen, setParamsOpen] = useState(false),
-    [menu, setMenu] = useState(false),
-    [category, setCategory] = useState<OperationCategory>(definition.category);
-  const [query, setQuery] = useState("");
+    [paramsOpen, setParamsOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const promptInput = useRef<HTMLTextAreaElement>(null);
   const position = useCanvasComposerPosition(root, anchorId, expanded, visible);
@@ -129,8 +130,7 @@ export default function CanvasComposer({
   const missingRole = imageRoles.find(
     (role, index) =>
       role.required &&
-      !refs.some((asset) => asset.id === value.params[`${role.key}AssetId`]) &&
-      !refs[index],
+      !(referenceRoles ? referenceRoles[role.key]?.length : refs.some((asset) => asset.id === value.params[`${role.key}AssetId`]) || refs[index]),
   );
   const modelMissing =
     ui.model &&
@@ -141,11 +141,9 @@ export default function CanvasComposer({
     );
   const conflict = ui.size && !!resolvedSize?.conflict;
   const disabled = busy || !!missingRole || conflict || modelMissing;
-  useEffect(() => setCategory(definition.category), [definition.category]);
   useEffect(() => {
     const close = (event: PointerEvent) => {
       const target = event.target as HTMLElement;
-      if (!target.closest('.cc-operation-menu,.cc-operation-trigger')) setMenu(false);
       if (!target.closest('.cc-parameters,[aria-label="功能参数"]')) setParamsOpen(false);
     };
     document.addEventListener("pointerdown", close, true);
@@ -154,7 +152,7 @@ export default function CanvasComposer({
   return (
     <div
       ref={root}
-      className={`cc-composer cc-v2 cc-node-follow nodrag nopan nowheel ${collapsed ? "is-collapsed" : ""} ${expanded ? "is-expanded" : ""}`}
+      className={`cc-composer cc-v2 cc-node-follow nodrag nopan nowheel ${operation === "detail" ? "cc-detail" : ""} ${collapsed ? "is-collapsed" : ""} ${expanded ? "is-expanded" : ""}`}
       style={position}
       hidden={!visible}
       data-anchor-id={anchorId}
@@ -165,7 +163,6 @@ export default function CanvasComposer({
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.key === "Escape") {
-          setMenu(false);
           setParamsOpen(false);
           setExpanded(false);
         }
@@ -180,7 +177,8 @@ export default function CanvasComposer({
         aria-label="导入参考图片"
         onChange={(event) => {
           const files = Array.from(event.target.files || []);
-          if (files.length) onImportImages(files);
+          if (files.length) onImportImages(files, importRole.current);
+          importRole.current = undefined;
           event.target.value = "";
         }}
       />
@@ -197,95 +195,11 @@ export default function CanvasComposer({
           event.target.value = "";
         }}
       />
-      {menu && (
-        <div
-          className="cc-operation-menu cc-popover"
-          role="dialog"
-          aria-label="选择创作功能"
-        >
-          <header className="cc-popover-heading">
-            <span>添加功能</span>
-            <button aria-label="关闭功能选择" onClick={() => setMenu(false)}>
-              <X size={14} />
-            </button>
-          </header>
-          <label className="canvas-palette-search">
-            <Search size={14} />
-            <input
-              aria-label="搜索创作功能"
-              placeholder="搜索功能…"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-          <div
-            className="cc-operation-tabs"
-            role="tablist"
-            aria-label="功能分类"
-          >
-            {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
-              <button
-                role="tab"
-                aria-selected={category === key}
-                className={category === key ? "active" : ""}
-                key={key}
-                onClick={() => setCategory(key as OperationCategory)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="cc-v2-operation-list">
-            {AVAILABLE_OPERATIONS.filter((op) =>
-              query
-                ? `${op.label} ${op.id} ${op.description}`
-                    .toLowerCase()
-                    .includes(query.toLowerCase())
-                : op.category === category,
-            ).map((op) => (
-              <button
-                key={op.id}
-                onClick={() => {
-                  onOperationChange(op.id);
-                  setMenu(false);
-                  setParamsOpen(false);
-                  setCollapsed(false);
-                }}
-              >
-                <Sparkles size={14} />
-                <span>{op.label}</span>
-                <small className="cc-execution-label">
-                  {op.execution === "local"
-                    ? "本地"
-                    : op.execution === "hybrid"
-                      ? "本地 / AI 待接入"
-                      : ["generate", "prompt-reverse", "prompt-edit"].includes(
-                            op.id,
-                          )
-                        ? "AI"
-                        : op.id === "detail"
-                          ? "策划入口"
-                          : "待接入"}
-                </small>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
       <header className="cc-header">
-        <button
-          className="cc-operation-trigger"
-          aria-expanded={menu}
-          onClick={() => {
-            setMenu(!menu);
-            setQuery("");
-            setParamsOpen(false);
-          }}
-        >
+        <span className="cc-operation-title">
           <Sparkles size={14} />
           <span>{definition.label}</span>
-          <ChevronDown size={11} />
-        </button>
+        </span>
         <div className="cc-v2-header-spacer" />
         <button
           className="cc-icon-button"
@@ -303,7 +217,6 @@ export default function CanvasComposer({
           title="功能参数"
           onClick={() => {
             setParamsOpen(!paramsOpen);
-            setMenu(false);
           }}
         >
           <Settings2 size={14} />
@@ -361,10 +274,23 @@ export default function CanvasComposer({
                 operation={operation}
                 params={value.params}
                 onChange={(params) => onChange({ params })}
+                fields={operation === "detail" ? definition.params.filter(param => ["workflow", "protectProduct"].includes(param.key)) : undefined}
               />
             </section>
           )}
-          {(refs.length > 0 || attachmentNames.length > 0) && (
+          {operation === "detail" && <div className="cc-detail-references">
+            {imageRoles.map(role => {
+              const images = refs.filter(asset => referenceRoles?.[role.key]?.includes(asset.id));
+              return <section key={role.key} className="cc-detail-reference-row">
+                <div><strong>{role.key === "product" ? "产品图" : "参考图"}</strong><small>{images.length} / {role.maxItems || 20}</small></div>
+                <div className="cc-detail-reference-images">{images.map(asset => <div key={asset.id}><img src={asset.url} alt={asset.name} />{onRemoveReference && <button title={`移除 ${asset.name}`} aria-label={`移除 ${asset.name}`} onClick={() => onRemoveReference(asset)}><X size={11}/></button>}</div>)}</div>
+                <button className="cc-add-reference" title={`上传${role.label}`} aria-label={`上传${role.label}`} disabled={busy || images.length >= (role.maxItems || 20)} onClick={() => openImages(role.key)}><Plus size={16}/></button>
+                <button className="cc-detail-canvas-reference" onClick={() => onChooseReferences?.(role.key)}>画布选择</button>
+              </section>;
+            })}
+            <OperationFields operation="detail" params={value.params} onChange={params => onChange({ params })} fields={definition.params.filter(param => param.key === "productName")} />
+          </div>}
+          {operation !== "detail" && (refs.length > 0 || attachmentNames.length > 0) && (
             <div className="cc-references">
               <div className="cc-reference-list">
                 {refs.map((asset, index) => (
@@ -406,7 +332,7 @@ export default function CanvasComposer({
                 <button
                   className="cc-add-reference"
                   aria-label="添加参考图片"
-                  onClick={() => imageInput.current?.click()}
+                  onClick={() => openImages()}
                 >
                   <Plus size={15} />
                 </button>
@@ -414,12 +340,12 @@ export default function CanvasComposer({
             </div>
           )}
           <div className="cc-v2-input-tools">
-            <button onClick={() => imageInput.current?.click()}>
+            <button onClick={() => openImages()}>
               <Plus size={12} />
               上传
             </button>
             {ui.references && (
-              <button onClick={onChooseReferences}>
+              <button onClick={() => onChooseReferences?.()}>
                 <MousePointer2 size={12} />
                 画布参考
               </button>
@@ -442,13 +368,8 @@ export default function CanvasComposer({
                 多角度
               </button>
             )}
-            {ui.detail && (
-              <button onClick={onDetail}>
-                <FileText size={12} />
-                图需策划
-              </button>
-            )}
           </div>
+          {connectedPrompt?.trim() && <p className="cc-connected-prompt">已连接文本提示词，可直接生成；下方可补充要求。</p>}
           {ui.prompt && (
             <InlineInput imageSources={refs}
               className="cc-prompt"
@@ -459,7 +380,9 @@ export default function CanvasComposer({
               placeholder={
                 operation === "prompt-reverse"
                   ? "填写需要分析的重点…"
-                  : "描述画面，或上传图片进行编辑…"
+                  : connectedPrompt?.trim()
+                    ? "将使用已连接文本的提示词；这里可选补充要求…"
+                    : "描述画面，或上传图片进行编辑…"
               }
               onChange={(event) => onChange({ prompt: event.target.value })}
               onKeyDown={(event) => {
@@ -485,13 +408,20 @@ export default function CanvasComposer({
               />
             </div>
           )}
+          {operation === "detail" && <section className="cc-detail-settings" aria-label="详情页设置">
+            <OperationFields operation="detail" params={value.params} onChange={params => onChange({ params })} fields={definition.params.filter(param => !["workflow", "productName", "protectProduct"].includes(param.key))} />
+            <div className="cc-detail-output">
+              <label className="cf-param"><span>比例</span><select aria-label="详情页比例" value={value.sizeMode === "ratio" ? value.ratio : "auto"} onChange={event => onChange(event.target.value === "auto" ? { sizeMode: "auto" } : { sizeMode: "ratio", ratio: event.target.value })}><option value="auto">智能</option>{OUTPUT_RATIOS.map(ratio => <option key={ratio}>{ratio}</option>)}</select></label>
+              <label className="cf-param"><span>画质</span><select aria-label="详情页画质" value={value.resolution === "original" ? "2K" : value.resolution} onChange={event => onChange({ resolution: event.target.value as "1K" | "2K" | "4K" })}><option value="1K">标准 1K</option><option value="2K">高清 2K</option><option value="4K">超清 4K</option></select></label>
+            </div>
+          </section>}
           <div className="cc-toolbar">
             <div className="cc-import-actions">
               <button
                 className="cc-icon-button"
                 aria-label="导入图片"
                 title="导入图片"
-                onClick={() => imageInput.current?.click()}
+                onClick={() => openImages()}
               >
                 <ImagePlus size={15} />
               </button>
@@ -513,7 +443,7 @@ export default function CanvasComposer({
                 onChange={(modelId) => onChange({ modelId })}
               />
             )}
-            <CanvasOutputSettings
+            {operation !== "detail" && <CanvasOutputSettings
               value={value}
               onChange={(patch) =>
                 onChange({
@@ -526,7 +456,7 @@ export default function CanvasComposer({
               showSize={ui.size}
               showResolution={ui.resolution}
               showCount={ui.count}
-            />
+            />}
             {ui.text && (
               <CanvasTextTools
                 prompt={value.prompt}

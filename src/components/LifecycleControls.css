@@ -49,6 +49,11 @@
 .lifecycle-menu-items button:hover {
   background: #eee;
 }
+.lifecycle-menu-divider {
+  margin: 4px 5px;
+  border-top: 1px solid currentColor;
+  opacity: 0.15;
+}
 .danger-text {
   color: #b43c3c;
 }

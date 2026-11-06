@@ -4,9 +4,14 @@
 .image-result-card .image-result-actions { display:flex; align-items:center; justify-content:center; gap:12px; padding:9px; line-height:1; }
 .image-result-card .image-result-actions button { display:grid!important; place-items:center; width:36px!important; height:32px!important; padding:0!important; color:var(--text,#445062); background:transparent; border:0!important; border-radius:7px; }
 .image-result-actions button:hover { background:#7d8ca51c; }.image-result-actions button:focus-visible { outline:2px solid #519aff; }.image-result-actions button:disabled { opacity:.4; }
-.studio-picture .image-result-card { background:var(--canvas-surface); border:0; }
+.studio-picture .image-result-card { position:relative; overflow:visible; background:transparent; border:0; }
+.studio-picture .image-result-preview { overflow:hidden; border-radius:8px!important; }
+.studio-picture .image-result-actions { position:absolute; top:calc(100% + 6px); left:0; justify-content:flex-start; gap:4px; padding:0; background:transparent; }
 .studio-picture .image-result-actions button { color:var(--canvas-text); }
-.wb-chat-gallery > div,.wb-project-images > div { display:grid!important; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))!important; gap:16px!important; }
-.wb-chat-gallery article,.wb-project-images article { width:100%!important; max-width:600px; border:0!important; background:transparent!important; }
-.wb-chat-gallery { width:min(100%,600px)!important; }
+.wb-chat-gallery > div,.wb-project-images > div { display:grid!important; grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),260px))!important; gap:14px!important; align-items:start; }
+.wb-chat-gallery article,.wb-project-images article { width:100%!important; max-width:260px; border:0!important; background:transparent!important; }
+.wb-chat-gallery { width:100%!important; }
+.wb-chat-gallery .image-result-preview img { height:280px!important; max-height:280px; padding:8px; box-sizing:border-box; }
+.wb-chat-gallery .image-result-actions { padding:5px; gap:10px; }
+.wb-project-gallery > div { grid-template-columns:none!important; grid-auto-flow:column; grid-auto-columns:clamp(210px,20vw,260px); overflow-x:auto; padding-bottom:6px; overscroll-behavior-x:contain; }
 .studio-shell.apple-ui .studio-picture { width:420px; }

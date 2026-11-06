@@ -94,6 +94,8 @@ export function maxInputKey(project: Project) {
     maxSourceAssets(project).map((a) => [a.id, a.version, a.url]),
     project.documents,
     project.brandDocuments,
+    project.brandFontDocuments,
+    project.brandLogoDocuments,
     project.researchDocuments,
     project.brandRules,
     project.memory,
@@ -486,6 +488,8 @@ export async function runMaxWorkflow(
       const docs = [
         ...snapshot.documents,
         ...(snapshot.brandDocuments ?? []),
+        ...(snapshot.brandFontDocuments ?? []),
+        ...(snapshot.brandLogoDocuments ?? []),
         ...(snapshot.researchDocuments ?? []),
       ];
       const sources = maxSourceAssets(deps.getProject());

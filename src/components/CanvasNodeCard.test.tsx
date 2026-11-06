@@ -3,10 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ReactFlowProvider, type Node, type NodeProps } from "@xyflow/react";
 import CanvasNodeCard from "./CanvasNodeCard";
 import type { CanvasNodeData } from "../types";
-function render(extra: Partial<CanvasNodeData>) {
+function render(extra: Partial<CanvasNodeData>, selected = false) {
   const props = {
     id: "result",
-    selected: false,
+    selected,
     data: {
       kind: "result",
       label: "图片",
@@ -23,10 +23,14 @@ function render(extra: Partial<CanvasNodeData>) {
   );
 }
 it("keeps image cards uncluttered while providing the three named icon actions", () => {
-  const html = render({ requestedOutput: "2048 × 2048 px", requestedCount: 1, returnedCount: 2, outputIndex: 1, outputWarning: "尺寸不符", stale: true });
+  const html = render({ requestedOutput: "2048 × 2048 px", requestedCount: 1, returnedCount: 2, outputIndex: 1, outputWarning: "尺寸不符", stale: true }, true);
   for (const label of ['再次生成', '引用', '在画布打开']) expect(html).toContain(`aria-label="${label}"`);
   for (const label of ['1024 × 1024', '2048 × 2048', '本批', '尺寸不符', '保存原图']) expect(html).not.toContain(label);
   expect(html).toContain('react-flow__handle-left');
+});
+it("only exposes image actions when the canvas image is selected", () => {
+  expect(render({})).not.toContain('image-result-actions');
+  expect(render({}, true)).toContain('image-result-actions');
 });
 it("keeps previous image results visible while new generations are running", () => {
   for (const data of [{producerRunning:true},{stale:true}]) {

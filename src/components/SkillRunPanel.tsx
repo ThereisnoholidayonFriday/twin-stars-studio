@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Project, ModelConfig } from '../types';
-import { prepareSkillProject, studioCall } from '../studioServices';
+import { extractMaxProject, prepareSkillProject, studioCall } from '../studioServices';
 import { coordinatorStatus, currentRunAssetStatus } from '../projectCoordinator';
 import './Skills.css';
 import CoordinatorQuestions from './CoordinatorQuestions';
@@ -46,7 +46,7 @@ export default function SkillRunPanel({ project, models, onChange, onRunChange }
       ...(run.status === 'complete' ? { stage: 'complete' as const } : project.stage === 'complete' ? { stage: 'review' as const } : {}),
     });
   }, [run?.updatedAt, project.assets.length]);
-  async function perform(action: string, payload: any = {}) { setBusy(true); setError(''); try { if (action === 'runs.refresh') { payload.project = await prepareSkillProject(payload.project); if (run?.managed) action = 'coordinator.refresh'; } setRun(await studioCall(action, { id: project.skillRunId, ...payload })); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); } }
+  async function perform(action: string, payload: any = {}) { setBusy(true); setError(''); try { if (action === 'runs.refresh') { payload.project = await prepareSkillProject(await extractMaxProject(payload.project, '', onChange, undefined, () => latest.current)); if (run?.managed) action = 'coordinator.refresh'; } setRun(await studioCall(action, { id: project.skillRunId, ...payload })); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); } }
   const wait = run?.waiting;
   return <section className="skill-run" aria-label="项目总管执行进度"><div className="skill-heading"><div><b>项目总管 · Max 制作流程</b><small>{run?.skillVersion}</small></div><span className="skill-badge">{coordinatorStatus[run?.status] || '等待任务'}</span></div>
     <p role="status">{run?.label || '选择资料文件夹并发送项目任务，自动启动完整 Max 流程。'}</p>

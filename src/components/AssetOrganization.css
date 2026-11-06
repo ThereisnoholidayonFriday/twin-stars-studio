@@ -31,6 +31,22 @@
   border: 1px solid transparent;
   font-size: 12px;
 }
+.asset-organization button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.asset-folder-heading {
+  padding-top: 2px;
+}
+.asset-folder-heading strong {
+  font-size: 13px;
+}
+.asset-tag-list {
+  margin-bottom: 8px;
+}
+.asset-tag-list button {
+  border-radius: 20px;
+}
 .asset-folder-list {
   display: flex;
   gap: 8px;

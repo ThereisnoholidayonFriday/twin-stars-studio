@@ -1,12 +1,20 @@
 import { expect, it } from 'vitest';
 import type { Node, Edge } from '@xyflow/react';
 import type { CanvasNodeData } from './types';
-import { resolveNodePorts, validateNodePorts, connectionPortIssue } from './canvasPorts';
+import { resolveNodePorts, validateNodePorts, connectedNodePrompt, connectionPortIssue } from './canvasPorts';
 import { createAgentNodeDrafts } from './canvasAgentNodes';
 import { parseDetailPlan } from './canvasOperationTasks';
 import { parseLayerPlan } from './canvasLayers';
 const image = (id: string): Node<CanvasNodeData> => ({ id, position: { x: 0, y: 0 }, data: { kind: 'image', label: id, url: `data:${id}` } });
 const operation = (id: string, op: string): Node<CanvasNodeData> => ({ id, position: { x: 0, y: 0 }, data: { kind: 'generate', label: op, operation: op } });
+it('executes a connected complete text prompt without any local prompt or image reference', () => {
+ const task = operation('generate', 'generate');
+ const text: Node<CanvasNodeData> = { id: 'txt', position: { x: 0, y: 0 }, data: { kind: 'prompt', label: '导入方案', prompt: '【任务定义】最终1464×600像素。\n保留产品结构。' } };
+ const resolved = resolveNodePorts([text, task], [{ id: 'text-input', source: 'txt', target: 'generate', sourceHandle: 'out:text' }], task);
+ expect(task.data.prompt).toBeUndefined();
+ expect(validateNodePorts(task, resolved)).toEqual([]);
+ expect(connectedNodePrompt(task, resolved)).toContain(text.data.prompt);
+});
 it('assigns product/scene independently of edge order and preserves multiple product angles', () => {
  const task = operation('task', 'migrate'); const nodes = [image('product1'), image('product2'), image('scene'), task];
  const edges: Edge[] = [{ id: 's', source: 'scene', target: 'task', targetHandle: 'in:target' }, { id: 'p', source: 'product2', target: 'task', targetHandle: 'in:product' }, { id: 'q', source: 'product1', target: 'task', targetHandle: 'in:product' }];

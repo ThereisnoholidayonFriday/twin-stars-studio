@@ -29,6 +29,7 @@ export async function separateCanvasLayers(source: { url: string; name: string }
   const original = await loadPixels(source.url);
   const backdrop = pixelCanvas(original.width, original.height);
   backdrop.context.drawImage(original.image, 0, 0);
+  const originalPixels = backdrop.context.getImageData(0, 0, original.width, original.height);
   const layers: EditorLayer[] = [];
   const foregroundUnion = pixelCanvas(original.width, original.height);
   for (const part of parts) {
@@ -41,11 +42,27 @@ export async function separateCanvasLayers(source: { url: string; name: string }
     const partCanvas = pixelCanvas(original.width, original.height);
     partCanvas.context.drawImage(foreground.image, 0, 0);
     partCanvas.context.globalCompositeOperation = 'destination-out'; partCanvas.context.drawImage(foregroundUnion.canvas, 0, 0);
+    // A partially transparent source can otherwise accumulate more opacity than it had.
+    const partPixels = partCanvas.context.getImageData(0, 0, original.width, original.height);
+    const covered = foregroundUnion.context.getImageData(0, 0, original.width, original.height);
+    for (let index = 3; index < partPixels.data.length; index += 4) {
+      const remaining = 255 - covered.data[index];
+      const maxAlpha = remaining ? Math.max(0, Math.floor((originalPixels.data[index] - covered.data[index]) * 255 / remaining)) : 0;
+      partPixels.data[index] = Math.min(partPixels.data[index], maxAlpha);
+    }
+    partCanvas.context.putImageData(partPixels, 0, 0);
     const url = partCanvas.canvas.toDataURL('image/png');
     foregroundUnion.context.drawImage(partCanvas.canvas, 0, 0);
-    backdrop.context.globalCompositeOperation = 'destination-out'; backdrop.context.drawImage(partCanvas.canvas, 0, 0);
     layers.push({ id: crypto.randomUUID(), type: 'image', name: part.name, src: url, x: 0, y: 0, width: original.width, height: original.height, visible: true });
   }
+  // Solve source-over alpha rather than subtracting twice at feathered edges:
+  // original = foreground + background * (1 - foreground).
+  const unionPixels = foregroundUnion.context.getImageData(0, 0, original.width, original.height);
+  for (let index = 3; index < originalPixels.data.length; index += 4) {
+    const covered = unionPixels.data[index], remaining = 255 - covered;
+    originalPixels.data[index] = remaining ? Math.max(0, Math.round((originalPixels.data[index] - covered) * 255 / remaining)) : 0;
+  }
+  backdrop.context.putImageData(originalPixels, 0, 0);
   let background = backdrop.canvas.toDataURL('image/png');
   if (params.repairOcclusion === true) {
     signal.throwIfAborted();

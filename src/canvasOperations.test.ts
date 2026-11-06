@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   OPERATIONS,
   AVAILABLE_OPERATIONS,
+  CANVAS_NODE_OPERATIONS,
+  SIDEBAR_IMAGE_OPERATIONS,
   isAvailableOperation,
   createDemoOperationResult,
   createOperationParams,
@@ -14,6 +16,21 @@ import {
 } from "./canvasOperations";
 
 describe("canvas operation identity and capability routing", () => {
+  it("moves image tools into the sidebar without breaking saved operation identities", () => {
+    const palette = CANVAS_NODE_OPERATIONS.map(operation => operation.id);
+    expect(palette).toEqual(expect.arrayContaining(["generate", "render", "replicate", "angle", "detail", "text-join"]));
+    for (const id of ["prompt-reverse", "prompt-edit", "angle-reference", "resize", ...SIDEBAR_IMAGE_OPERATIONS.map(operation => operation.id)]) {
+      expect(palette).not.toContain(id);
+      expect(isAvailableOperation(id)).toBe(true);
+      expect(getOperation(id).id).toBe(id);
+    }
+    expect(SIDEBAR_IMAGE_OPERATIONS.map(operation => operation.id)).toContain("repair");
+  });
+  it("retains detail page controls and angle references in executable parameters", () => {
+    expect(normalizeOperationParams("detail", { productName: "红光理疗垫", copyLanguage: "en", copyStyle: "none", modelPresence: "without", fontStyle: "serif", layoutRhythm: "consistent" })).toMatchObject({ productName: "红光理疗垫", copyLanguage: "en", copyStyle: "none", modelPresence: "without", fontStyle: "serif", layoutRhythm: "consistent" });
+    expect(normalizeOperationParams("render", { renderView: "left", rotation: 45, tilt: 20 })).toMatchObject({ renderView: "left", rotation: 45, tilt: 20 });
+    expect(getOperation("replicate").inputs).toContainEqual(expect.objectContaining({ key: "angle", kind: "image", required: false }));
+  });
   it("preserves a new operation identity after the user renames a node", () => {
     expect(inferOperation({ operation: "repair", label: "一键复刻" })).toBe(
       "repair",
@@ -130,7 +147,7 @@ describe("explicit pixel, Auto and resolution sizing", () => {
       }),
     ).toMatchObject({ width: 1024, height: 576 });
   });
-  it("keeps custom and prompt pixel dimensions even when a resolution tier is selected", () => {
+  it("keeps custom pixels exact and uses prompt pixel proportions at the selected tier in Auto", () => {
     expect(
       resolveOperationSize({
         sizeMode: "custom",
@@ -151,9 +168,9 @@ describe("explicit pixel, Auto and resolution sizing", () => {
         resolution: "2K",
         reference: { width: 3000, height: 2000 },
       }),
-    ).toMatchObject({ width: 1200, height: 1600, source: "prompt-pixels" });
+    ).toMatchObject({ width: 1536, height: 2048, source: "prompt-pixels" });
   });
-  it("uses actual source dimensions for original and Auto without a requested resolution tier", () => {
+  it("keeps explicit original size and defaults Auto to the 2K tier", () => {
     expect(
       resolveOperationSize({
         sizeMode: "original",
@@ -171,7 +188,7 @@ describe("explicit pixel, Auto and resolution sizing", () => {
         sizeMode: "auto",
         reference: { width: 801, height: 1200 },
       }),
-    ).toMatchObject({ width: 801, height: 1200, source: "reference" });
+    ).toMatchObject({ width: 1367, height: 2048, source: "reference" });
     expect(resolveOperationSize({ sizeMode: "original" }).conflict).toBe(true);
   });
   it("understands prompt ratios and blocks ambiguous or invalid output sizes", () => {
@@ -199,7 +216,7 @@ describe("explicit pixel, Auto and resolution sizing", () => {
         sizeMode: "auto",
         prompt: "输出1200x800，也可以2400x1600",
       }).conflict,
-    ).toBe(true);
+    ).toBe(false);
     expect(
       resolveOperationSize({ sizeMode: "ratio", ratio: "1:0" }).conflict,
     ).toBe(true);

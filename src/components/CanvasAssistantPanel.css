@@ -1,9 +1,10 @@
 .canvas-assistant {
-  width: 360px;
-  max-width: 48vw;
+  width: clamp(260px, 26vw, 360px);
+  max-width: 40vw;
+  order: -1;
   flex: none;
   background: var(--canvas-surface);
-  border-left: 1px solid var(--canvas-line);
+  border-right: 1px solid var(--canvas-line);
   color: var(--canvas-text);
   display: flex;
   flex-direction: column;
@@ -180,7 +181,7 @@
 .canvas-assistant-routing {
   margin: 0;
   padding: 12px 16px;
-  color: #767e8b;
+  color: var(--canvas-muted);
   font-size: 12px;
-  border-bottom: 1px solid #eceef2;
+  border-bottom: 1px solid var(--canvas-line);
 }

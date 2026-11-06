@@ -19,6 +19,8 @@ export default function ProjectCoordinator({ project, models, disabled, workspac
   const [section, setSection] = useState('overview'), [memoryOpen, setMemoryOpen] = useState(false);
   const visible = useProjectSessionVisibility();
   const starting = useRef(false), previousRun = useRef(project.skillRunId);
+  const latest = useRef(project); latest.current = project;
+  const [progress, setProgress] = useState('');
   const assignments = coordinatorAssignments(project, models);
   const running = busy || ['running', 'queued'].includes(run?.status);
   const locked = disabled || running || !!run?.inFlight;
@@ -52,8 +54,8 @@ export default function ProjectCoordinator({ project, models, disabled, workspac
     if (starting.current || !goal.trim() || project.skillRunId) return;
     starting.current = true; setBusy(true); setError('');
     try {
-      const result = await startMaxProject(project, models, goal.trim());
-      onChange({ skillRunId: result.id, autoRunPaused: true, messages: [...project.messages, { id: crypto.randomUUID(), role: 'user', text: goal.trim(), time: new Date().toISOString() }] });
+      const result = await startMaxProject(project, models, goal.trim(), onChange, setProgress, () => latest.current);
+      onChange({ skillRunId: result.id, autoRunPaused: true, messages: [...latest.current.messages, { id: crypto.randomUUID(), role: 'user', text: goal.trim(), time: new Date().toISOString() }] });
       setRun(result); setGoal('');
     } catch (cause) { setError((cause as Error).message); }
     finally { starting.current = false; setBusy(false); }
@@ -81,6 +83,7 @@ export default function ProjectCoordinator({ project, models, disabled, workspac
         </details>
         <RuntimeDiagnostics key={project.id} project={project} models={models} />
         {error && <p role="alert" className="coordinator-error">{error}</p>}
+        {busy && <p role="status">{progress || '正在接手项目…'}</p>}
         {!project.skillRunId && <div className="coordinator-start"><label htmlFor={`coordinator-goal-${project.id}`}>把任务交给总管</label><textarea id={`coordinator-goal-${project.id}`} value={goal} onChange={event => setGoal(event.target.value)} placeholder="例如：根据项目资料制作这套详情页，保留产品结构，逐图落实图需和文案。" disabled={busy} /><button className="button primary" disabled={disabled || busy || !goal.trim() || assignments.some(role => role.issue)} onClick={() => void start()}>{busy ? '正在接手项目…' : '交给总管并读取资料'}</button><small>读取后确认等级、生成路径和样图模式，再确认大纲与实际样图方向。</small></div>}
         {project.skillRunId && <SkillRunPanel key={project.skillRunId} project={project} models={models} onChange={onChange} onRunChange={setRun} />}
         </div>

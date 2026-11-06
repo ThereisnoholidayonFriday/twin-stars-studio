@@ -5,6 +5,7 @@ import {
   type WorkbenchImageSettings,
 } from "../workbenchImageSettings";
 import "./WorkbenchImageControls.css";
+import { AUTO_SIZE_RULE } from '../imageSizing';
 
 export default function WorkbenchImageControls({
   value,
@@ -101,6 +102,7 @@ export default function WorkbenchImageControls({
                     type="button"
                     key={ratio}
                     aria-label={ratio === "auto" ? "Auto 自动比例" : ratio}
+                    title={ratio === 'auto' ? '优先提示词中的尺寸或比例，否则第一张参考图比例；结合所选分辨率。都没有时按提示词决定画幅。' : undefined}
                     aria-pressed={value.ratio === ratio}
                     onClick={() => onChange({ ...value, ratio })}
                   >
@@ -118,6 +120,7 @@ export default function WorkbenchImageControls({
               })}
             </div>
           </fieldset>
+          {value.ratio === 'auto' && <p className="wb-auto-size-guide">{AUTO_SIZE_RULE}</p>}
           <fieldset>
             <legend>清晰度</legend>
             <div className="wb-image-choices">

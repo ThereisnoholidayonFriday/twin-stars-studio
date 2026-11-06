@@ -5,7 +5,11 @@ import {
   collectAsset,
   manageSharedAsset,
   reuseAsset,
-  renameSharedAsset, renameProjectAsset, saveSharedAssetVersion,
+  renameSharedAsset,
+  renameProjectAsset,
+  saveSharedAssetVersion,
+  reuseAssetFolder,
+  unlinkAssetFolder,
 } from "./assetLibrary";
 import { changeProjectLifecycle } from "./lifecycle";
 import { recoverState } from "./utils";
@@ -37,39 +41,108 @@ function fixture() {
   };
 }
 describe("公共资产库", () => {
+  it("associates a folder with descendants once and imports only new active assets on refresh", () => {
+    let state = fixture();
+    const [source, target] = state.projects;
+    state = {
+      ...state,
+      assetFolders: [
+        { id: "root", name: "产品" },
+        { id: "child", name: "细节", parentId: "root" },
+      ],
+      sharedAssets: [
+        { ...source.assets[0], id: "first", folderId: "root" },
+        { ...source.assets[0], id: "second", folderId: "child" },
+        {
+          ...source.assets[0],
+          id: "archived",
+          folderId: "child",
+          archivedAt: "2026-01-01",
+        },
+        { ...source.assets[0], id: "elsewhere" },
+      ],
+    };
+    state = reuseAssetFolder(state, "root", target.id);
+    expect(state.projects[1].linkedAssetFolderIds).toEqual(["root"]);
+    expect(
+      state.projects[1].assets
+        .slice(target.assets.length)
+        .map((a) => a.sharedAssetId),
+    ).toEqual(["first", "second"]);
+    const copied = state.projects[1].assets.at(-1)!;
+    copied.name = "项目内编辑";
+    state = reuseAssetFolder(state, "root", target.id);
+    expect(state.projects[1].assets).toHaveLength(target.assets.length + 2);
+    expect(state.projects[1].assets.at(-1)!.name).toBe("项目内编辑");
+    expect(state.sharedAssets![1].name).not.toBe("项目内编辑");
+    state = addSharedAssets(state, [
+      { ...source.assets[0], id: "new", folderId: "child" },
+    ]);
+    state = reuseAssetFolder(state, "root", target.id);
+    expect(state.projects[1].assets).toHaveLength(target.assets.length + 3);
+    const copies = state.projects[1].assets;
+    state = unlinkAssetFolder(state, "root", target.id);
+    expect(state.projects[1].linkedAssetFolderIds).toEqual([]);
+    expect(state.projects[1].assets).toBe(copies);
+    expect(state.projects[0]).toBe(source);
+    expect(() => reuseAssetFolder(state, "missing", target.id)).toThrow("有效");
+  });
   it("公共资产编辑保存新版本，不改变原图或已有项目副本", () => {
     let state = fixture();
-    state = collectAsset(state, state.projects[0].id, state.projects[0].assets[0].id);
+    state = collectAsset(
+      state,
+      state.projects[0].id,
+      state.projects[0].assets[0].id,
+    );
     const source = state.sharedAssets![0];
     state = reuseAsset(state, source.id, state.projects[1].id);
     const projects = state.projects;
-    const edited = { ...source, id: 'edited', url: 'data:image/png;base64,edited' };
+    const edited = {
+      ...source,
+      id: "edited",
+      url: "data:image/png;base64,edited",
+    };
     const next = saveSharedAssetVersion(state, source.id, edited);
     expect(next.projects).toBe(projects);
     expect(next.sharedAssets![0]).toBe(source);
-    expect(next.sharedAssets![1]).toMatchObject({ parentId: source.id, version: 2, url: edited.url });
+    expect(next.sharedAssets![1]).toMatchObject({
+      parentId: source.id,
+      version: 2,
+      url: edited.url,
+    });
     expect(next.sharedAssets![1].layers).not.toBe(source.layers);
     expect(saveSharedAssetVersion(next, source.id, edited)).toBe(next);
-    const archived = manageSharedAsset(state, source.id, 'archive');
+    const archived = manageSharedAsset(state, source.id, "archive");
     expect(saveSharedAssetVersion(archived, source.id, edited)).toBe(archived);
     const restored = recoverState(JSON.parse(JSON.stringify(next)));
     expect(restored.sharedAssets).toEqual(next.sharedAssets);
   });
   it("素材重命名同步画布名称，公共副本保持独立，回收站不可改名", () => {
-    const state = fixture(), project = state.projects[0], asset = project.assets[0];
-    project.nodes = [{ id: 'node', position: { x: 0, y: 0 }, data: { kind: 'image', label: asset.name, assetId: asset.id } }];
-    const collected = collectAsset(state, project.id, asset.id), shared = collected.sharedAssets![0];
-    const renamed = renameProjectAsset(project, asset.id, '  新素材  ');
-    expect(renamed.assets[0].name).toBe('新素材');
-    expect(renamed.nodes[0].data.label).toBe('新素材');
+    const state = fixture(),
+      project = state.projects[0],
+      asset = project.assets[0];
+    project.nodes = [
+      {
+        id: "node",
+        position: { x: 0, y: 0 },
+        data: { kind: "image", label: asset.name, assetId: asset.id },
+      },
+    ];
+    const collected = collectAsset(state, project.id, asset.id),
+      shared = collected.sharedAssets![0];
+    const renamed = renameProjectAsset(project, asset.id, "  新素材  ");
+    expect(renamed.assets[0].name).toBe("新素材");
+    expect(renamed.nodes[0].data.label).toBe("新素材");
     expect(renamed.assets[0].url).toBe(asset.url);
     expect(collected.sharedAssets![0]).toBe(shared);
-    const next = renameSharedAsset(collected, shared.id, '新资产');
+    const next = renameSharedAsset(collected, shared.id, "新资产");
     expect(next.projects).toBe(collected.projects);
-    expect(next.sharedAssets![0].name).toBe('新资产');
-    const deleted = manageSharedAsset(next, shared.id, 'trash');
-    expect(renameSharedAsset(deleted, shared.id, '不允许').sharedAssets![0].name).toBe('新资产');
-    expect(renameProjectAsset(project, asset.id, '  ')).toBe(project);
+    expect(next.sharedAssets![0].name).toBe("新资产");
+    const deleted = manageSharedAsset(next, shared.id, "trash");
+    expect(
+      renameSharedAsset(deleted, shared.id, "不允许").sharedAssets![0].name,
+    ).toBe("新资产");
+    expect(renameProjectAsset(project, asset.id, "  ")).toBe(project);
   });
   it("兼容没有公共资产的旧数据，收藏保存独立快照", () => {
     const state = fixture(),

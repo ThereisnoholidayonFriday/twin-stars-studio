@@ -88,6 +88,35 @@ function createMaterialService(profile, folders, notify = () => {}) {
     }
     return { notes: output, coverage, warnings: state.warnings, complete: !state.warnings.length && coverage.every(f => f.status === 'analyzed') };
   }
-  return { prepare, analyze, fragment, status: folderId => read(manifestPath(folderId)), stop: folderId => stopped.add(id(folderId)) };
+  // Export only an authorized, version-checked file. One file per IPC request keeps
+  // a large folder from becoming one unbounded base64 payload.
+  async function extract({ folderId, projectId, fileId, version }) {
+    if (!projectId) throw new Error('缺少项目范围');
+    await folders.resolve(folderId, '', projectId);
+    const state = await read(manifestPath(id(folderId)));
+    const file = state?.files.find(row => row.id === fileId && row.version === version);
+    if (!file || !['parsed', 'partial'].includes(file.status)) throw new Error('资料版本已变化或尚未解析，请重新提取');
+    const { target } = await folders.resolve(folderId, file.relativePath, projectId);
+    const stat = await fs.stat(target);
+    if (stat.size > 50 * 1024 * 1024) throw new Error('单文件超过 50 MB');
+    const bytes = await fs.readFile(target);
+    if (!file.sha256 || hash(bytes) !== file.sha256) throw new Error('原文件已变化，请重新提取');
+    const parsed = await read(path.join(base, id(folderId), id(file.version) + '.json'));
+    if (!parsed?.fragments) throw new Error('资料缓存缺失，请重新解析');
+    const images = [];
+    for (const item of parsed.fragments.filter(row => row.kind === 'image')) {
+      if (/\.(png|jpe?g|webp|tiff?|bmp|gif)$/i.test(file.relativePath)) {
+        const png = await require('sharp')(bytes, { page: item.imageIndex, pages: 1, limitInputPixels: 80000000 }).rotate().png().toBuffer({ resolveWithObject: true });
+        images.push({ name: item.image.name, imageIndex: item.imageIndex, source: 'data:image/png;base64,' + png.data.toString('base64'), width: png.info.width, height: png.info.height });
+        continue;
+      }
+      const match = /^data:image\/[^;]+;base64,(.+)$/s.exec(item.image.source);
+      if (!match) throw new Error('资料图片没有可保存的本地内容');
+      const info = await require('sharp')(Buffer.from(match[1], 'base64')).metadata();
+      images.push({ ...item.image, imageIndex: item.imageIndex, width: info.width, height: info.height });
+    }
+    return { file, sourceData: bytes.toString('base64'), content: parsed.fragments.filter(row => row.kind === 'text').map(row => row.text).join(''), images };
+  }
+  return { prepare, analyze, fragment, extract, status: folderId => read(manifestPath(folderId)), stop: folderId => stopped.add(id(folderId)) };
 }
 module.exports = { createMaterialService, PARSER_VERSION };

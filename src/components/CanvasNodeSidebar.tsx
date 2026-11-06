@@ -9,6 +9,7 @@ import {
   Image,
   ArrowUpRight,
   Sparkles,
+  ArrowLeft,
 } from "lucide-react";
 import type { CanvasNodeData, ModelConfig, Project } from "../types";
 import {
@@ -17,6 +18,8 @@ import {
   inferOperation,
   type OperationId,
 } from "../canvasOperations";
+import { builtinTemplates, type PromptEntry } from "../promptLibrary";
+import { SIDEBAR_IMAGE_OPERATIONS } from "../canvasOperations";
 import { selectCanvasModel } from "../canvasModel";
 import { nodePrompt, resultProducers } from "../canvasSidebar";
 import { joinCanvasText } from "../canvasWorkflow";
@@ -37,6 +40,7 @@ export type SidebarTask = {
 };
 type Props = {
   node?: Card;
+  promptTemplates?: PromptEntry[];
   count: number;
   project: Project;
   models: ModelConfig[];
@@ -66,16 +70,16 @@ type Props = {
   onSettings: () => void;
   onNotify: (message: string) => void;
 };
-const tabs = ["常用", "快速编辑", "提示词修改", "提示词记录"] as const;
+const tabs = ["常用", "快速编辑", "图片反推", "提示词记录"] as const;
 export default function CanvasNodeSidebar(props: Props) {
   const { node, count, project, models, busy } = props;
   const [tab, setTab] = useState<(typeof tabs)[number]>("常用");
   const [productId, setProductId] = useState("");
   const [replace, setReplace] = useState(false);
-  const [quick, setQuick] = useState<OperationId>("resize");
-  const [quickParams, setQuickParams] = useState<Record<string, unknown>>(
-    createOperationParams("resize"),
-  );
+  const templates = props.promptTemplates ?? builtinTemplates;
+  const [reverseTemplateId, setReverseTemplateId] = useState(templates[0]?.id || "");
+  const [reverseInstructions, setReverseInstructions] = useState(templates[0]?.prompt || "");
+  const [quickPrompt, setQuickPrompt] = useState("");
   const [language, setLanguage] = useState("English");
   const [imageModel, setImageModel] = useState(
     () => selectCanvasModel(models, "generate")?.id || "",
@@ -134,6 +138,26 @@ export default function CanvasNodeSidebar(props: Props) {
       />
     </label>
   );
+  const reverseControls = <>
+    {modelPicker("prompt-reverse", true)}
+    <label className="cns-field">
+      <span>反推提示词模板</span>
+      <select aria-label="反推提示词模板" value={reverseTemplateId} disabled={busy} onChange={event => {
+        const template = templates.find(item => item.id === event.target.value);
+        setReverseTemplateId(event.target.value);
+        setReverseInstructions(template?.prompt || "");
+      }}>
+        <option value="">默认图片分析</option>
+        {templates.map(template => <option key={template.id} value={template.id}>{template.title}</option>)}
+      </select>
+    </label>
+    <details className="cns-template-editor">
+      <summary>修改本次反推要求</summary>
+      <label className="cns-field">
+        <textarea aria-label="本次反推要求" value={reverseInstructions} disabled={busy} onChange={event => setReverseInstructions(event.target.value)} placeholder="可补充本次需要分析的重点…" />
+      </label>
+    </details>
+  </>;
   const outputData = (): Partial<CanvasNodeData> => ({
     ...output,
     sizeMode: output.sizeMode === "custom" ? "manual" : "auto",
@@ -267,8 +291,8 @@ export default function CanvasNodeSidebar(props: Props) {
                 : node?.data.label}
           </h2>
         </div>
-        <button aria-label="关闭节点侧栏" onClick={props.onClose}>
-          <X size={18} />
+        <button aria-label="返回画布" title="返回画布" onClick={props.onClose}>
+          <ArrowLeft size={18} />
         </button>
       </header>
       {count > 1 ? (
@@ -332,10 +356,10 @@ export default function CanvasNodeSidebar(props: Props) {
                   <p className="cns-hint">
                     从当前图片出发，提取提示词或创建新的图片版本。
                   </p>
-                  {modelPicker("prompt-reverse", true)}
+                  {reverseControls}
                   {action(
                     "自动反推提示词",
-                    () => create("prompt-reverse", { modelId: textModel }),
+                    () => create("prompt-reverse", { modelId: textModel, prompt: reverseInstructions }),
                     busy || !node.data.url,
                     true,
                     <Sparkles size={15} />,
@@ -347,7 +371,7 @@ export default function CanvasNodeSidebar(props: Props) {
                       {props.onCollectPrompt && action("收藏到提示词库",()=>props.onCollectPrompt!(textResult.id))}
                       {action("载入提示词修改", () => {
                         props.onPatch({ prompt: textResult.data.prompt });
-                        setTab("提示词修改");
+                        setTab("图片反推");
                       })}
                     </div>
                   )}
@@ -406,7 +430,7 @@ export default function CanvasNodeSidebar(props: Props) {
                   )}
                   {action(
                     "修改提示词并生图",
-                    () => setTab("提示词修改"),
+                    () => setTab("图片反推"),
                     !node.data.url,
                   )}
                   {node.data.kind === "result" && (
@@ -448,43 +472,14 @@ export default function CanvasNodeSidebar(props: Props) {
               )}
               {picture && tab === "快速编辑" && (
                 <>
-                  <div className="cns-segments">
-                    {(["resize"] as OperationId[]).map((id) => (
-                      <button
-                        key={id}
-                        aria-pressed={quick === id}
-                        onClick={() => {
-                          setQuick(id);
-                          setQuickParams(createOperationParams(id));
-                        }}
-                      >
-                        {getOperation(id).label}
-                      </button>
-                    ))}
-                  </div>
-                  <fieldset disabled={busy}>
-                    <OperationFields
-                      operation={quick}
-                      params={quickParams}
-                      onChange={setQuickParams}
-                    />
-                    {quick === "resize" && (
-                      <CanvasOutputSettings
-                        value={output}
-                        onChange={(patch) =>
-                          setOutput((v) => ({ ...v, ...patch }))
-                        }
-                        showResolution={false}
-                      />
-                    )}
-                  </fieldset>
-                  {action(
-                    `执行${getOperation(quick).label}`,
-                    () =>
-                      create(quick, { ...outputData(), params: quickParams }),
-                    busy || !node.data.url,
-                    true,
-                  )}
+                  <p className="cns-hint">只描述需要改变的部分，其余内容尽量保持原样。</p>
+                  <label className="cns-field">
+                    <textarea aria-label="快速编辑要求" placeholder="例如：把背景改成海边日落，保留人物和产品" value={quickPrompt} disabled={busy} onChange={event => setQuickPrompt(event.target.value)} />
+                  </label>
+                  {modelPicker("generate")}
+                  {action("生成修改图", () => create("generate", {
+                    ...outputData(), outputSizeMode: "original", resolution: "original", prompt: quickPrompt,
+                  }), busy || !node.data.url || !quickPrompt.trim(), true)}
                   <p className="cns-hint">编辑后新增结果图片，原图保留。</p>
                   {action(
                     "打开图层编辑器",
@@ -493,8 +488,11 @@ export default function CanvasNodeSidebar(props: Props) {
                   )}
                 </>
               )}
-              {picture && tab === "提示词修改" && (
+              {picture && tab === "图片反推" && (
                 <>
+                  {reverseControls}
+                  {action("反推图片提示词", () => create("prompt-reverse", { modelId: textModel, prompt: reverseInstructions }), busy || !node.data.url, true)}
+                  <hr className="cns-divider" />
                   {textEditor("图片提示词")}
                   {action(
                     "保存提示词版本",
@@ -544,7 +542,7 @@ export default function CanvasNodeSidebar(props: Props) {
                             "载入编辑区",
                             () => {
                               props.onPatch({ prompt: record.text });
-                              setTab("提示词修改");
+                              setTab("图片反推");
                             },
                             busy,
                           )}
@@ -752,6 +750,11 @@ export default function CanvasNodeSidebar(props: Props) {
                   {action("前往模型设置", props.onSettings)}
                 </section>
               )}
+              {picture && <details className="cns-more cns-image-tools">
+                <summary>其他图片操作</summary>
+                <p className="cns-hint">选择工具后创建连接当前图片的操作节点，可继续设置参数与参考图。</p>
+                {SIDEBAR_IMAGE_OPERATIONS.map(op => <button key={op.id} disabled={busy || !node.data.url} onClick={() => create(op.id, { ...outputData(), modelId: selectCanvasModel(models, op.id, createOperationParams(op.id))?.id, params: createOperationParams(op.id) }, [node.id], false)}>{op.label}</button>)}
+              </details>}
               <details className="cns-more">
                 <summary>更多操作</summary>
                 <label className="cns-field">

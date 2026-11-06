@@ -11,6 +11,7 @@ import {
 } from "../canvasOperations";
 import type { ModelConfig } from "../types";
 import "./CanvasFields.css";
+import { AUTO_SIZE_RULE } from '../imageSizing';
 
 export type OutputValue = {
   sizeMode: "auto" | "original" | "ratio" | "custom";
@@ -43,14 +44,16 @@ export function CanvasOutputSettings({
       ? value.sizeMode === "auto"
         ? "Auto"
         : value.sizeMode === "original"
-          ? "Auto"
+          ? "原尺寸"
           : value.sizeMode === "custom"
             ? `${value.width}×${value.height}`
             : value.ratio
       : "",
-    showResolution && value.sizeMode !== "custom"
-      ? value.resolution === "original"
-        ? "2K"
+    showResolution && value.sizeMode !== "custom" && !(showSize && value.sizeMode === "original")
+      ? value.sizeMode === "original"
+        ? "原尺寸"
+        : value.resolution === "original"
+        ? "原始像素"
         : value.resolution
       : "",
     showCount ? `${value.count}张` : "",
@@ -88,7 +91,7 @@ export function CanvasOutputSettings({
         onClick={(event) => {
           event.stopPropagation();
           const rect = trigger.current!.getBoundingClientRect();
-          const height = showSize ? 390 : 200;
+          const height = showSize ? 450 : 200;
           setPosition({
             left: Math.max(12, Math.min(rect.left, window.innerWidth - 324)),
             top: Math.max(
@@ -127,12 +130,12 @@ export function CanvasOutputSettings({
                 <div className="cf-ratio-grid">
                   <button
                     className={
-                      ["auto", "original"].includes(value.sizeMode)
+                      value.sizeMode === "auto"
                         ? "active"
                         : ""
                     }
-                    aria-pressed={["auto", "original"].includes(value.sizeMode)}
-                    title="跟随参考原图比例"
+                    aria-pressed={value.sizeMode === "auto"}
+                    title="优先使用提示词中的画幅比例，否则采用第一张参考图比例；像素按所选 1K / 2K / 4K 档位确定。"
                     onClick={() =>
                       onChange({
                         sizeMode: "auto",
@@ -163,6 +166,7 @@ export function CanvasOutputSettings({
                     </button>
                   ))}
                 </div>
+                {value.sizeMode === 'auto' && <p className="cf-auto-size-guide">{AUTO_SIZE_RULE}</p>}
                 <button
                   aria-pressed={value.sizeMode === "custom"}
                   className={`cf-custom-toggle ${value.sizeMode === "custom" ? "active" : ""}`}
@@ -207,19 +211,16 @@ export function CanvasOutputSettings({
             {showResolution && value.sizeMode !== "custom" && (
               <>
                 <div className="cf-label">分辨率</div>
+                {value.sizeMode === "original" && <div className="cf-label">原尺寸 · 保留参考图片的实际像素</div>}
                 <div className="cf-segment">
                   {(["1K", "2K", "4K"] as const).map((resolution) => (
                     <button
                       key={resolution}
                       aria-pressed={
-                        (value.resolution === "original"
-                          ? "2K"
-                          : value.resolution) === resolution
+                        value.sizeMode !== "original" && value.resolution === resolution
                       }
                       className={
-                        (value.resolution === "original"
-                          ? "2K"
-                          : value.resolution) === resolution
+                        value.sizeMode !== "original" && value.resolution === resolution
                           ? "active"
                           : ""
                       }
@@ -377,7 +378,9 @@ export function OperationFields({
               key={param.key}
             >
               <span>{param.label}</span>
-              {param.type === "select" ? (
+              {param.type === "text" ? (
+                <input aria-label={param.label} type="text" value={String(value)} maxLength={500} onChange={event => set(event.target.value)} />
+              ) : param.type === "select" ? (
                 <select
                   aria-label={param.label}
                   value={String(value)}

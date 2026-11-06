@@ -36,6 +36,16 @@ export function resourceScope(folders: LinkedFolder[], projectId = "project") {
         .join("|")}`
     : projectId;
 }
+/** Both folder entry points update the project's shared links and keep user categories. */
+export function linkedFolderPatch(project: Pick<Project, "linkedFolder" | "linkedFolders">, folder: LinkedFolder): Partial<Project> {
+  const current = projectFolders(project);
+  const existing = current.find(item => item.id === folder.id);
+  return {
+    linkedFolders: [...current.filter(item => item.id !== folder.id), { ...existing, ...folder }],
+    linkedFolder: undefined,
+    folderMemories: undefined,
+  };
+}
 export async function validResourceSources(
   folders: LinkedFolder[],
   sources: ResourceSource[],

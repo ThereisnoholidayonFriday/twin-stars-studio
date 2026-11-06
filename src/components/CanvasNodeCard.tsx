@@ -155,7 +155,7 @@ function CanvasNodeCard({
         />
         {data.url ? <ImageResultCard url={data.url} name={data.label} canvasPreview={typeof window !== "undefined"} aspectRatio={(data.width || 1024) / (data.height || 1024)}
           onPreview={() => actions.configure?.(id)} onRegenerate={() => actions.regenerate?.(id)}
-          onReference={() => actions.reference?.(id)} onCanvas={() => actions.focus?.(id)} busy={actions.busy}/>
+          onReference={() => actions.reference?.(id)} onCanvas={() => actions.focus?.(id)} busy={actions.busy} showActions={selected}/>
           : data.unavailable ? <div className="sn-empty-picture">图片已归档或移至回收站</div> : <button className="sn-empty-picture nodrag" aria-label="导入节点图片" onClick={() => input.current?.click()}><ImagePlus size={32}/><span>上传图片</span></button>}
         <Handle
           type="source"

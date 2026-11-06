@@ -30,7 +30,7 @@
     sans-serif;
   max-height: calc(100vh - 32px);
   overflow: auto;
-  color-scheme: light;
+  color-scheme: inherit;
 }
 .cf-output-panel button {
   font: inherit;
@@ -229,6 +229,15 @@
 .cf-param input[type="number"] {
   width: 80px;
 }
+.cf-param input[type="text"] {
+  min-width:0;
+  padding:8px;
+  border:1px solid var(--canvas-line);
+  border-radius:6px;
+  color:var(--canvas-text);
+  background:var(--canvas-surface);
+  font:inherit;
+}
 .cf-range {
   display: flex;
   align-items: center;
@@ -301,7 +310,7 @@
     13px/1.5 "Segoe UI",
     "Microsoft YaHei",
     sans-serif;
-  color-scheme: light;
+  color-scheme: inherit;
 }
 .cf-model-panel header {
   display: flex;
@@ -419,3 +428,4 @@
   padding: 14px 8px;
   color: var(--canvas-muted);
 }
+.cf-auto-size-guide { margin: 8px 0; font-size: 11px; line-height: 1.55; color: var(--canvas-muted); }

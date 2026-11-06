@@ -123,6 +123,16 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
       case 'materials.prepare': void materials.prepare(input.folderId).catch(error => notify({ service: 'materials', id: input.folderId, error: error.message })); return { started: true };
       case 'materials.status': return materials.status(input.folderId);
       case 'materials.pause': materials.stop(input.folderId); return true;
+      case 'materials.projectFolders': return (await require('./project-inputs.cjs').linkProjectInputs(input.project, input.prompt, folders)).linkedFolders;
+      case 'materials.scanForProject': {
+        if (!input.projectId) throw new Error('缺少项目范围');
+        await folders.resolve(input.folderId, '', input.projectId);
+        const result = await materials.prepare(input.folderId);
+        await folders.resolve(input.folderId, '', input.projectId);
+        return result;
+      }
+      case 'materials.extract': return materials.extract(input);
+      case 'brands.readDocument': return require('./brand-documents.cjs').readBrandDocument(input);
       case 'chat': return chat(input);
       case 'chat.cancel': chats.get(input.id)?.abort(); return true;
       case 'runs.start': return runner.start({ ...input, settings: { ...await settings(), ...input.settings } });

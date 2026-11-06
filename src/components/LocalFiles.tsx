@@ -37,6 +37,7 @@ export type LocalFilesProps = {
   onNotify: (message: string) => void;
   title?: string;
   description?: string;
+  accept?: string;
   compact?: boolean;
 };
 export default function LocalFiles({
@@ -50,6 +51,7 @@ export default function LocalFiles({
   onNotify,
   title = "本地资料",
   description = "选择文件或文件夹，把原始文件保存在当前电脑。",
+  accept,
   compact = false,
 }: LocalFilesProps) {
   const [busy, setBusy] = useState(false);
@@ -93,7 +95,22 @@ export default function LocalFiles({
     warnings: string[] = [],
   ) {
     const targetScope = scopeKey;
-    const result = await importLocalDocuments(files);
+    const accepted = files.filter((input) => {
+      const file = "file" in input ? input.file : input;
+      if (!accept) return true;
+      const matches = accept.split(",").some((entry) => {
+        const rule = entry.trim().toLowerCase();
+        return rule.startsWith(".")
+          ? file.name.toLowerCase().endsWith(rule)
+          : rule.endsWith("/*")
+            ? file.type.startsWith(rule.slice(0, -1))
+            : file.type === rule;
+      });
+      if (!matches)
+        warnings.push(`${file.name} 未导入：不属于此栏支持的文件格式。`);
+      return matches;
+    });
+    const result = await importLocalDocuments(accepted);
     if (!mounted.current || latest.current.scopeKey !== targetScope) return;
     if (latest.current.onImported)
       await latest.current.onImported(result.documents, result.files);
@@ -211,6 +228,7 @@ export default function LocalFiles({
         hidden
         type="file"
         multiple
+        accept={accept}
         aria-label="添加本地资料文件"
         onChange={(event) => {
           upload(Array.from(event.target.files || []));

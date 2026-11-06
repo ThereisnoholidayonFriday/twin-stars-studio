@@ -1,4 +1,5 @@
 import { isInlineParts } from './inlineContent';
+import { resolveAutoImageSize, type ImageResolution } from './imageSizing';
 import { validProjectMemory } from "./projectMemory";
 import type { Asset, DocumentAsset, Project, StudioState } from "./types";
 export const uid = (prefix = "id") => `${prefix}-${crypto.randomUUID()}`;
@@ -16,7 +17,8 @@ export function resolveSize(
   width: number,
   height: number,
   reference?: { width: number; height: number },
-  defaults?: { width: number; height: number },
+  _defaults?: { width: number; height: number },
+  resolution: ImageResolution = '2K',
 ) {
   const valid = (n: number) => Number.isFinite(n) && n >= 64 && n <= 16384;
   if (mode === "manual")
@@ -26,52 +28,8 @@ export function resolveSize(
       source: "手动设置",
       conflict: !valid(width) || !valid(height),
     };
-  const matches = [
-    ...prompt.matchAll(/(\d{2,5})\s*(?:px)?\s*[xX×*＊]\s*(\d{2,5})\s*(?:px)?/g),
-  ].map((m) => ({ width: +m[1], height: +m[2] }));
-  const unique = [
-    ...new Map(matches.map((m) => [`${m.width}x${m.height}`, m])).values(),
-  ];
-  if (unique.length)
-    return {
-      ...unique[0],
-      source: "提示词尺寸",
-      conflict:
-        unique.length > 1 ||
-        !valid(unique[0].width) ||
-        !valid(unique[0].height),
-      candidates: unique,
-    };
-  const ratios = [
-    ...prompt.matchAll(
-      /(?:比例|画幅|aspect\s*ratio)\s*[:：]?\s*(\d{1,2})\s*[:：]\s*(\d{1,2})/gi,
-    ),
-  ];
-  const ratio = ratios[0];
-  if (ratio) {
-    const edge = defaults?.width ?? 1024;
-    const resultHeight = Math.round((edge * +ratio[2]) / +ratio[1]);
-    return {
-      width: edge,
-      height: resultHeight,
-      source: "提示词比例",
-      conflict:
-        ratios.some((r) => +r[1] / +r[2] !== +ratio[1] / +ratio[2]) ||
-        !valid(edge) ||
-        !valid(resultHeight),
-    };
-  }
-  if (reference && valid(reference.width) && valid(reference.height))
-    return { ...reference, source: "主参考图", conflict: false };
-  const fallback = {
-    width: defaults?.width ?? 1024,
-    height: defaults?.height ?? 1024,
-  };
-  return {
-    ...fallback,
-    source: defaults ? "项目默认" : "默认尺寸",
-    conflict: !valid(fallback.width) || !valid(fallback.height),
-  };
+  const result = resolveAutoImageSize(prompt, reference, resolution);
+  return { ...result, source: result.sourceLabel };
 }
 export function readFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -140,10 +98,14 @@ function portableDocument(document: DocumentAsset): DocumentAsset {
 export function createProjectExport(project: Project) {
   const documents = (project.documents ?? []).map(portableDocument);
   const brandDocuments = project.brandDocuments?.map(portableDocument);
+  const brandFontDocuments = project.brandFontDocuments?.map(portableDocument);
+  const brandLogoDocuments = project.brandLogoDocuments?.map(portableDocument);
   const researchDocuments = project.researchDocuments?.map(portableDocument);
   const unavailableAttachments = [
     ...documents,
     ...(brandDocuments ?? []),
+    ...(brandFontDocuments ?? []),
+    ...(brandLogoDocuments ?? []),
     ...(researchDocuments ?? []),
   ].filter(
     (document) => document.status !== "demo" && document.content === undefined,
@@ -155,9 +117,12 @@ export function createProjectExport(project: Project) {
       ...project,
       linkedFolder: undefined,
       linkedFolders: undefined,
+      linkedAssetFolderIds: undefined,
       folderMemories: undefined,
       documents,
       ...(brandDocuments ? { brandDocuments } : {}),
+      ...(brandFontDocuments ? { brandFontDocuments } : {}),
+      ...(brandLogoDocuments ? { brandLogoDocuments } : {}),
       ...(researchDocuments ? { researchDocuments } : {}),
     },
     ...(unavailableAttachments.length
@@ -284,6 +249,12 @@ export function validateImportedProject(data: unknown): Project {
     for (const key of ["fonts", "layout", "icons", "colors"] as const)
       if (!str(p.brandGuidance[key])) fail();
   }
+  if (p.brandSummary !== undefined) {
+    const summary = p.brandSummary;
+    if (!record(summary) || !str(summary.modelId, 200) || !str(summary.generatedAt, 100) || !Number.isFinite(Date.parse(summary.generatedAt)) ||
+      !Array.isArray(summary.sourceDocumentIds) || summary.sourceDocumentIds.length > 10000 || summary.sourceDocumentIds.some(id => !str(id, 200)) ||
+      !Array.isArray(summary.warnings) || summary.warnings.length > 10000 || summary.warnings.some(warning => !str(warning, 32000))) fail();
+  }
   for (const key of [
     "mobile",
     "sourceExport",
@@ -362,13 +333,15 @@ export function validateImportedProject(data: unknown): Project {
     p.requirements,
     p.documents === undefined ? [] : p.documents,
     p.brandDocuments === undefined ? [] : p.brandDocuments,
+    p.brandFontDocuments === undefined ? [] : p.brandFontDocuments,
+    p.brandLogoDocuments === undefined ? [] : p.brandLogoDocuments,
     p.researchDocuments === undefined ? [] : p.researchDocuments,
   ]) {
     if (!Array.isArray(list) || list.length > 10000) fail();
     uniqueIds(list);
   }
   for (const item of [p, ...p.assets, ...p.messages]) {
-    for (const key of ["archivedAt", "deletedAt"] as const) {
+    for (const key of ["archivedAt", "deletedAt", "pinnedAt", "purgedAt"] as const) {
       const value = (item as unknown as Record<string, unknown>)[key];
       if (
         value !== undefined &&
@@ -399,7 +372,7 @@ export function validateImportedProject(data: unknown): Project {
       uniqueIds(asset.layers);
       for (const layer of asset.layers) {
         if (
-          !oneOf(layer.type, ["image", "text", "mask"]) ||
+          !oneOf(layer.type, ["image", "text", "mask", "blank"]) ||
           !str(layer.name) ||
           !finite(layer.x) ||
           !finite(layer.y) ||
@@ -594,6 +567,8 @@ export function validateImportedProject(data: unknown): Project {
   for (const doc of [
     ...(p.documents || []),
     ...(p.brandDocuments || []),
+    ...(p.brandFontDocuments || []),
+    ...(p.brandLogoDocuments || []),
     ...(p.researchDocuments || []),
   ])
     if (
@@ -613,6 +588,7 @@ export function validateImportedProject(data: unknown): Project {
     const rootId = p.canvases[0].id;
     for (const [i, canvas] of p.canvases.entries()) {
       if (!str(canvas.name, 200) || (i === 0 ? canvas.parentId !== undefined : canvas.parentId !== rootId)) fail();
+      for (const key of ['archivedAt', 'deletedAt', 'pinnedAt', 'purgedAt'] as const) if (canvas[key] !== undefined && (!str(canvas[key], 100) || !Number.isFinite(Date.parse(canvas[key]!)))) fail();
       validateImportedProject({ format: 'twin-stars-project', version: 1, project: { ...p, canvases: undefined, conversations: undefined, activeConversationId: undefined, nodes: canvas.nodes, edges: canvas.edges, viewport: canvas.viewport, canvasChat: canvas.canvasChat, composerDraft: canvas.composerDraft, canvasDraft: canvas.canvasDraft } });
     }
     if (p.activeCanvasId && !p.canvases.some(c => c.id === p.activeCanvasId)) fail();
@@ -622,16 +598,26 @@ export function validateImportedProject(data: unknown): Project {
     uniqueIds(p.conversations);
     for (const chat of p.conversations) {
       if (!str(chat.name, 120) || !chat.name.trim() || chat.id === `${p.id}-chat` || (chat.archivedAt !== undefined && !str(chat.archivedAt, 100))) fail();
+      for (const key of ['archivedAt', 'deletedAt', 'pinnedAt', 'purgedAt'] as const) if (chat[key] !== undefined && (!str(chat[key], 100) || !Number.isFinite(Date.parse(chat[key]!)))) fail();
       validateImportedProject({format:'twin-stars-project',version:1,project:{...p,canvases:undefined,conversations:undefined,activeConversationId:undefined,messages:chat.messages,composerDraft:chat.composerDraft}});
     }
   }
-  if (p.activeConversationId !== undefined && p.activeConversationId !== `${p.id}-chat` && !p.conversations?.some(c=>c.id===p.activeConversationId&&!c.archivedAt)) fail();
+  if (p.rootConversationState !== undefined) {
+    if (!p.rootConversationState || typeof p.rootConversationState !== 'object' || Array.isArray(p.rootConversationState)) fail();
+    if (p.rootConversationState.name !== undefined && (!str(p.rootConversationState.name, 120) || !p.rootConversationState.name.trim())) fail();
+    for (const key of ['archivedAt', 'deletedAt', 'pinnedAt', 'purgedAt'] as const) if (p.rootConversationState[key] !== undefined && (!str(p.rootConversationState[key], 100) || !Number.isFinite(Date.parse(p.rootConversationState[key]!)))) fail();
+  }
+  if (p.activeConversationId !== undefined && p.activeConversationId !== `${p.id}-chat` && !p.conversations?.some(c=>c.id===p.activeConversationId&&!c.archivedAt&&!c.deletedAt&&!c.purgedAt)) fail();
   const documents = (p.documents || []).map(portableDocument);
   const brandDocuments = p.brandDocuments?.map(portableDocument);
+  const brandFontDocuments = p.brandFontDocuments?.map(portableDocument);
+  const brandLogoDocuments = p.brandLogoDocuments?.map(portableDocument);
   const researchDocuments = p.researchDocuments?.map(portableDocument);
   const unavailableAttachments = [
     ...documents,
     ...(brandDocuments ?? []),
+    ...(brandFontDocuments ?? []),
+    ...(brandLogoDocuments ?? []),
     ...(researchDocuments ?? []),
   ].filter(
     (document) => document.status !== "demo" && document.content === undefined,
@@ -639,6 +625,8 @@ export function validateImportedProject(data: unknown): Project {
   const detachedKeys = [
     ...(p.documents || []),
     ...(p.brandDocuments || []),
+    ...(p.brandFontDocuments || []),
+    ...(p.brandLogoDocuments || []),
     ...(p.researchDocuments || []),
   ].some((document) => document.storageKey !== undefined);
   const messages = [...p.messages];
@@ -653,8 +641,11 @@ export function validateImportedProject(data: unknown): Project {
     });
   return {
     ...p,
+    // Library source identities are local to the originating installation.
+    assets: p.assets.map(({ sharedAssetId: _sharedAssetId, ...asset }) => asset),
     linkedFolder: undefined,
     linkedFolders: undefined,
+    linkedAssetFolderIds: undefined,
     folderMemories: undefined,
     id: uid("project"),
     activeConversationId: p.conversations?.some(c=>c.id===p.activeConversationId) ? p.activeConversationId : undefined,
@@ -668,6 +659,8 @@ export function validateImportedProject(data: unknown): Project {
     skillBinding: undefined,
     documents,
     ...(brandDocuments ? { brandDocuments } : {}),
+    ...(brandFontDocuments ? { brandFontDocuments } : {}),
+    ...(brandLogoDocuments ? { brandLogoDocuments } : {}),
     ...(researchDocuments ? { researchDocuments } : {}),
     messages,
     updatedAt: now(),

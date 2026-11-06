@@ -82,6 +82,14 @@ export function validateNodePorts(target: Card, resolved: ReturnType<typeof reso
   return errors;
 }
 
+/** Connected text is a complete prompt input; typing in the operation is optional. */
+export function connectedNodePrompt(target: Card, resolved: ReturnType<typeof resolveNodePorts>) {
+  return getOperation(inferOperation(target.data)).inputs
+    .filter(role => ['text', 'document', 'brand'].includes(role.kind))
+    .flatMap(role => (resolved.ports[role.key] || []).filter(node => node.data.prompt?.trim()).map(node => `${role.label}：\n${node.data.prompt}`))
+    .join('\n');
+}
+
 export function connectionPortIssue(nodes: Card[], edges: Edge[], source: string, target: string, handle?: string | null) {
   const from = nodes.find(n => n.id === source), to = nodes.find(n => n.id === target);
   if (!from || !to) return '节点不存在。';

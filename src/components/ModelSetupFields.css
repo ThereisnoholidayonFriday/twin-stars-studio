@@ -8,11 +8,11 @@
   display: grid;
   gap: 8px;
   margin-bottom: 24px;
-  color: #69717d;
+  color: var(--settings-muted, #69717d);
   font-size: 12px;
 }
 .api-model-search input {
-  border: 1px solid #e0e4ea;
+  border: 1px solid var(--settings-line, #e0e4ea);
   background: white;
   border-radius: 10px;
   padding: 11px 13px;
@@ -22,7 +22,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   padding: 4px;
-  background: #f0f1f4;
+  background: var(--settings-muted-surface, #f0f1f4);
   border-radius: 12px;
 }
 .api-category button {
@@ -36,7 +36,7 @@
 }
 .api-category button[aria-pressed="true"] {
   background: white;
-  color: #1c1c1e;
+  color: var(--settings-text, #1c1c1e);
   box-shadow: 0 1px 4px #10182815;
 }
 .api-fields,
@@ -69,17 +69,17 @@
   background: rgb(24 35 52 / 25%);
 }
 .api-setup label {
-  color: #363a43;
+  color: var(--settings-text, #363a43);
 }
 .api-setup label > span {
   font-weight: 400;
-  color: #767b84;
+  color: var(--settings-muted, #767b84);
   font-size: 11px;
 }
 .api-setup input:not([type="checkbox"]),
 .api-setup select {
   min-height: 42px;
-  background: #fafbfc;
+  background: var(--settings-surface, #fafbfc);
   border-radius: 10px;
 }
 .api-secret {
@@ -99,7 +99,7 @@
   align-items: flex-start;
   gap: 7px;
   margin: 0;
-  color: #69717d;
+  color: var(--settings-muted, #69717d);
   font-size: 11px;
   line-height: 1.6;
 }
@@ -108,7 +108,7 @@
   margin-top: 2px;
 }
 .api-advanced {
-  border: 1px solid #e6e8ec;
+  border: 1px solid var(--settings-line, #e6e8ec);
   border-radius: 12px;
 }
 .api-advanced > summary {
@@ -124,15 +124,15 @@
 }
 .api-advanced > summary small {
   margin-left: auto;
-  color: #707783;
+  color: var(--settings-muted, #707783);
   font-size: 11px;
 }
 .api-advanced-body {
   padding: 16px;
-  border-top: 1px solid #eceef1;
+  border-top: 1px solid var(--settings-line, #eceef1);
 }
 .api-setup .model-connection {
-  background: #f6f8fb;
+  background: var(--settings-surface, #f6f8fb);
   border: 0;
   border-radius: 12px;
   padding: 14px;
@@ -147,7 +147,7 @@
   border-radius: 8px;
   padding: 9px 12px;
   color: #0066d9;
-  border: 1px solid #e0e6ee;
+  border: 1px solid var(--settings-line, #e0e6ee);
 }
 .api-setup .model-test-result {
   overflow-wrap: anywhere;

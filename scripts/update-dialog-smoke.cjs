@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'build-cache/update-dialog-smoke');
-app.setPath('userData', path.join(output, 'profile'));
+app.setPath('userData', path.join(output, 'profile-' + Date.now()));
 app.disableHardwareAcceleration();
 let server, win;
 const checks = [];
@@ -26,6 +26,7 @@ async function click(selector) {
 app.whenReady().then(async () => {
   await fs.mkdir(output, { recursive: true });
   const { createServer } = await import('vite');
+  const react = (await import('@vitejs/plugin-react')).default;
   const fixture = `<!doctype html><html lang="zh-CN"><body><div id="root"></div><script type="module">
     import React from 'react';
     import { createRoot } from 'react-dom/client';
@@ -50,8 +51,10 @@ app.whenReady().then(async () => {
     });
     createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode,null,React.createElement(UpdateNotice)));
   </script></body></html>`;
-  server = await createServer({ root, server: { host: '127.0.0.1', port: 0 },
-    plugins: [{ name: 'update-dialog-fixture', configureServer(s) {
+  server = await createServer({ root, configFile: false, cacheDir: path.join(output, 'vite-cache'),
+    optimizeDeps: { entries: ['index.html'] },
+    server: { host: '127.0.0.1', port: 5241, strictPort: false, watch: null },
+    plugins: [react(), { name: 'update-dialog-fixture', configureServer(s) {
       s.middlewares.use('/update-dialog-test', async (req, res, next) => {
         try { res.setHeader('Content-Type', 'text/html'); res.end(await s.transformIndexHtml('/update-dialog-test', fixture)); }
         catch (e) { next(e); }
@@ -101,13 +104,8 @@ app.whenReady().then(async () => {
   await click('.desktop-update-actions .primary');
   await waitFor("mock.calls.includes('install')");
   assert.deepEqual((await evaluate('mock.calls')).slice(-2), ['backup', 'install']);
-  const backup = await evaluate(`new Promise((resolve,reject)=>{
-    const request=indexedDB.open('twin-stars-studio-qa-update-dialog',1);
-    request.onsuccess=()=>{const db=request.result;const tx=db.transaction('workspace','readonly');
-      const get=tx.objectStore('workspace').get('update-backup');get.onsuccess=()=>resolve(get.result);tx.oncomplete=()=>db.close();};
-    request.onerror=()=>reject(request.error);
-  })`);
-  assert.equal(backup.state.marker, 'saved-before-install');
+  const backup = await evaluate(`import('/src/storage.ts').then(m=>m.loadWorkspaceBackup('update-backup'))`);
+  assert.equal(backup.marker, 'saved-before-install');
   checks.push('immediate update installs only after persisted project backup');
   await win.setSize(420, 700);
   await delay(100);

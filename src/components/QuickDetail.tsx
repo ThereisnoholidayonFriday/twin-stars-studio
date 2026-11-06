@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { Asset, DocumentAsset, Project, Requirement } from "../types";
 import { now, resolveSize, uid } from "../utils";
+import { AUTO_SIZE_RULE, imageResolution } from '../imageSizing';
 import "./QuickDetail.css";
 
 const DRAFT_TYPE = "application/vnd.twinstars.quick-detail+json";
@@ -216,6 +217,7 @@ export default function QuickDetail({
       manual.height,
       product,
       defaults,
+      imageResolution(row.resolution || resolution),
     );
     return {
       ...result,
@@ -372,7 +374,7 @@ export default function QuickDetail({
           label: row.title,
           width: target.width,
           height: target.height,
-          outputSizeMode: "custom",
+          outputSizeMode: row.size === 'auto' ? 'auto' : 'custom',
           count: 1,
           resolution: row.resolution || resolution,
           language: row.language || language,
@@ -762,7 +764,7 @@ export default function QuickDetail({
                     </label>
                     {isAuto ? (
                       <p className="qd-auto-rule">
-                        提示词尺寸 → 主参考图尺寸 → 项目默认
+                        {AUTO_SIZE_RULE}
                       </p>
                     ) : (
                       <>

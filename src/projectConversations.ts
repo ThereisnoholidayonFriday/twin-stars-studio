@@ -1,20 +1,21 @@
 import type { Project } from "./types";
 import { mergeSharedPatch } from "./projectSharedPatch";
 import { attachProjectHistory } from './projectHistory';
+import { isActiveItem } from './lifecycle';
 
 export const rootConversationId = (p: Project) => `${p.id}-chat`;
 export const activeConversationId = (p: Project) =>
-  p.conversations?.some((c) => c.id === p.activeConversationId && !c.archivedAt)
+  p.conversations?.some((c) => c.id === p.activeConversationId && isActiveItem(c))
     ? p.activeConversationId!
-    : rootConversationId(p);
+    : p.kind !== 'canvas' && isActiveItem(p.rootConversationState || {}) ? rootConversationId(p) : p.conversations?.find(isActiveItem)?.id || rootConversationId(p);
 export const isChildConversation = (p: Project) =>
   !!p.conversations?.some((c) => c.id === p.activeConversationId);
 export function conversationProject(
   p: Project,
   id = activeConversationId(p),
 ): Project {
-  const child = p.conversations?.find((c) => c.id === id);
-  if (!child) return attachProjectHistory({ ...p, activeConversationId: rootConversationId(p) }, p, 'workbench', rootConversationId(p));
+  const child = p.conversations?.find((c) => c.id === id && isActiveItem(c));
+  if (!child) return attachProjectHistory({ ...p, ...(isActiveItem(p.rootConversationState || {}) ? {} : { messages: [], composerDraft: undefined }), activeConversationId: rootConversationId(p) }, p, 'workbench', rootConversationId(p));
   // Free conversations share product evidence, but do not start another project coordinator.
   return attachProjectHistory({
     ...p,
@@ -35,8 +36,8 @@ export function patchConversation(
   base?: Project,
 ): Project {
   if (id === rootConversationId(p))
-    return { ...p, ...mergeSharedPatch(p, patch, base) };
-  const child = p.conversations?.find((c) => c.id === id && !c.archivedAt);
+    return isActiveItem(p.rootConversationState || {}) ? { ...p, ...mergeSharedPatch(p, patch, base) } : p;
+  const child = p.conversations?.find((c) => c.id === id && isActiveItem(c));
   if (!child) return p;
   const merged = mergeSharedPatch(conversationProject(p, id), patch, base);
   const {

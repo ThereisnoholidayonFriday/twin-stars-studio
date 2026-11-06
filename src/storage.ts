@@ -1,106 +1,92 @@
-import type { StudioState } from "./types";
-import { createLatestWriter } from "./latestWriter";
-// Keep browser QA isolated from the designer's live preview workspace.
-const qaId =
-  typeof location !== "undefined"
-    ? new URLSearchParams(location.search).get("qa")
-    : null;
-const DB =
-  qaId && /^[a-z0-9-]+$/i.test(qaId)
-    ? qaId === "1"
-      ? "twin-stars-studio-qa"
-      : `twin-stars-studio-qa-${qaId}`
-    : "twin-stars-studio";
+import type { StudioState } from './types';
+import { createLatestWriter } from './latestWriter';
+import { createWorkspaceCodec, isWorkspaceRecord, workspaceValueIds } from './workspaceCodec';
+const qaId = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('qa') : null;
+const DB = qaId && /^[a-z0-9-]+$/i.test(qaId)
+  ? qaId === '1' ? 'twin-stars-studio-qa' : `twin-stars-studio-qa-${qaId}` : 'twin-stars-studio';
+const codec = createWorkspaceCodec();
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB, 1);
-    request.onupgradeneeded = () =>
-      request.result.createObjectStore("workspace");
-    request.onsuccess = () => resolve(request.result);
+    let blocked = false;
+    const request = indexedDB.open(DB, 2);
+    request.onupgradeneeded = () => {
+      for (const name of ['workspace', 'workspace-values'])
+        if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      if (blocked) { db.close(); return; }
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     request.onerror = () => reject(request.error);
+    request.onblocked = () => { blocked = true; reject(new Error('请关闭其他旧版本窗口后重新打开，资料尚未更改。')); };
   });
 }
-export async function loadWorkspace(): Promise<StudioState | null> {
+async function readRecord(key: string): Promise<StudioState | null> {
   const db = await database();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction("workspace", "readonly");
-    const req = tx.objectStore("workspace").get("state");
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
-    tx.oncomplete = () => db.close();
-  });
-}
-export const saveWorkspace = createLatestWriter(async (state: StudioState) => {
-  const db = await database();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("workspace", "readwrite");
-    tx.objectStore("workspace").put(state, "state");
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error);
-    };
-    tx.onabort = () => {
-      db.close();
-      reject(tx.error || new Error("本地保存事务已中止"));
-    };
-  });
-});
-export async function backupWorkspaceForRecovery() {
-  const db = await database();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("workspace", "readwrite");
-    const store = tx.objectStore("workspace");
-    const req = store.get("state");
-    req.onsuccess = () => {
-      if (req.result)
-        store.put(
-          { createdAt: new Date().toISOString(), state: req.result },
-          "recovery-backup",
-        );
-    };
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error);
-    };
-  });
-}
-
-export async function backupWorkspaceBeforeUpdate() {
-  // The app flushes its latest state through the event before creating a recovery point.
-  await new Promise<void>((resolve, reject) => {
-    window.dispatchEvent(
-      new CustomEvent("studio:flush-workspace", {
-        detail: { resolve, reject },
-      }),
-    );
-  });
-  const db = await database();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("workspace", "readwrite"),
-      store = tx.objectStore("workspace");
-    const request = store.get("state");
+    const tx = db.transaction(['workspace', 'workspace-values'], 'readonly');
+    const request = tx.objectStore('workspace').get(key);
+    const values = new Map<string, string>();
+    let stored: unknown, error: unknown;
     request.onsuccess = () => {
-      if (request.result)
-        store.put(
-          { createdAt: new Date().toISOString(), state: request.result },
-          "update-backup",
-        );
+      try {
+        stored = key === 'state' ? request.result : request.result?.state;
+        if (isWorkspaceRecord(stored)) for (const id of workspaceValueIds(stored)) {
+          const value = tx.objectStore('workspace-values').get(id);
+          value.onsuccess = () => { if (typeof value.result === 'string') values.set(id, value.result); };
+        }
+      } catch (reason) { error = reason; }
     };
     tx.oncomplete = () => {
       db.close();
-      resolve();
+      try {
+        if (error) throw error;
+        const reader = key === 'state' ? codec : createWorkspaceCodec();
+        resolve((isWorkspaceRecord(stored) ? reader.restore(stored, values) : stored || null) as StudioState | null);
+      } catch (reason) { reject(reason); }
     };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error);
-    };
+    tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error('本地资料读取失败')); };
   });
+}
+export function loadWorkspace() { return readRecord('state'); }
+export function loadWorkspaceBackup(key: 'recovery-backup' | 'update-backup') { return readRecord(key); }
+export const saveWorkspace = createLatestWriter(async (state: StudioState) => {
+  const prepared = await codec.prepare(state);
+  let db: IDBDatabase | undefined;
+  try {
+    db = await database();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db!.transaction(['workspace', 'workspace-values'], 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('本地保存事务已中止'));
+      try {
+        for (const [id, value] of prepared.pending) tx.objectStore('workspace-values').put(value, id);
+        tx.objectStore('workspace').put(prepared.record, 'state');
+      } catch (error) { tx.abort(); reject(error); }
+    });
+    prepared.commit();
+  } catch (error) { prepared.abort(); throw error; }
+  finally { db?.close(); }
+});
+async function backupRecord(key: string) {
+  const db = await database();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('workspace', 'readwrite'), store = tx.objectStore('workspace');
+    const request = store.get('state');
+    request.onsuccess = () => {
+      if (request.result) store.put({ createdAt: new Date().toISOString(), state: request.result }, key);
+    };
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error('备份未能完成')); };
+  });
+}
+// Backup references remain valid: large values are retained, never garbage-collected here.
+export function backupWorkspaceForRecovery() { return backupRecord('recovery-backup'); }
+export async function backupWorkspaceBeforeUpdate() {
+  await new Promise<void>((resolve, reject) => {
+    window.dispatchEvent(new CustomEvent('studio:flush-workspace', { detail: { resolve, reject } }));
+  });
+  await backupRecord('update-backup');
 }

@@ -11,6 +11,8 @@ export type Stage =
   | "review"
   | "complete";
 export type Asset = {
+  folderSource?: FolderImportSource;
+  sharedAssetId?: string;
   archivedAt?: string;
   deletedAt?: string;
   generatedByModelId?: string;
@@ -30,6 +32,7 @@ export type Asset = {
   createdAt: string;
 };
 export type SharedAsset = Asset & {
+  tags?: string[];
   folderId?: string;
   categoryId?: string;
   sourceProjectId?: string;
@@ -38,7 +41,7 @@ export type SharedAsset = Asset & {
 };
 export type EditorLayer = {
   id: string;
-  type: "text" | "image" | "mask";
+  type: "text" | "image" | "mask" | "blank";
   name: string;
   x: number;
   y: number;
@@ -105,6 +108,7 @@ export type Requirement = {
   language?: string;
 };
 export type DocumentAsset = {
+  folderSource?: FolderImportSource;
   storageKey?: string;
   relativePath?: string;
   id: string;
@@ -113,6 +117,14 @@ export type DocumentAsset = {
   size: number;
   content?: string;
   status: "attached" | "parsed" | "demo";
+};
+export type FolderImportSource = {
+  folderId: string;
+  folderName: string;
+  path: string;
+  version: string;
+  imageIndex?: number;
+  importedAt: string;
 };
 export type CanvasPromptRecord = {
   id: string;
@@ -156,6 +168,8 @@ export type Project = {
   activeCanvasId?: string;
   conversations?: ProjectConversation[];
   activeConversationId?: string;
+  rootConversationState?: ProjectItemState & { name?: string };
+  pinnedAt?: string;
   brandProfileId?: string;
   composerDraft?: import('./inlineContent').InlinePart[];
   canvasDraft?: { operation: import('./canvasOperations').OperationId; value: import('./components/CanvasComposer').CanvasComposerValue; referenceIds: string[] | null; attachmentIds: string[] };
@@ -187,6 +201,10 @@ export type Project = {
   sourceProjectId?: string;
   localSourcePath?: string;
   brandDocuments?: DocumentAsset[];
+  brandFontDocuments?: DocumentAsset[];
+  brandLogoDocuments?: DocumentAsset[];
+  brandSummary?: { modelId: string; generatedAt: string; sourceDocumentIds: string[]; warnings: string[] };
+  linkedAssetFolderIds?: string[];
   brandGuidance?: {
     fonts: string;
     layout: string;
@@ -223,7 +241,13 @@ export type Project = {
   defaultWidth: number;
   defaultHeight: number;
 };
-export type ProjectCanvas = {
+export type ProjectItemState = {
+  archivedAt?: string;
+  deletedAt?: string;
+  pinnedAt?: string;
+  purgedAt?: string;
+};
+export type ProjectCanvas = ProjectItemState & {
   id: string;
   name: string;
   parentId?: string;
@@ -234,14 +258,13 @@ export type ProjectCanvas = {
   composerDraft?: import('./inlineContent').InlinePart[];
   canvasDraft?: { operation: import('./canvasOperations').OperationId; value: import('./components/CanvasComposer').CanvasComposerValue; referenceIds: string[] | null; attachmentIds: string[] };
 };
-export type ProjectConversation = {
+export type ProjectConversation = ProjectItemState & {
   id: string;
   name: string;
   messages: Message[];
   composerDraft?: import('./inlineContent').InlinePart[];
-  archivedAt?: string;
 };
-export type BrandProfile = Pick<Project, 'brand' | 'language' | 'brandRules' | 'brandGuidance' | 'brandDocuments'> & {
+export type BrandProfile = Pick<Project, 'brand' | 'language' | 'brandRules' | 'brandGuidance' | 'brandDocuments' | 'brandFontDocuments' | 'brandLogoDocuments' | 'brandSummary'> & {
   id: string;
   createdAt: string;
   updatedAt: string;
@@ -301,7 +324,7 @@ export type StudioState = {
   promptLibrary?: import("./promptLibrary").PromptEntry[];
   promptCategories?: string[];
   sharedAssets?: SharedAsset[];
-  assetFolders?: { id: string; name: string; parentId?: string }[];
+  assetFolders?: { id: string; name: string; parentId?: string; categoryId?: string }[];
   assetCategories?: { id: string; name: string }[];
   hermes?: HermesConnection;
   activeMode?: "workbench" | "canvas";
@@ -329,6 +352,9 @@ export type HermesConnection = {
   homeChannel: string;
 };
 export type WorkbenchProps = {
+  onAssetFolders?: () => void;
+  assetFolderRequest?: { id: string; assetIds: string[] };
+  onAssetFolderRequestHandled?: () => void;
   initialPanelOpen?: boolean;
   project: Project;
   personas: Persona[];
@@ -341,6 +367,7 @@ export type WorkbenchProps = {
   onSettings: () => void;
 };
 export type CanvasProps = {
+  onAssetFolders?: () => void;
   requestedRun?: {id:string;nodeId:string};
   onRequestedRunHandled?: () => void;
   promptTemplates?: import("./promptLibrary").PromptEntry[];
@@ -356,6 +383,8 @@ export type CanvasProps = {
   onCollect?: (nodeId: string) => void;
 };
 export type EditorProps = {
+  models?: ModelConfig[];
+  preferredModelId?: string;
   asset: Asset;
   destination?: "project" | "shared";
   onSave: (asset: Asset) => void;

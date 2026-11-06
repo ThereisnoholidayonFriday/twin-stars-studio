@@ -76,13 +76,14 @@ export function openModeProject(
 ): StudioState {
   const project = state.projects.find((p) => p.id === projectId);
   if (!project || !isActiveItem(project)) return state;
-  const mode = resolveProjectMode(project);
+  const preferred = resolveProjectMode(project);
+  const mode = projectSupports(project, preferred) ? preferred : preferred === 'canvas' ? 'workbench' : 'canvas';
   const current = activeModeProject(state);
   return {
     ...state,
     activeMode: mode,
     activeProjectId: project.id,
-    view: mode,
+    view: projectSupports(project, mode) ? mode : 'home',
     lastProjectByMode: {
       ...state.lastProjectByMode,
       ...(current ? { [currentProjectMode(state)]: current.id } : {}),
@@ -128,6 +129,8 @@ export function createProjectCopy(
   if (mode === "canvas") delete copy.skillBinding;
   delete copy.archivedAt;
   delete copy.deletedAt;
+  delete copy.pinnedAt;
+  delete copy.rootConversationState;
   delete copy.autoRunPaused;
   // A deliberate copy carries explicit requirements, never another project's conversation/tool state.
   if (copy.memory)
@@ -178,6 +181,9 @@ export function createProjectCopy(
     ...doc,
     id: id("brand-document"),
   }));
+  copy.brandFontDocuments = copy.brandFontDocuments?.map(doc => ({ ...doc, id: id("brand-font") }));
+  copy.brandLogoDocuments = copy.brandLogoDocuments?.map(doc => ({ ...doc, id: id("brand-logo") }));
+  if (copy.brandSummary) copy.brandSummary = { ...copy.brandSummary, sourceDocumentIds: copy.brandDocuments?.map(doc => doc.id) || [] };
   copy.requirements = copy.requirements.map((requirement) => ({
     ...requirement,
     id: id("requirement"),

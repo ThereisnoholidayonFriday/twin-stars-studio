@@ -7,7 +7,8 @@ import { PromptEditor } from './components/PromptLibrary';
 import ProjectTree from './components/ProjectTree';
 import { useDismissibleMenus } from './components/DismissibleMenus';
 import './chatstars.css';
-import { normalizeProject, canvasProject, patchCanvas, addCanvas, removeCanvas } from './projectCanvases';
+import { normalizeProject, canvasProject, patchCanvas, addCanvas, projectSupports } from './projectCanvases';
+import { changeProjectItemLifecycle, patchProjectItem, pinnedFirst, toggleProjectItemPin, type ProjectItemKind } from './projectItems';
 import { releaseWorkspace } from "./releaseWorkspace";
 import { studioCall } from "./studioServices";
 import ProjectMembers from "./components/ProjectMembers";
@@ -31,7 +32,9 @@ import {
 } from "./lifecycle";
 import { editedSetVersion } from "./designSets";
 import LibraryHub, { type LibrarySection } from "./components/LibraryHub";
-import { collectAsset, renameProjectAsset } from "./assetLibrary";
+import { collectAsset, renameProjectAsset, unlinkAssetFolder } from "./assetLibrary";
+import AssetFolderPicker from './components/AssetFolderPicker';
+import { callAssetFolder, type AssetFolderTarget } from './assetFolderIntegration';
 import { collectCanvasNode } from "./canvasSidebar";
 import { useMaxWorkflow } from "./useMaxWorkflow";
 import { restoreModelKeys } from "./modelApi";
@@ -47,6 +50,7 @@ import {
 } from "react";
 import {
   ArrowDownToLine,
+  ArrowLeft,
   ArrowRight,
   ArrowLeftRight,
   Bell,
@@ -165,8 +169,11 @@ function Studio() {
   const [librarySection, setLibrarySection] =
     useState<LibrarySection>("projects");
   const [libraryProjectId, setLibraryProjectId] = useState("");
+  const [assetFolderTarget, setAssetFolderTarget] = useState<AssetFolderTarget | null>(null);
+  const [assetFolderRequest, setAssetFolderRequest] = useState<(AssetFolderTarget & { id: string; assetIds: string[] }) | null>(null);
   const [workbenchPanelProjectId, setWorkbenchPanelProjectId] = useState("");
   const [state, setState] = useState<StudioState | null>(null);
+  const [loadError, setLoadError] = useState("");
   useMaxWorkflow(state, setState);
   const [saveStatus, setSaveStatus] = useState("正在加载");
   const [toast, setToast] = useState("");
@@ -190,6 +197,33 @@ function Studio() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const navigationHistory = useRef<Array<{ view: View; projectId: string; mode: ProjectMode }>>([]);
+  const previousLocation = useRef<{ view: View; projectId: string; mode: ProjectMode } | null>(null);
+  const returning = useRef(false);
+  useEffect(() => {
+    if (!state) return;
+    const next = { view: state.view, projectId: state.activeProjectId, mode: currentProjectMode(state) };
+    const previous = previousLocation.current;
+    if (previous && (previous.view !== next.view || previous.projectId !== next.projectId)) {
+      if (!returning.current) navigationHistory.current.push(previous);
+      navigationHistory.current = navigationHistory.current.slice(-30);
+    }
+    returning.current = false;
+    previousLocation.current = next;
+  }, [state?.view, state?.activeProjectId, state?.activeMode]);
+  const goBack = () => {
+    const current = stateRef.current;
+    if (!current) return;
+    const previous = navigationHistory.current.pop();
+    returning.current = true;
+    if (previous) {
+      const available = current.projects.some(p => p.id === previous.projectId && isActiveItem(p));
+      setState({ ...current, view: available || !["canvas", "workbench"].includes(previous.view) ? previous.view : "home", activeProjectId: available ? previous.projectId : current.activeProjectId, activeMode: previous.mode });
+    } else {
+      const view = !["canvas", "workbench"].includes(current.view) && activeModeProject(current) ? currentProjectMode(current) : "home";
+      setState({ ...current, view });
+    }
+  };
   const [updatesRequest, setUpdatesRequest] = useState(0);
   useEffect(() => {
     const flush = (event: Event) => {
@@ -249,12 +283,10 @@ function Studio() {
         }
         if (active) setState(ensureBrandLibrary(normalizeProjectModes(released)));
       })
-      .catch(async () => {
-        await backupWorkspaceForRecovery().catch(() => {});
-        if (active) {
-          setState(ensureBrandLibrary(normalizeProjectModes(initialState())));
-          notify("本地记录无法恢复，已尝试保留恢复副本。可导入项目备份。");
-        }
+      .catch((error) => {
+        // Never overwrite an unreadable workspace (or its existing recovery point)
+        // with a fresh default state.
+        if (active) setLoadError(error instanceof Error ? error.message : "本地资料读取失败");
       });
     return () => {
       active = false;
@@ -310,6 +342,14 @@ function Studio() {
     );
   }, []);
   const targetProjectId = state?.activeProjectId;
+  const useAssetFolder = (folderId: string, target: AssetFolderTarget) => {
+    const current = stateRef.current;
+    if (!current) return;
+    const result = callAssetFolder(current, folderId, target);
+    setState({ ...result.state, activeProjectId: target.projectId, activeMode: target.mode, view: target.mode });
+    if (target.mode === "workbench") setAssetFolderRequest({ ...target, id: uid("folder-call"), assetIds: result.assets.map(a => a.id) });
+    if (target.mode === "canvas") notify(`已调用 ${result.assets.length} 张文件夹资产，并在画布中归组。`);
+  };
   const updateProjectById = useCallback(
     (targetProjectId: string | undefined, patch: Partial<Project>, activeOnly = false, base?: Project) =>
       setState((prev) =>
@@ -400,14 +440,14 @@ function Studio() {
           />
         </div>
         <b>Twin Stars Studio</b>
-        <Loader2 className="spin" size={18} />
+        {loadError ? <><p role="alert">{loadError}。原项目已保留，未覆盖任何记录。</p><button className="button secondary" onClick={() => location.reload()}>重新加载</button></> : <Loader2 className="spin" size={18} />}
       </div>
     );
   const mode = currentProjectMode(state);
   const activeProject = activeModeProject(state);
   const project = activeProject && (mode === "canvas" ? canvasProject(activeProject) : conversationProject(activeProject));
   const allModeProjects = state.projects;
-  const modeProjects = allModeProjects.filter(isActiveItem);
+  const modeProjects = pinnedFirst(allModeProjects.filter(isActiveItem));
   const isCanvas = mode === "canvas";
   const newCurrentProject = () =>
     setNewTask(mode === "canvas" ? "quick" : "fine");
@@ -453,6 +493,23 @@ function Studio() {
       notify((error as Error).message);
     }
   };
+  const toggleProjectPin = (id: string) => setState(prev => prev ? {
+    ...prev, projects: prev.projects.map(p => p.id === id ? { ...p, pinnedAt: p.pinnedAt ? undefined : new Date().toISOString() } : p),
+  } : prev);
+  const manageProjectItem = async (projectId: string, kind: ProjectItemKind, id: string, action: LifecycleAction) => {
+    if (action === 'purge' && !(await confirm({ title: '彻底删除子项目？', description: '该子项目的画布或对话将无法恢复。共享素材和其他子项目会保留。' }))) return;
+    try {
+      const current = stateRef.current;
+      const target = current?.projects.find(p => p.id === projectId);
+      if (!current || !target) return;
+      const nextProject = changeProjectItemLifecycle(target, kind, id, action);
+      const next = { ...current, projects: current.projects.map(p => p.id === projectId ? nextProject : p),
+        view: current.activeProjectId === projectId && !projectSupports(nextProject, currentProjectMode(current)) ? 'home' as const : current.view };
+      stateRef.current = next;
+      setState(next);
+      notify(action === 'archive' ? '子项目已归档，可在项目下方恢复。' : action === 'trash' ? '子项目已移到回收站，可在项目下方恢复。' : action === 'restore' ? '子项目已恢复。' : '子项目已彻底删除。');
+    } catch (error) { notify((error as Error).message); }
+  };
   const convertCurrentProject = (
     targetMode: ProjectMode,
     extraAsset?: Asset,
@@ -467,7 +524,7 @@ function Studio() {
         nodes: view.nodes.some(n => n.data.assetId === extraAsset.id) ? view.nodes : [...view.nodes, { id: uid('node'), type: 'studio', position: { x: 120 + view.nodes.length * 30, y: 100 + view.nodes.length * 30 }, data: { kind: 'image', label: extraAsset.name, assetId: extraAsset.id, url: extraAsset.url, width: extraAsset.width, height: extraAsset.height, locked: true } }],
       });
     }
-    setState(prev => prev ? { ...prev, projects: prev.projects.map(item => item.id === p.id ? next : item), activeProjectId: p.id, activeMode: targetMode, view: targetMode, sidebarCollapsed: targetMode === "canvas" ? true : prev.sidebarCollapsed } : prev);
+    setState(prev => prev ? { ...prev, projects: prev.projects.map(item => item.id === p.id ? next : item), activeProjectId: p.id, activeMode: targetMode, view: targetMode } : prev);
     return next;
   };
   const sendToCanvas = (asset: Asset) => {
@@ -846,12 +903,13 @@ function Studio() {
             {modeProjects.slice(0, 12).map(p => <ProjectTree key={p.id} project={p} active={p.id === project?.id} mode={mode}
               onRenameProject={() => setRenameProjectId(p.id)}
               onProjectAction={action => void manageProject(p.id, action)}
-              onOpen={(view, canvasId) => setState(prev => prev ? { ...prev, activeProjectId: p.id, activeMode: view, view, sidebarCollapsed: view === "canvas" ? true : prev.sidebarCollapsed, projects: prev.projects.map(item => item.id === p.id && canvasId ? { ...normalizeProject(item), ...(view === 'canvas' ? {activeCanvasId:canvasId} : {activeConversationId:canvasId}) } : item) } : prev)}
-              onAdd={() => setState(prev => prev ? { ...prev, activeProjectId: p.id, activeMode: 'canvas', view: 'canvas', sidebarCollapsed: true, projects: prev.projects.map(item => item.id === p.id ? addCanvas(item, uid('canvas'), `子画布 ${normalizeProject(item).canvases!.length}`) : item) } : prev)}
-              onAddConversation={() => setState(prev => prev ? {...prev,activeProjectId:p.id,activeMode:'workbench',view:'workbench',projects:prev.projects.map(item=>item.id===p.id?addConversation(item,uid('chat'),`子对话 ${(item.conversations?.length||0)+1}`):item)}:prev)}
-              onRenameConversation={(id,name) => setState(prev=>prev?{...prev,projects:prev.projects.map(item=>item.id===p.id?{...item,conversations:item.conversations?.map(c=>c.id===id?{...c,name:name.slice(0,120)}:c)}:item)}:prev)}
-              onRename={(id, name) => updateProjectById(p.id, { canvases: normalizeProject(p).canvases!.map(c => c.id === id ? { ...c, name } : c) })}
-              onRemove={async id => { if (await confirm({ title: '删除子画布？', description: '该画布的布局和画布对话将被删除，共享素材与其他画布保留。' })) setState(prev => prev ? { ...prev, projects: prev.projects.map(item => item.id === p.id ? removeCanvas(item, id) : item) } : prev); }}
+              onTogglePin={() => toggleProjectPin(p.id)}
+              onOpen={(view, id) => setState(prev => prev ? { ...prev, activeProjectId: p.id, activeMode: view, view, projects: prev.projects.map(item => item.id === p.id && id ? { ...normalizeProject(item), ...(view === 'canvas' ? {activeCanvasId:id} : {activeConversationId:id}) } : item) } : prev)}
+              onAdd={() => setState(prev => prev ? { ...prev, activeProjectId: p.id, activeMode: 'canvas', view: 'canvas', projects: prev.projects.map(item => item.id === p.id ? addCanvas(item, uid('canvas'), '子画布 ' + normalizeProject(item).canvases!.length) : item) } : prev)}
+              onAddConversation={() => setState(prev => prev ? {...prev,activeProjectId:p.id,activeMode:'workbench',view:'workbench',projects:prev.projects.map(item=>item.id===p.id?addConversation(item,uid('chat'),'子对话 ' + ((item.conversations?.length||0)+1)):item)}:prev)}
+              onRenameItem={(kind,id,name) => setState(prev=>prev?{...prev,projects:prev.projects.map(item=>item.id===p.id?patchProjectItem(item,kind,id,{name:name.slice(0,120)}):item)}:prev)}
+              onToggleItemPin={(kind,id) => setState(prev=>prev?{...prev,projects:prev.projects.map(item=>item.id===p.id?toggleProjectItemPin(item,kind,id):item)}:prev)}
+              onItemAction={(kind,id,action) => void manageProjectItem(p.id,kind,id,action)}
             />)}
             <button
               className="sidebar-all-projects"
@@ -886,6 +944,11 @@ function Studio() {
         <main className="main-shell">
           <header className="topbar">
             <div className="topbar-left">
+              {state.view !== "home" && (
+                <button className="button secondary workspace-back" onClick={goBack} aria-label="返回上一页" title="返回上一页">
+                  <ArrowLeft size={15} />返回
+                </button>
+              )}
               <button
                 className="icon-button"
                 title={state.sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
@@ -915,7 +978,7 @@ function Studio() {
                     }
                   }}
                 >
-                  <span className="breadcrumb">{project.name}</span><span className="project-view-tag">{mode === "canvas" ? "Canvas" : "Chat"}</span>
+                  <span className="breadcrumb">{project.name}</span><span className="project-view-tag" data-kind={mode === "canvas" ? "canvas" : "chat"}>{mode === "canvas" ? "Canvas" : "Chat"}</span>
                 </button>
               ) : (
                 <span className="breadcrumb">
@@ -934,7 +997,7 @@ function Studio() {
                 const id = e.target.value;
                 if (id === '__new') { setState(prev => prev ? { ...prev, projects: prev.projects.map(p => p.id === project.id ? addCanvas(p, uid('canvas'), `子画布 ${p.canvases?.length || 1}`) : p) } : prev); }
                 else updateProjectById(project.id, { activeCanvasId: id });
-              }}>{project.canvases?.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="__new">＋ 新建子画布</option></select>}
+              }}>{pinnedFirst(project.canvases?.filter(isActiveItem) || []).map(c => <option key={c.id} value={c.id}>{c.pinnedAt ? '↑ ' : ''}{c.name}</option>)}<option value="__new">＋ 新建子画布</option></select>}
             </div>
             <div className="mode-switch">
               <button
@@ -957,6 +1020,7 @@ function Studio() {
                 <LifecycleActions
                   item={project}
                   name="当前项目"
+                  onTogglePin={() => toggleProjectPin(project.id)}
                   onRename={() => setRenameProjectId(project.id)}
                   onAction={(action) => void manageProject(project.id, action)}
                 />
@@ -1030,12 +1094,13 @@ function Studio() {
                 state={{ ...state, projects: allModeProjects }}
                 onManage={(id, action) => void manageProject(id, action)}
                 onRename={setRenameProjectId}
+                onTogglePin={toggleProjectPin}
                 onNew={setNewTask}
                 onOpen={openProject}
                 onImport={importProject}
               />
             )}
-            {state.projects.filter(isActiveItem).flatMap(p => [conversationProject(p,rootConversationId(p)), ...(p.conversations||[]).filter(c=>!c.archivedAt).map(c=>conversationProject(p,c.id))]).map((sessionProject) => (
+            {state.projects.filter(isActiveItem).flatMap(p => [...(isActiveItem(p.rootConversationState || {}) ? [conversationProject(p,rootConversationId(p))] : []), ...(p.conversations||[]).filter(isActiveItem).map(c=>conversationProject(p,c.id))]).map((sessionProject) => (
               <ProjectSession
                 key={`workbench:${sessionProject.id}:${sessionProject.activeConversationId}`}
                 sessionKey={sessionProject.activeConversationId === rootConversationId(sessionProject) ? `workbench:${sessionProject.id}` : `workbench:${sessionProject.id}:${sessionProject.activeConversationId}`}
@@ -1052,6 +1117,9 @@ function Studio() {
                   }
                   project={sessionProject}
                   models={state.models}
+                  onAssetFolders={() => setAssetFolderTarget({ projectId: sessionProject.id, mode: "workbench", conversationId: sessionProject.activeConversationId })}
+                  assetFolderRequest={assetFolderRequest?.mode === "workbench" && assetFolderRequest.projectId === sessionProject.id && assetFolderRequest.conversationId === sessionProject.activeConversationId ? assetFolderRequest : undefined}
+                  onAssetFolderRequestHandled={() => setAssetFolderRequest(null)}
                   personas={state.personas}
                   onChange={(patch) =>
                     updateConversationById(sessionProject.id, sessionProject.activeConversationId!, patch, sessionProject)
@@ -1066,7 +1134,7 @@ function Studio() {
                 /></ProjectConversationContext.Provider>
               </ProjectSession>
             ))}
-            {state.projects.filter(isActiveItem).flatMap(p => normalizeProject(p).canvases!.map(c => canvasProject(p, c.id))).map((sessionProject) => (
+            {state.projects.filter(isActiveItem).flatMap(p => normalizeProject(p).canvases!.filter(isActiveItem).map(c => canvasProject(p, c.id))).map((sessionProject) => (
               <ProjectSession
                 key={`canvas:${sessionProject.id}:${sessionProject.activeCanvasId}`}
                 sessionKey={`canvas:${sessionProject.id}:${sessionProject.activeCanvasId}`}
@@ -1087,6 +1155,7 @@ function Studio() {
                     key={sessionProject.id}
                     project={sessionProject}
                     models={projectMemberModels(sessionProject, state.models)}
+                    onAssetFolders={() => setAssetFolderTarget({ projectId: sessionProject.id, mode: "canvas", canvasId: sessionProject.activeCanvasId })}
                     onChange={(patch) =>
                       updateCanvasById(sessionProject.id, sessionProject.activeCanvasId!, patch, sessionProject)
                     }
@@ -1181,6 +1250,7 @@ function Studio() {
             {state.view === "assets" && (
               <LibraryHub
                 state={state}
+                onUseFolder={activeProject ? folderId => { try { useAssetFolder(folderId, { projectId: activeProject.id, mode, canvasId: activeProject.activeCanvasId, conversationId: activeConversationId(activeProject) }); } catch (error) { notify((error as Error).message); } } : undefined}
                 section={librarySection}
                 selectedProjectId={libraryProjectId}
                 onSection={setLibrarySection}
@@ -1226,6 +1296,7 @@ function Studio() {
             {state.view === "brand" && (
               <BrandLibrary
                 state={state}
+                onBack={goBack}
                 project={activeProject}
                 onUpdate={updater => setState(prev => prev ? updater(prev) : prev)}
                 onNotify={notify}
@@ -1290,10 +1361,16 @@ function Studio() {
             onCreate={createProject}
           />
         )}
+        {assetFolderTarget && <AssetFolderPicker state={state} projectId={assetFolderTarget.projectId}
+          onUse={folderId => useAssetFolder(folderId, assetFolderTarget)}
+          onUnlink={folderId => setState(prev => prev ? unlinkAssetFolder(prev, folderId, assetFolderTarget.projectId) : prev)}
+          onClose={() => setAssetFolderTarget(null)} />}
         {editor && (
           <Suspense fallback={<div role="status">正在打开编辑器…</div>}>
             <ImageEditor
               asset={editor.asset}
+              models={state.models}
+              preferredModelId={state.projects.find(p => p.id === editor.projectId)?.generationModelId}
               onSave={saveEdited}
               onClose={() => setEditor(null)}
               onNotify={notify}
@@ -1401,7 +1478,9 @@ function Home({
   onImport,
   onManage,
   onRename,
+  onTogglePin,
 }: {
+  onTogglePin: (id: string) => void;
   onRename: (id: string) => void;
   onManage: (id: string, action: LifecycleAction) => void;
   state: StudioState;
@@ -1412,11 +1491,11 @@ function Home({
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<ItemStatus>("active");
   const [layout, setLayout] = useState<"grid" | "list">("grid");
-  const filtered = state.projects.filter(
+  const filtered = pinnedFirst(state.projects.filter(
     (p) =>
       itemStatus(p) === status &&
       p.name.toLowerCase().includes(query.toLowerCase()),
-  );
+  ));
   return (
     <div className="home-scroll">
       <div className="home-content">
@@ -1545,6 +1624,7 @@ function Home({
                   item={p}
                   name={`项目 ${p.name}`}
                   onRename={() => onRename(p.id)}
+                  onTogglePin={() => onTogglePin(p.id)}
                   onAction={(action) => onManage(p.id, action)}
                 />
               </div>

@@ -1,6 +1,14 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ArrowLeft,
+  Download,
   FolderOpen,
   ImagePlus,
   Images,
@@ -11,7 +19,9 @@ import type { Asset, SharedAsset, StudioState } from "../types";
 import {
   addSharedAssets,
   manageSharedAsset,
-  reuseAsset, renameSharedAsset, saveSharedAssetVersion,
+  reuseAsset,
+  renameSharedAsset,
+  saveSharedAssetVersion,
 } from "../assetLibrary";
 import {
   isActiveItem,
@@ -30,7 +40,15 @@ import "./LibraryHub.css";
 import RenameProjectDialog from "./RenameProjectDialog";
 import PromptLibrary from "./PromptLibrary";
 import AssetOrganization from "./AssetOrganization";
-import { assetFolderPath, folderContains } from "../assetOrganization";
+import {
+  assetCategoryId,
+  assetFolderCategoryId,
+  assetFolderPath,
+  folderContains,
+  matchesAssetCategory,
+  matchesAssetQuery,
+} from "../assetOrganization";
+import { exportAssets } from "../assetExports";
 const ImageEditor = lazy(() => import("./ImageEditor"));
 
 export type LibrarySection = "projects" | "shared" | "prompts";
@@ -44,6 +62,7 @@ export default function LibraryHub({
   onNotify,
   onRenameProject,
   onManageProject,
+  onUseFolder,
   children,
 }: {
   state: StudioState;
@@ -55,6 +74,7 @@ export default function LibraryHub({
   onNotify: (message: string) => void;
   onRenameProject: (id: string) => void;
   onManageProject: (id: string, action: LifecycleAction) => void;
+  onUseFolder?: (folderId: string) => void;
   children: ReactNode;
 }) {
   const [editing, setEditing] = useState<SharedAsset | null>(null);
@@ -64,8 +84,10 @@ export default function LibraryHub({
   const [status, setStatus] = useState<ItemStatus>("active");
   const [limit, setLimit] = useState(60);
   const [importing, setImporting] = useState(false);
-  const [folder, setFolder] = useState('');
-  const [category, setCategory] = useState('');
+  const [folder, setFolder] = useState("");
+  const [category, setCategory] = useState("");
+  const [tag, setTag] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedAsset, setSelectedAsset] = useState<SharedAsset | null>(null);
   const [targetId, setTargetId] = useState("");
@@ -74,20 +96,26 @@ export default function LibraryHub({
   const projects = state.projects.filter(isActiveItem);
   const shared = state.sharedAssets || [];
   const selectedProject = projects.find((p) => p.id === selectedProjectId);
-  const filteredProjects = state.projects.filter((p) =>
-    itemStatus(p) === projectStatus && p.name.toLowerCase().includes(query.toLowerCase()),
+  const filteredProjects = state.projects.filter(
+    (p) =>
+      itemStatus(p) === projectStatus &&
+      p.name.toLowerCase().includes(query.toLowerCase()),
   );
   const assets = shared.filter(
     (a) =>
       itemStatus(a) === status &&
-      (!folder || (folder === '__none' ? !state.assetFolders?.some(f => f.id === a.folderId) : folderContains(state, folder, a.folderId))) &&
-      (!category || (category === '__none' ? !state.assetCategories?.some(c => c.id === a.categoryId) : a.categoryId === category)) &&
-      a.name.toLowerCase().includes(query.toLowerCase()),
+      (!folder ||
+        (folder === "__none"
+          ? !state.assetFolders?.some((f) => f.id === a.folderId)
+          : folderContains(state, folder, a.folderId))) &&
+      matchesAssetCategory(state, a, category) &&
+      (!tag || (tag === "__none" ? !a.tags?.length : a.tags?.includes(tag))) &&
+      matchesAssetQuery(state, a, query),
   );
   useEffect(() => {
     setLimit(60);
     setSelectedIds([]);
-  }, [query, status, section, folder, category]);
+  }, [query, status, section, folder, category, tag]);
   useEffect(() => {
     if (selectedAsset) dialog.current?.showModal();
     else dialog.current?.close();
@@ -99,6 +127,27 @@ export default function LibraryHub({
         : projects[0]?.id || "",
     );
     setSelectedAsset(asset);
+  };
+  const exportSelection = async (items: SharedAsset[]) => {
+    if (exporting || !items.length) return;
+    setExporting(true);
+    try {
+      const result = await exportAssets(
+        state,
+        items,
+        folder && folder !== "__none"
+          ? assetFolderPath(state, folder).replace(/ \/ /g, "-")
+          : "Twin-Stars-资产",
+      );
+      if (result.status !== "cancelled")
+        onNotify(
+          `已导出 ${items.length} 张原图${items.length > 1 ? "，ZIP 按分类与文件夹整理，并附标签清单" : ""}。`,
+        );
+    } catch (error) {
+      onNotify((error as Error).message);
+    } finally {
+      setExporting(false);
+    }
   };
   const manage = async (asset: SharedAsset, action: LifecycleAction) => {
     if (
@@ -128,7 +177,24 @@ export default function LibraryHub({
         errors.push(`${file.name}：${(error as Error).message}`);
       }
     }
-    if (imported.length) onUpdate((s) => addSharedAssets(s, imported.map(a => ({...a, folderId: s.assetFolders?.some(f => f.id === folder) ? folder : undefined, categoryId: s.assetCategories?.some(c => c.id === category) ? category : undefined}))));
+    if (imported.length)
+      onUpdate((s) =>
+        addSharedAssets(
+          s,
+          imported.map((a) => ({
+            ...a,
+            folderId: s.assetFolders?.some((f) => f.id === folder)
+              ? folder
+              : undefined,
+            categoryId:
+              assetFolderCategoryId(s, folder) ||
+              (s.assetCategories?.some((c) => c.id === category)
+                ? category
+                : undefined),
+            tags: tag && tag !== "__none" ? [tag] : undefined,
+          })),
+        ),
+      );
     onNotify(`已导入 ${imported.length} 张公共资产。${errors.join("；")}`);
     setImporting(false);
   };
@@ -156,17 +222,36 @@ export default function LibraryHub({
           <Images size={17} />
           资产库<span>{shared.filter(isActiveItem).length} 张</span>
         </button>
-        <button className={section === "prompts" ? "active" : ""} onClick={() => onSection("prompts")}><Search size={17}/>提示词库<span>模板与收藏</span></button>
+        <button
+          className={section === "prompts" ? "active" : ""}
+          onClick={() => onSection("prompts")}
+        >
+          <Search size={17} />
+          提示词库<span>模板与收藏</span>
+        </button>
       </nav>
-      {section === "prompts" ? <PromptLibrary state={state} onUpdate={onUpdate} onNotify={onNotify}/> : section === "projects" && selectedProject ? (
+      {section === "prompts" ? (
+        <PromptLibrary state={state} onUpdate={onUpdate} onNotify={onNotify} />
+      ) : section === "projects" && selectedProject ? (
         <>
           <div className="library-breadcrumb">
             <button className="button secondary" onClick={() => onProject("")}>
               <ArrowLeft size={15} />
               全部项目
             </button>
-            <button className="library-project-name" title="双击重命名项目" onDoubleClick={() => onRenameProject(selectedProject.id)}>{selectedProject.name}</button>
-            <LifecycleActions item={selectedProject} name={`项目 ${selectedProject.name}`} onRename={() => onRenameProject(selectedProject.id)} onAction={action => onManageProject(selectedProject.id, action)} />
+            <button
+              className="library-project-name"
+              title="双击重命名项目"
+              onDoubleClick={() => onRenameProject(selectedProject.id)}
+            >
+              {selectedProject.name}
+            </button>
+            <LifecycleActions
+              item={selectedProject}
+              name={`项目 ${selectedProject.name}`}
+              onRename={() => onRenameProject(selectedProject.id)}
+              onAction={(action) => onManageProject(selectedProject.id, action)}
+            />
           </div>
           {children}
         </>
@@ -207,7 +292,9 @@ export default function LibraryHub({
             <input
               aria-label={section === "projects" ? "搜索项目" : "搜索资产"}
               placeholder={
-                section === "projects" ? "搜索项目名称" : "搜索资产名称"
+                section === "projects"
+                  ? "搜索项目名称"
+                  : "搜索资产、分类、文件夹或标签"
               }
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -215,11 +302,20 @@ export default function LibraryHub({
           </label>
           {section === "projects" ? (
             <>
-              <LifecycleTabs items={state.projects} value={projectStatus} onChange={setProjectStatus} />
+              <LifecycleTabs
+                items={state.projects}
+                value={projectStatus}
+                onChange={setProjectStatus}
+              />
               <div className="library-project-grid">
                 {filteredProjects.map((p) => (
                   <article key={p.id} className="library-project-card">
-                    <button className="library-project-cover" disabled={!isActiveItem(p)} aria-label={`打开项目素材 ${p.name}`} onClick={() => onProject(p.id)}>
+                    <button
+                      className="library-project-cover"
+                      disabled={!isActiveItem(p)}
+                      aria-label={`打开项目素材 ${p.name}`}
+                      onClick={() => onProject(p.id)}
+                    >
                       {p.assets.find(isActiveItem)?.url ? (
                         <img
                           loading="lazy"
@@ -232,15 +328,34 @@ export default function LibraryHub({
                       )}
                     </button>
                     <div className="library-project-name-row">
-                      <button className="library-project-name" disabled={projectStatus === 'deleted'} title="双击重命名项目" onDoubleClick={() => onRenameProject(p.id)}>{p.name}</button>
-                      <LifecycleActions item={p} name={`项目 ${p.name}`} onRename={() => onRenameProject(p.id)} onAction={action => onManageProject(p.id, action)} />
+                      <button
+                        className="library-project-name"
+                        disabled={projectStatus === "deleted"}
+                        title="双击重命名项目"
+                        onDoubleClick={() => onRenameProject(p.id)}
+                      >
+                        {p.name}
+                      </button>
+                      <LifecycleActions
+                        item={p}
+                        name={`项目 ${p.name}`}
+                        onRename={() => onRenameProject(p.id)}
+                        onAction={(action) => onManageProject(p.id, action)}
+                      />
                     </div>
                     <small>{projectModeNames[resolveProjectMode(p)]}</small>
                     <span>
                       {p.assets.filter(isActiveItem).length} 张素材 ·{" "}
                       {p.documents.length} 份文件
                     </span>
-                    {isActiveItem(p) && <button className="button secondary library-open-project" onClick={() => onProject(p.id)}>管理素材</button>}
+                    {isActiveItem(p) && (
+                      <button
+                        className="button secondary library-open-project"
+                        onClick={() => onProject(p.id)}
+                      >
+                        管理素材
+                      </button>
+                    )}
                   </article>
                 ))}
               </div>
@@ -259,12 +374,104 @@ export default function LibraryHub({
                 value={status}
                 onChange={setStatus}
               />
-              <AssetOrganization state={state} folder={folder} category={category} onFolder={setFolder} onCategory={setCategory} selected={selectedIds.filter(id => assets.some(a => a.id === id && !a.deletedAt))} onClear={() => setSelectedIds([])} onUpdate={onUpdate} onNotify={onNotify}/>
-              {status !== 'deleted' && assets.length > 0 && <label className="asset-select-all"><input type="checkbox" checked={assets.every(a => selectedIds.includes(a.id))} onChange={e => setSelectedIds(e.target.checked ? assets.map(a => a.id) : [])}/>选择当前筛选结果（{assets.length} 张）</label>}
+              <AssetOrganization
+                state={state}
+                folder={folder}
+                category={category}
+                tag={tag}
+                onTag={setTag}
+                onFolder={(id) => {
+                  setFolder(id);
+                  setTag("");
+                }}
+                onCategory={setCategory}
+                selected={selectedIds.filter((id) =>
+                  assets.some((a) => a.id === id && !a.deletedAt),
+                )}
+                onClear={() => setSelectedIds([])}
+                onUpdate={onUpdate}
+                onNotify={onNotify}
+              />
+              {status === "active" &&
+                onUseFolder &&
+                state.assetFolders?.some((f) => f.id === folder) && (
+                  <div className="asset-folder-use">
+                    <span>
+                      <FolderOpen size={15} />
+                      {assetFolderPath(state, folder)}
+                    </span>
+                    <button
+                      className="button primary"
+                      disabled={
+                        !shared.some(
+                          (a) =>
+                            isActiveItem(a) &&
+                            folderContains(state, folder, a.folderId),
+                        )
+                      }
+                      onClick={() => onUseFolder(folder)}
+                    >
+                      关联并调用到当前项目
+                    </button>
+                  </div>
+                )}
+              {status !== "deleted" && assets.length > 0 && (
+                <div className="asset-library-batch-bar">
+                  <label className="asset-select-all">
+                    <input
+                      type="checkbox"
+                      checked={assets.every((a) => selectedIds.includes(a.id))}
+                      onChange={(e) =>
+                        setSelectedIds(
+                          e.target.checked ? assets.map((a) => a.id) : [],
+                        )
+                      }
+                    />
+                    选择当前筛选结果（{assets.length} 张）
+                  </label>
+                  <button
+                    className="button secondary"
+                    disabled={exporting || !selectedIds.length}
+                    onClick={() =>
+                      void exportSelection(
+                        assets.filter((a) => selectedIds.includes(a.id)),
+                      )
+                    }
+                  >
+                    <Download size={15} />
+                    {exporting
+                      ? "正在导出…"
+                      : `导出所选${selectedIds.length ? `（${selectedIds.length}）` : ""}`}
+                  </button>
+                  <button
+                    className="button secondary"
+                    disabled={exporting}
+                    onClick={() => void exportSelection(assets)}
+                  >
+                    <Download size={15} />
+                    导出当前结果
+                  </button>
+                </div>
+              )}
               <div className="asset-library-grid">
                 {assets.slice(0, limit).map((a) => (
                   <article className="asset-library-card" key={a.id}>
-                    {status !== 'deleted' && <label className="asset-library-select"><input aria-label={`选择资产 ${a.name}`} type="checkbox" checked={selectedIds.includes(a.id)} onChange={e => setSelectedIds(ids => e.target.checked ? [...ids, a.id] : ids.filter(id => id !== a.id))}/></label>}
+                    {status !== "deleted" && (
+                      <label className="asset-library-select">
+                        <input
+                          aria-label={`选择资产 ${a.name}`}
+                          type="checkbox"
+                          checked={selectedIds.includes(a.id)}
+                          onChange={(e) =>
+                            setSelectedIds((ids) =>
+                              e.target.checked
+                                ? [...ids, a.id]
+                                : ids.filter((id) => id !== a.id),
+                            )
+                          }
+                        />
+                      </label>
+                    )}
                     <button
                       className="asset-library-image"
                       disabled={status !== "active"}
@@ -279,8 +486,32 @@ export default function LibraryHub({
                       />
                     </button>
                     <div>
-                      <h3 title="双击重命名资产" onDoubleClick={() => { if (status !== "deleted") setRenaming(a); }}>{a.name}</h3>
-                      <p className="asset-library-location" title={assetFolderPath(state, a.folderId)}>{assetFolderPath(state, a.folderId)} · {state.assetCategories?.find(c => c.id === a.categoryId)?.name || '未分类'}</p>
+                      <h3
+                        title="双击重命名资产"
+                        onDoubleClick={() => {
+                          if (status !== "deleted") setRenaming(a);
+                        }}
+                      >
+                        {a.name}
+                      </h3>
+                      <p
+                        className="asset-library-location"
+                        title={assetFolderPath(state, a.folderId)}
+                      >
+                        {state.assetCategories?.find(
+                          (c) => c.id === assetCategoryId(state, a),
+                        )?.name || "未分类"}{" "}
+                        / {assetFolderPath(state, a.folderId)}
+                      </p>
+                      {!!a.tags?.length && (
+                        <div className="asset-card-tags">
+                          {a.tags.map((value) => (
+                            <button key={value} onClick={() => setTag(value)}>
+                              # {value}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <p>
                         {a.width} × {a.height}
                       </p>
@@ -293,7 +524,21 @@ export default function LibraryHub({
                           : "直接导入"}
                       </p>
                       <div className="asset-actions">
-                        <button className="button secondary" disabled={status !== "active"} onClick={() => setEditing(a)}>编辑图片</button>
+                        <button
+                          className="button secondary"
+                          disabled={exporting || status === "deleted"}
+                          onClick={() => void exportSelection([a])}
+                        >
+                          <Download size={14} />
+                          导出
+                        </button>
+                        <button
+                          className="button secondary"
+                          disabled={status !== "active"}
+                          onClick={() => setEditing(a)}
+                        >
+                          编辑图片
+                        </button>
                         <button
                           className="button secondary"
                           disabled={status !== "active"}
@@ -337,12 +582,39 @@ export default function LibraryHub({
           )}
         </div>
       )}
-      {renaming && <RenameProjectDialog subject="资产" name={renaming.name} onClose={() => setRenaming(null)} onSave={name => {
-        onUpdate(s => renameSharedAsset(s, renaming.id, name)); setRenaming(null); onNotify("资产已重命名。");
-      }} />}
-      {editing && <Suspense fallback={<div role="status">正在打开图片编辑器…</div>}><ImageEditor key={editing.id} asset={editing} destination="shared" onClose={() => setEditing(null)} onNotify={onNotify} onSave={asset => {
-        onUpdate(s => saveSharedAssetVersion(s, editing.id, asset)); setEditing(null); onNotify("已保存到资产库的新版本，原图和项目副本保留。");
-      }} /></Suspense>}
+      {renaming && (
+        <RenameProjectDialog
+          subject="资产"
+          name={renaming.name}
+          onClose={() => setRenaming(null)}
+          onSave={(name) => {
+            onUpdate((s) => renameSharedAsset(s, renaming.id, name));
+            setRenaming(null);
+            onNotify("资产已重命名。");
+          }}
+        />
+      )}
+      {editing && (
+        <Suspense fallback={<div role="status">正在打开图片编辑器…</div>}>
+          <ImageEditor
+            key={editing.id}
+            asset={editing}
+            destination="shared"
+            models={state.models}
+            preferredModelId={
+              state.projects.find((p) => p.id === state.activeProjectId)
+                ?.generationModelId
+            }
+            onClose={() => setEditing(null)}
+            onNotify={onNotify}
+            onSave={(asset) => {
+              onUpdate((s) => saveSharedAssetVersion(s, editing.id, asset));
+              setEditing(null);
+              onNotify("已保存到资产库的新版本，原图和项目副本保留。");
+            }}
+          />
+        </Suspense>
+      )}
       <dialog
         className="asset-reuse-dialog"
         aria-labelledby="asset-reuse-title"

@@ -14,7 +14,7 @@
     0 10px 40px #00000036,
     0 1px 4px #00000020;
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-  color-scheme: light;
+  color-scheme: inherit;
   padding: 11px 14px 8px;
   pointer-events: auto;
 }
@@ -1070,3 +1070,27 @@
     min-height: 130px !important;
   }
 }
+.cc-operation-title { display:flex; align-items:center; gap:7px; color:var(--canvas-text); font-size:12px; font-weight:600; }
+.cc-connected-prompt { margin:8px 14px; font-size:12px; line-height:1.5; color:var(--canvas-muted); }
+.cc-detail-references { padding:8px 14px; display:grid; gap:10px; }
+.cc-detail-reference-row { display:flex; align-items:center; gap:10px; min-height:50px; }
+.cc-detail-reference-row > div:first-child { display:grid; gap:4px; min-width:62px; font-size:12px; }
+.cc-detail-reference-row small { color:var(--canvas-muted); font-size:11px; }
+.cc-detail-reference-images { display:flex; gap:5px; flex:1; overflow-x:auto; }
+.cc-detail-reference-images > div { position:relative; flex:0 0 42px; }
+.cc-detail-reference-images button { position:absolute; right:1px; top:1px; display:grid; place-items:center; padding:2px; color:var(--canvas-text); background:var(--canvas-surface); border-radius:4px; }
+.cc-detail-reference-images img { width:42px; height:42px; object-fit:cover; border-radius:6px; }
+.cc-detail-canvas-reference { color:var(--canvas-muted); font-size:11px; white-space:nowrap; }
+.cc-detail-settings { padding:10px 14px; }
+.cc-detail-settings .cf-operation-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.cc-detail-settings .cf-param { min-width:0; }
+.cc-detail-settings .cf-param > :is(input,select) { width:100%; min-width:0; }
+.cc-detail-references .cf-operation-fields { display:block; }
+.cc-detail .cc-v2-input-tools > button:first-child { display:none; }
+.cc-detail-output { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:10px; }
+.cc-detail.cc-node-follow { overflow-y:auto; }
+.cc-detail-settings .cf-param,
+.cc-detail-references .cf-param { flex-direction:column; align-items:stretch; gap:6px; }
+.cc-detail-settings .cf-param > span,
+.cc-detail-references .cf-param > span { max-width:none; }
+.cc-detail-settings .cf-param select { max-width:100%; }

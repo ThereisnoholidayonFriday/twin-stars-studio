@@ -1,5 +1,12 @@
 import { downloadFile, readFile } from "./utils";
 
+/** Every save gets its own suggested name, including repeated exports of one result. */
+export function uniqueImageDownloadName(name: string) {
+  const base = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\.(png|jpe?g|webp|gif|bmp|avif)$/i, '').trim().slice(0, 80) || '图片';
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').replace('Z', '');
+  return `${base}-${stamp}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
 /** Embed original bytes in the saved project so provider URLs may expire safely. */
 export async function cacheProjectImage(url: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
@@ -28,6 +35,7 @@ export async function cacheProjectImage(url: string, signal?: AbortSignal) {
 }
 
 export async function saveOriginalImage(url: string, name: string) {
+  name = uniqueImageDownloadName(name);
   let source = url;
   if (window.studioDesktop?.images) {
     // Relative package assets and renderer Blob URLs must be read in their owning renderer.

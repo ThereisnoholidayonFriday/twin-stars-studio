@@ -1,3 +1,4 @@
+import { imageResolution, resolveAutoImageSize } from './imageSizing';
 /** The shared operation catalogue. Labels describe real actions, never a generic AI button. */
 export type OperationId =
   | "render"
@@ -47,6 +48,7 @@ type ParamBase = {
   options?: { value: string; label: string }[];
 };
 export type OperationParam =
+  | (ParamBase & { type: "text"; default: string })
   | (ParamBase & {
       type: "select";
       default: string;
@@ -183,7 +185,12 @@ export const OPERATIONS: OperationDefinition[] = [
   define({
     id: "render", label: "AI渲染", description: "以白模锁定机位和结构，参考场景氛围与产品材质生成成图。",
     category: "create", inputs: [input("clay", "白模图", "image"), input("reference", "氛围参考", "image", false), { ...input("product", "产品材质参考", "image", false, true), maxItems: 4 }],
-    output: "image", params: [protect, toggle("preserveCamera", "保持白模机位与构图", true), range("materialStrength", "材质参考强度", 70, 0, 100, 1, "%")],
+    output: "image", params: [
+      select("renderView", "渲染视角", [["original", "原始视角"], ["front", "正面"], ["left", "左侧视角"], ["right", "右侧视角"], ["back", "背面"], ["top", "俯视"]]),
+      range("rotation", "视角水平偏转", 0, -180, 180, 1, "°"),
+      range("tilt", "视角俯仰", 0, -60, 60, 1, "°"),
+      protect, toggle("preserveCamera", "原始视角时保持白模机位与构图", true), range("materialStrength", "材质参考强度", 70, 0, 100, 1, "%")
+    ],
     buttonLabel: "开始渲染", capabilities: ["edit"], execution: "ai", showSize: true, showResolution: true,
   }),
   define({
@@ -237,7 +244,7 @@ export const OPERATIONS: OperationDefinition[] = [
   }),
   define({
     id: "generate",
-    label: "图片生成",
+    label: "生成图片",
     description: "从提示词或参考图创建新的图片。",
     category: "create",
     inputs: [
@@ -425,6 +432,7 @@ export const OPERATIONS: OperationDefinition[] = [
     inputs: [
       { ...input("reference", "版式模板", "image", true, true), maxItems: 12 },
       { ...product, multiple: true, maxItems: 7 },
+      input("angle", "角度参考", "image", false),
       input("copy", "替换文案", "text", false),
     ],
     output: "image",
@@ -432,6 +440,7 @@ export const OPERATIONS: OperationDefinition[] = [
       toggle("copyLayout", "参考构图与版式", true),
       toggle("copyPalette", "参考配色", true),
       toggle("copyLighting", "参考光影", true),
+      toggle("copyCamera", "参考角度与透视", true),
       toggle("copyTypography", "参考文字层级", true),
       select('copyMode', '文案处理', [['preserve', '保持参考文案'], ['replace', '使用输入文案']]),
       protect,
@@ -516,13 +525,20 @@ export const OPERATIONS: OperationDefinition[] = [
         ["max", "完整图需分析与策划"],
       ]),
       number("count", "计划图片数量", 6, 1, 30),
+      { key: "productName", label: "产品名称", type: "text", default: "" },
       select("platform", "销售平台", [
+        ["auto", "请选择平台"],
         ["tmall", "淘宝／天猫"],
         ["jd", "京东"],
         ["amazon", "亚马逊"],
         ["douyin", "抖音电商"],
         ["custom", "自定义"],
       ]),
+      select("copyStyle", "图内文字", [["typeset", "带字排版"], ["none", "不带文字"]]),
+      select("copyLanguage", "语种", [["zh", "中文"], ["en", "English"], ["ja", "日本語"], ["de", "Deutsch"]]),
+      select("modelPresence", "模特设置", [["auto", "自动判断"], ["with", "使用模特"], ["without", "不使用模特"]]),
+      select("fontStyle", "字体风格", [["auto", "自动判断（跟首屏）"], ["sans", "简洁无衬线"], ["serif", "优雅衬线"], ["bold", "醒目粗体"]]),
+      select("layoutRhythm", "色彩节奏", [["varied", "错落"], ["consistent", "统一"]]),
       protect,
     ],
     buttonLabel: "解析并规划详情",
@@ -796,6 +812,14 @@ const RETIRED_OPERATIONS = new Set<OperationId>([
 export const AVAILABLE_OPERATIONS = OPERATIONS.filter(
   (operation) => !RETIRED_OPERATIONS.has(operation.id),
 );
+// Entry points move into image sidebars while persisted workflow identities remain runnable.
+const SIDEBAR_IMAGE_IDS = new Set<OperationId>([
+  "repair", "retouch", "compose", "migrate", "cutout", "relight", "outpaint", "layout",
+]);
+export const SIDEBAR_IMAGE_OPERATIONS = AVAILABLE_OPERATIONS.filter(operation => SIDEBAR_IMAGE_IDS.has(operation.id));
+export const CANVAS_NODE_OPERATIONS = AVAILABLE_OPERATIONS.filter(operation =>
+  !SIDEBAR_IMAGE_IDS.has(operation.id) && !["prompt-reverse", "prompt-edit", "angle-reference", "resize"].includes(operation.id),
+);
 export function isAvailableOperation(id: string): id is OperationId {
   return AVAILABLE_OPERATIONS.some((operation) => operation.id === id);
 }
@@ -880,7 +904,9 @@ export function normalizeOperationParams(
   const result = createOperationParams(id);
   for (const parameter of definition.params) {
     const value = values[parameter.key];
-    if (parameter.type === "toggle") {
+    if (parameter.type === "text") {
+      if (typeof value === "string") result[parameter.key] = value.slice(0, 500);
+    } else if (parameter.type === "toggle") {
       if (typeof value === "boolean") result[parameter.key] = value;
     } else if (parameter.type === "select") {
       if (
@@ -927,7 +953,9 @@ export type OperationSize = PixelSize & {
     | "prompt-ratio"
     | "reference"
     | "ratio"
-    | "defaults";
+    | "defaults"
+    | "model";
+  aspectRatio?: 'auto';
   sourceLabel: string;
   conflict: boolean;
   warnings: string[];
@@ -949,7 +977,7 @@ const resolutionEdge: Record<Exclude<Resolution, "original">, number> = {
   "2K": 2048,
   "4K": 4096,
 };
-/** Resolution presets use the long edge; an explicit/custom pixel request is never silently rescaled. */
+/** Auto combines the prompt/first-reference ratio with the resolution; custom pixels stay exact. */
 export function resolveOperationSize(
   request: OperationSizeRequest,
 ): OperationSize {
@@ -1018,54 +1046,7 @@ export function resolveOperationSize(
       `画幅 ${request.ratio ?? "1:1"}${resolution === "original" ? "" : ` · ${resolution}`}`,
     );
   }
-  const prompt = request.prompt ?? "";
-  const pixels = [
-    ...prompt.matchAll(/(\d{2,5})\s*(?:px)?\s*[xX×*＊]\s*(\d{2,5})\s*(?:px)?/g),
-  ].map((match) => ({ width: Number(match[1]), height: Number(match[2]) }));
-  const uniquePixels = [
-    ...new Map(
-      pixels.map((size) => [`${size.width}x${size.height}`, size]),
-    ).values(),
-  ];
-  if (uniquePixels.length) {
-    if (uniquePixels.length > 1)
-      warnings.push("提示词包含多个不同像素尺寸，请明确输出尺寸。");
-    if (resolution !== "original")
-      warnings.push("提示词明确像素尺寸优先，分辨率档位不改变尺寸。");
-    return finish(
-      uniquePixels[0],
-      "prompt-pixels",
-      "提示词明确像素",
-      uniquePixels.length > 1,
-    );
-  }
-  const labeledRatios = [
-    ...prompt.matchAll(
-      /(?:比例|画幅|aspect\s*ratio)\s*[:：]?\s*(\d{1,3}(?:\.\d+)?)\s*[:：/]\s*(\d{1,3}(?:\.\d+)?)/gi,
-    ),
-  ].map((match) => Number(match[1]) / Number(match[2]));
-  const bareRatios = [
-    ...prompt.matchAll(
-      /(?:^|[\s，,；;])((?:1:1|2:3|3:2|3:4|4:3|4:5|5:4|9:16|16:9|21:9))(?=$|[\s，,；;。])/g,
-    ),
-  ].map((match) => parseAspectRatio(match[1]) as number);
-  const ratios = [...new Set([...labeledRatios, ...bareRatios])];
-  if (ratios.length) {
-    const invalid = !Number.isFinite(ratios[0]) || ratios[0] <= 0;
-    if (ratios.length > 1 || invalid)
-      warnings.push("提示词的画幅比例冲突或无效。");
-    return invalid
-      ? finish(base, "prompt-ratio", "提示词比例无效", true)
-      : fromRatio(ratios[0], "prompt-ratio", "提示词画幅", ratios.length > 1);
-  }
-  const origin = request.reference ? "reference" : "defaults";
-  const label = request.reference ? "主参考图" : "项目默认";
-  if (resolution === "original") return finish(base, origin, label);
-  return fromRatio(
-    base.width / base.height,
-    origin,
-    `${label}比例 · ${resolution}`,
-  );
+  return resolveAutoImageSize(request.prompt ?? '', request.reference, imageResolution(request.resolution));
 }
 
 export type DemoOperationResult = {

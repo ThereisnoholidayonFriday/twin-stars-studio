@@ -8,7 +8,7 @@ import {
 } from "./modelApi";
 import {
   workbenchImageSettings,
-  workbenchImageSize,
+  resolveWorkbenchImageOutput,
   type WorkbenchImageSettings,
 } from "./workbenchImageSettings";
 import type { Asset, DocumentAsset, ModelConfig } from "./types";
@@ -129,6 +129,7 @@ export async function requestWorkbenchModel(
       ? workbenchImageSettings(generation)
       : undefined;
     const requestedCount = action === "image" ? settings?.count || 1 : 1;
+    const output = action === 'image' && settings ? resolveWorkbenchImageOutput(settings, prompt, references) : undefined;
     const generated: string[] = [];
     let result!: ModelResult;
     for (let index = 0; index < requestedCount; index++) {
@@ -144,17 +145,15 @@ export async function requestWorkbenchModel(
                   : "") +
                 prompt +
                 context +
-                (settings
-                  ? `\n输出要求：${settings.ratio === "auto" ? "自动决定画幅比例，不限定固定比例" : `比例 ${settings.ratio}`}，清晰度 ${settings.resolution}。本次只生成一张完整图片，不要拼图。以这些输出参数为准。`
+                (output
+                  ? `\n${output.instruction}`
                   : ""),
               images,
-              ...(settings
+              ...(output
                 ? {
-                    size: workbenchImageSize(settings),
-                    ...(settings.ratio === "auto"
-                      ? { aspectRatio: "auto" as const }
-                      : {}),
-                    imageResolution: settings.resolution,
+                    size: output.size,
+                    ...(output.aspectRatio ? { aspectRatio: output.aspectRatio } : {}),
+                    imageResolution: output.imageResolution,
                   }
                 : {}),
             }

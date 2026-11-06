@@ -26,15 +26,30 @@ body:has(.canvas-mode) .lifecycle-menu-floating button:hover { background:#353c4
   border-radius: 5px;
   padding: 2px 5px;
 }
-.project-tree-entry.selected > small {
-  background: #fff;
-  color: #0965d5;
-  border-color: #c7dcfb;
+.project-tree-entry > small[data-kind="chat"],
+.project-view-tag[data-kind="chat"] {
+  background: var(--accent, #0066d6);
+  color: #fff;
+  border-color: transparent;
+}
+.project-tree-entry > small[data-kind="canvas"],
+.project-view-tag[data-kind="canvas"] {
+  background: #1b1e25;
+  color: #fff;
+  border-color: #3d4553;
 }
 .project-tree-child input {
   min-width: 0;
   width: 100%;
 }
+.project-tree .project-tree-child { display:flex; align-items:center; margin-left:0; min-width:0; }
+.project-tree .project-tree-child > .project-tree-entry { flex:1; min-width:0; padding:8px 5px; text-align:left; border-radius:6px; }
+.project-tree-pin { flex-shrink:0; }
+.project-tree .project-tree-retained { display:block; margin-top:8px; }
+.project-tree-retained > summary { padding:7px 4px; color:var(--muted); font-size:11px; cursor:pointer; }
+.project-tree-status { display:block; padding:8px 4px 3px; color:var(--muted); font-size:10px; }
+.project-tree-entry:disabled { opacity:0.65; cursor:default; }
+.project-tree-child .lifecycle-menu { margin-left:2px; }
 .studio-shell.apple-ui .sidebar .sidebar-recent {
   flex: 1;
   min-height: 0;

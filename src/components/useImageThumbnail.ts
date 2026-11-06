@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createImageThumbnail } from '../imageThumbnail';
 
 type Entry = { promise: Promise<string>; users: number; url?: string; touched: number };
 const cache = new Map<string, Entry>();
@@ -21,14 +22,9 @@ export function useImageThumbnail(source: string, enabled: boolean) {
       entry={users:0,touched:Date.now(),promise:Promise.resolve(source)};
       const current=entry;
       current.promise=queue.then(async()=>{
-        let bitmap: ImageBitmap | undefined;
         try {
-          const response=await fetch(source); if(!response.ok) throw Error('preview');
-          bitmap=await createImageBitmap(await response.blob(),{resizeWidth:1280,resizeQuality:'high'});
-          const canvas=new OffscreenCanvas(bitmap.width,bitmap.height);
-          canvas.getContext('2d')!.drawImage(bitmap,0,0);
-          current.url=URL.createObjectURL(await canvas.convertToBlob({type:'image/webp',quality:0.9}));
-        } catch { current.url=source; } finally { bitmap?.close(); }
+          current.url=await createImageThumbnail(source);
+        } catch { current.url=source; }
         trim(); return current.url!;
       });
       queue=current.promise.then(()=>{},()=>{}); cache.set(source,current);

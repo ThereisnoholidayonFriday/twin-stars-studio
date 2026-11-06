@@ -2,6 +2,7 @@ import { createContext, useContext, useState } from "react";
 import { createPortal } from "react-dom";
 import { MessagesSquare, Copy, X } from "lucide-react";
 import type { Project } from "../types";
+import { itemStatus } from '../lifecycle';
 import InlineDisplay from "./InlineDisplay";
 import "./ProjectConversations.css";
 
@@ -16,10 +17,17 @@ export default function ProjectConversations({
   const [open, setOpen] = useState(false),
     [source, setSource] = useState("chat"),
     [notice, setNotice] = useState("");
-  const canvas = project.canvases?.find((c) => c.id === source);
-  const child = project.conversations?.find((c) => c.id === source);
+  const sources = [
+    ...(!project.rootConversationState?.purgedAt ? [{ ...project.rootConversationState, id: 'chat', name: project.rootConversationState?.name || project.name, kind: 'Chat' }] : []),
+    ...(project.conversations || []).filter(c => !c.purgedAt).map(c => ({ ...c, kind: 'Chat' })),
+    ...(project.canvases || []).filter(c => !c.purgedAt).map(c => ({ ...c, kind: 'Canvas' })),
+  ];
+  const selectedSource = sources.find(c => c.id === source) || sources[0];
+  const sourceId = selectedSource?.id;
+  const canvas = project.canvases?.find((c) => c.id === sourceId);
+  const child = project.conversations?.find((c) => c.id === sourceId);
   const entries =
-    source === "chat" || child
+    sourceId === "chat" || child
       ? (child?.messages || project.messages)
           .filter((m) => !m.deletedAt)
           .map((m) => ({ ...m, content: m.text }))
@@ -68,23 +76,17 @@ export default function ProjectConversations({
               </header>
               <select
                 aria-label="选择对话记录"
-                value={source}
+                value={sourceId || ''}
+                disabled={!sources.length}
                 onChange={(e) => {
                   setSource(e.target.value);
                   setNotice("");
                 }}
               >
-                <option value="chat">{project.name} · Chat</option>
-                {project.conversations?.map((c) => (
-                  <option value={c.id} key={c.id}>
-                    {c.name} · Chat{c.archivedAt ? "（已归档）" : ""}
-                  </option>
-                ))}
-                {project.canvases?.map((c) => (
-                  <option value={c.id} key={c.id}>
-                    {c.name} · Canvas
-                  </option>
-                ))}
+                {!sources.length && <option value="">暂无对话记录</option>}
+                {sources.map(c => <option value={c.id} key={c.id}>
+                  {c.name} · {c.kind}{itemStatus(c) === 'deleted' ? '（回收站）' : itemStatus(c) === 'archived' ? '（已归档）' : ''}
+                </option>)}
               </select>
               <div className="project-conversations-scroll">
                 {entries.length ? (
@@ -108,7 +110,7 @@ export default function ProjectConversations({
                         onClick={async () => {
                           try {
                             await navigator.clipboard.writeText(
-                              `引用${source === "chat" ? project.name : child?.name || canvas?.name}的对话：\n${m.content}`,
+                              `引用${selectedSource?.name || project.name}的对话：\n${m.content}`,
                             );
                             setNotice("引用文字已复制，可粘贴到任意对话。");
                           } catch {

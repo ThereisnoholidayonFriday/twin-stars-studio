@@ -1,4 +1,4 @@
-type Size = { width: number; height: number };
+type Size = { width: number; height: number; aspectRatio?: 'auto' };
 export type ImageOutputTarget = {
   size: Size;
   count: number;
@@ -7,6 +7,7 @@ export type ImageOutputTarget = {
   nativeBudget?: number;
 };
 export function imageTargetLabel(target: ImageOutputTarget) {
+  if (target.size.aspectRatio === 'auto') return `${target.resolution} · 模型根据提示词决定画幅`;
   return target.nativeTier
     ? target.nativeBudget
       ? `${target.resolution} · 服务商原生档位`
@@ -30,10 +31,11 @@ export function checkImageOutputs(images: Size[], target: ImageOutputTarget) {
     const ratioError = Math.abs(
       image.width / image.height / (target.size.width / target.size.height) - 1,
     );
+    const automatic = target.size.aspectRatio === 'auto';
     const matches = target.nativeTier
-      ? area >= 0.9 && area <= 1.3 && ratioError < 0.02
-      : image.width === target.size.width &&
-        image.height === target.size.height;
+      ? area >= 0.9 && area <= 1.3 && (automatic || ratioError < 0.02)
+      : automatic ? Math.max(image.width, image.height) === edge
+        : image.width === target.size.width && image.height === target.size.height;
     if (!matches)
       errors.push(
         `第 ${index + 1} 张尺寸不符：要求 ${imageTargetLabel(target)}，实际 ${image.width} × ${image.height} px`,

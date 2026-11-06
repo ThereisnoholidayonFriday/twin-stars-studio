@@ -1,5 +1,6 @@
 import type { Project, ProjectCanvas } from './types';
 import { attachProjectHistory } from './projectHistory';
+import { isActiveItem } from './lifecycle';
 
 export function normalizeProject(project: Project): Project {
   if (project.projectSchema === 2 && project.canvases?.length) {
@@ -13,12 +14,13 @@ export function normalizeProject(project: Project): Project {
 }
 export function canvasProject(project: Project, canvasId?: string): Project {
   const p = project.projectSchema === 2 && project.canvases?.length ? project : normalizeProject(project);
-  const canvas = p.canvases!.find(c => c.id === (canvasId || p.activeCanvasId)) || p.canvases![0];
-  return attachProjectHistory({ ...p, ...canvas, composerDraft: canvas.composerDraft, canvasDraft: canvas.canvasDraft, id: p.id, name: p.name, activeCanvasId: canvas.id, activeConversationId: undefined }, p, 'canvas', canvas.id);
+  const canvas = p.canvases!.find(c => c.id === (canvasId || p.activeCanvasId) && isActiveItem(c)) || p.canvases!.find(isActiveItem);
+  if (!canvas) return { ...p, nodes: [], edges: [], canvasChat: [], composerDraft: undefined, canvasDraft: undefined, activeCanvasId: undefined };
+  return attachProjectHistory({ ...p, nodes: canvas.nodes, edges: canvas.edges, viewport: canvas.viewport, canvasChat: canvas.canvasChat, composerDraft: canvas.composerDraft, canvasDraft: canvas.canvasDraft, activeCanvasId: canvas.id, activeConversationId: undefined }, p, 'canvas', canvas.id);
 }
 export function patchCanvas(project: Project, canvasId: string, patch: Partial<Project>): Project {
   const p = normalizeProject(project);
-  if (!p.canvases!.some(c => c.id === canvasId)) return p;
+  if (!p.canvases!.some(c => c.id === canvasId && isActiveItem(c))) return p;
   const { nodes, edges, viewport, canvasChat, composerDraft, canvasDraft, ...shared } = patch;
   const local = Object.fromEntries(Object.entries({ nodes, edges, viewport, canvasChat, composerDraft, canvasDraft }).filter(([,v]) => v !== undefined));
   const canvases = p.canvases!.map(c => c.id === canvasId ? { ...c, ...local } : c);
@@ -36,5 +38,6 @@ export function removeCanvas(project: Project, id: string): Project {
   return { ...p, canvases: p.canvases!.filter(c => c.id !== id), activeCanvasId: p.activeCanvasId === id ? p.canvases![0].id : p.activeCanvasId };
 }
 export function projectSupports(project: Project, mode: 'canvas' | 'workbench') {
-  return mode === 'canvas' || normalizeProject(project).kind !== 'canvas' || !!project.conversations?.some(c => !c.archivedAt);
+  const p = normalizeProject(project);
+  return mode === 'canvas' ? p.canvases!.some(isActiveItem) : (p.kind !== 'canvas' && isActiveItem(p.rootConversationState || {})) || !!p.conversations?.some(isActiveItem);
 }

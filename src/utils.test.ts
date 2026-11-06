@@ -46,9 +46,9 @@ describe("resolveSize: explicit choices and Auto precedence", () => {
         defaults,
       ),
     ).toMatchObject({
-      width: 1600,
-      height: 900,
-      source: "提示词尺寸",
+      width: 2048,
+      height: 1152,
+      source: "提示词尺寸比例 · 2K",
       conflict: false,
     });
   });
@@ -63,13 +63,13 @@ describe("resolveSize: explicit choices and Auto precedence", () => {
         reference,
         defaults,
       ),
-    ).toMatchObject({ ...reference, source: "主参考图", conflict: false });
+    ).toMatchObject({ width: 1363, height: 2048, source: "第一张参考图比例 · 2K", conflict: false });
   });
 
-  it("falls back to project dimensions when neither the prompt nor a reference supplies dimensions", () => {
+  it("lets the model choose the frame when neither the prompt nor a reference supplies dimensions", () => {
     expect(
       resolveSize("自然留白", "auto", 1024, 1024, undefined, defaults),
-    ).toMatchObject({ ...defaults, source: "项目默认", conflict: false });
+    ).toMatchObject({ aspectRatio: 'auto', source: "模型根据提示词决定画幅 · 2K", conflict: false });
   });
 
   it("does not consider repeated identical dimensions a conflict", () => {
@@ -109,13 +109,13 @@ describe("resolveSize: explicit choices and Auto precedence", () => {
     ).toBe(true);
   });
 
-  it("does not accept an invalid project fallback as a valid image size", () => {
+  it("does not use project fallback dimensions to constrain Auto", () => {
     expect(
       resolveSize("自然留白", "auto", 1024, 1024, undefined, {
         width: -20,
         height: 20000,
       }).conflict,
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("rejects out-of-range manual dimensions", () => {

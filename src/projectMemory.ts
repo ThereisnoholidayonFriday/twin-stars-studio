@@ -279,6 +279,14 @@ export function buildProjectContext(
     true,
   );
   add("当前品牌规范", project.brandRules || "", true);
+  if (project.brandGuidance && Object.values(project.brandGuidance).some(value => value.trim())) {
+    add("品牌设计规范", JSON.stringify(project.brandGuidance), true);
+  }
+  const brandResources = [
+    ...(project.brandFontDocuments || []).map(document => ({ kind: "字体包", name: document.name })),
+    ...(project.brandLogoDocuments || []).map(document => ({ kind: "图标与标志", name: document.name })),
+  ];
+  if (brandResources.length) add("品牌原文件目录（仅文件名，不能据此声称已阅读内容）", JSON.stringify(brandResources), true);
   add(
     "已确认的项目要求",
     project.requirements
