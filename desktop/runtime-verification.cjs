@@ -25,6 +25,18 @@ async function verifyRuntime(output, profile) {
   const content = await registry.content(list[0]); assert.equal(content.missing.length, 0); checks.push('complete bundled skill dependency graph');
   // Loading actual packaged native modules catches ASAR/native ABI mistakes.
   require('ag-psd'); await import('@modelcontextprotocol/sdk/client/index.js'); checks.push('PSD parser and real MCP client load');
+  await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Checking local task MCP bridge');
+  const remote = require('./remote-task-bridge.cjs').createRemoteTaskBridge({ get: async () => ({ id: 'runtime-task', status: 'paused' }) });
+  const connectors = require('./connector-service.cjs').createConnectorService();
+  try {
+    const connection = await remote.start({ runIds: ['runtime-task'], dmPolicy: 'allowlist', allowedUsers: 'offline-sandbox' });
+    const connector = { id: 'runtime-connector', type: 'MCP', endpoint: connection.url };
+    const discovered = await connectors.connect({ connector, token: connection.token });
+    assert.equal(discovered.tools.length, 2);
+    const response = await connectors.execute({ connector, tool: 'studio_task_status', arguments: { runId: 'runtime-task' }, confirmed: true });
+    assert.equal(JSON.parse(response.content[0].text).status, 'paused');
+    checks.push('packaged MCP connector discovers and queries authorized local tasks');
+  } finally { await connectors.close(); await remote.close(); }
   await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Running offline semantic encoder');
   const semantic = require('./semantic-encoder.cjs');
   try {

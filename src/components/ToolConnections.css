@@ -1,0 +1,11 @@
+.tool-connection { display: grid; gap: 12px; min-width: 0; margin-top: 14px; padding: 16px; border: 1px solid var(--border, #ddd); border-radius: 12px; }
+.tool-connection label { display: grid; gap: 6px; font-size: 13px; }
+.tool-connection input:not([type=checkbox]), .tool-connection select, .tool-connection textarea { width: 100%; min-width: 0; padding: 9px; border: 1px solid #a8a8a8; border-radius: 6px; background: var(--surface, #fff); color: inherit; box-sizing: border-box; }
+.tool-connection .tool-check { display: flex; align-items: flex-start; gap: 8px; line-height: 1.6; }
+.tool-connection button { width: fit-content; padding: 8px 12px; border: 1px solid #aaa; border-radius: 7px; cursor: pointer; }
+.tool-connection button:disabled { opacity: .5; cursor: default; }
+.tool-connection pre { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; margin: 0; }
+.tool-connection p { font-size: 13px; line-height: 1.7; margin: 0; }
+.tool-connection fieldset { display: grid; gap: 8px; border: 1px solid #aaa; border-radius: 6px; }
+.tool-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.remote-task-settings { margin-bottom: 20px; }

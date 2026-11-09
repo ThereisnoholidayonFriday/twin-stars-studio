@@ -1,3 +1,4 @@
+import RemoteTaskSettings from './RemoteTaskSettings';
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -245,7 +246,7 @@ export default function WeChatSettings({
       <div className="wx-intro">
         <div>
           <h2>微信 · Hermes Agent</h2>
-          <p>配置并检测 Hermes 微信通道。本页不提供微信控制 Twin Stars 本机任务的功能。</p>
+          <p>配置并检测 Hermes 微信通道，按项目授权本机任务操作。</p>
         </div>
         <a
           href="https://hermes-agent.nousresearch.com/docs/user-guide/messaging/weixin"
@@ -255,6 +256,7 @@ export default function WeChatSettings({
           接入文档 <ArrowUpRight size={12} />
         </a>
       </div>
+      <RemoteTaskSettings projects={state.projects} config={config} />
       <div className="wx-status" aria-label="Hermes连接状态">
         <div>
           <span>API 服务</span>

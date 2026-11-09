@@ -18,6 +18,8 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
   const runner = (runnerFactory || require('./skill-runner.cjs').createSkillRunner)({ profile, controller, materials, models, web, registry, lovart: trackedLovart, memory, notify });
   const deliveryPackages = require('./delivery-package.cjs').createDeliveryPackage(controller);
   const diagnostics = require('./capability-audit.cjs').createCapabilityAudit({ profile, registry, credentials });
+  const connectors = require('./connector-service.cjs').createConnectorService();
+  const remote = require('./remote-task-bridge.cjs').createRemoteTaskBridge(runner);
   const settingsPath = path.join(profile, 'assistant-settings.json'), chats = new Map();
   async function settings() { return read(settingsPath, { analysisModelId: '', visionModelId: '', imageModelId: '', webMode: 'auto' }); }
   async function chat(input) {
@@ -100,6 +102,12 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
   async function call(action, input = {}) {
     switch (action) {
       case 'settings.get': return settings();
+      case 'connectors.connect': return connectors.connect(input);
+      case 'connectors.execute': return connectors.execute(input);
+      case 'connectors.disconnect': return connectors.disconnect(input);
+      case 'remote.start': return remote.start(input);
+      case 'remote.stop': return remote.stop();
+      case 'remote.status': return remote.status();
       case 'settings.save': {
         const value = { analysisModelId: String(input.analysisModelId || ''), visionModelId: String(input.visionModelId || ''), imageModelId: String(input.imageModelId || ''), webMode: ['auto', 'on', 'off'].includes(input.webMode) ? input.webMode : 'auto' };
         await atomic(settingsPath, value); return value;
@@ -187,6 +195,6 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
       default: throw new Error('未注册的软件工具');
     }
   }
-  return { call, materials, runner, recover: () => runner.recover(), close: () => runner.close?.() || runner.shutdown() };
+  return { call, materials, runner, recover: () => runner.recover(), close: async () => { await remote.close(); await connectors.close(); return runner.close?.() || runner.shutdown(); } };
 }
 module.exports = { createStudioServices };

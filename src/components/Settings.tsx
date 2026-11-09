@@ -1,3 +1,4 @@
+import ConnectorSession from './ConnectorSession';
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
@@ -66,7 +67,7 @@ const sections = [
     id: "connectors",
     label: "工具与连接器",
     icon: Plug,
-    caption: "预留工具配置草稿",
+    caption: "连接服务、发现工具并确认调用",
   },
   {
     id: "remote",
@@ -480,7 +481,6 @@ export default function Settings({
         <p className="settings-nav-subtitle">让工作空间更合你意</p>
         <nav aria-label="设置导航">
           {sections
-            .filter((item) => item.id !== "connectors")
             .map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
@@ -806,8 +806,8 @@ export default function Settings({
             <>
               <div className="settings-section-heading">
                 <div>
-                  <h2>连接器配置草稿</h2>
-                  <p>预留功能：可保存配置，暂不连接或调用外部工具。已接通的模型服务请在“模型服务”中设置。</p>
+                  <h2>工具连接器</h2>
+                  <p>手动连接 MCP / HTTP API，发现工具后核对参数并执行。模型服务请在“模型服务”中设置。</p>
                 </div>
                 <button
                   className="primary settings-action"
@@ -856,7 +856,7 @@ export default function Settings({
                       </h3>
                       <p>
                         {connector.name.toLowerCase().includes("lovart")
-                          ? "预留接入 · 等待可验证的官方或自有服务配置"
+                          ? "填写可验证的官方或自有 MCP 服务地址"
                           : connector.name.toLowerCase().includes("liblib")
                             ? "API 适配入口 · 此处不代表官方 MCP"
                             : connector.name.includes("钉")
@@ -865,13 +865,14 @@ export default function Settings({
                                   connector.name
                                     .toLowerCase()
                                     .includes("wechat")
-                                ? "消息通道演示 · 普通微信与企业微信分别接入"
+                                ? "消息通道请前往微信连接设置，按项目授权本机任务"
                                 : connector.endpoint ||
                                   "添加 HTTP 地址或 stdio 命令配置"}
                       </p>
+                      {connector.type !== "Channel" ? <ConnectorSession connector={connector} /> : <button onClick={() => setSection("remote")}>前往微信连接设置</button>}
                     </div>
                     <div className="settings-connector-controls">
-                      <span className="settings-chip">草稿 · 未连接</span>
+
                       <button
                         className="icon-button"
                         aria-label={`配置 ${connector.name}`}
@@ -889,7 +890,7 @@ export default function Settings({
                   <h3>标准协议，自由扩展</h3>
                   <p>
                     MCP 支持 HTTP 地址与本机 stdio 命令配置；API
-                    连接器使用服务端适配器。当前配置可编辑保存，但不会启动命令、验证凭据或调用外部服务。
+                    连接器支持固定地址的 GET / POST JSON。保存配置后手动连接；每次工具执行都需要确认。令牌仅在本次连接期间保存在内存。
                   </p>
                 </div>
               </div>
@@ -1195,7 +1196,7 @@ export default function Settings({
       {connectorDraft && (
         <Modal
           title="配置工具连接器"
-          subtitle="保存接入参数，不建立真实连接。请勿在配置中填写密钥。"
+          subtitle="保存后点击连接。请勿在地址或命令中填写密钥，访问令牌使用连接面板专用输入框。"
           onClose={() => setConnectorDraft(null)}
         >
           <form className="settings-form" onSubmit={saveConnector}>
