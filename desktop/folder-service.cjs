@@ -4,7 +4,7 @@ const {
   parentPort,
   workerData,
 } = require("node:worker_threads");
-if (!isMainThread) {
+if (!isMainThread && workerData?.service === 'studio-folder-reader') {
   const reader = require("./folder-reader.cjs").createFolderReader(
     workerData.profile,
   );
@@ -14,12 +14,12 @@ if (!isMainThread) {
         throw new Error("不支持的资料操作");
       parentPort.postMessage({ id, value: await reader[method](...args) });
     } catch (error) {
-      parentPort.postMessage({ id, error: error.message });
+      parentPort.postMessage({ id, error: { message: error.message, code: error.code, category: error.category } });
     }
   });
 } else {
   function createFolderService(profile) {
-    const worker = new Worker(__filename, { workerData: { profile } }),
+    const worker = new Worker(__filename, { workerData: { service: 'studio-folder-reader', profile } }),
       pending = new Map();
     let count = 0,
       failure;
@@ -36,7 +36,7 @@ if (!isMainThread) {
       const job = pending.get(id);
       if (!job) return;
       pending.delete(id);
-      error ? job.reject(new Error(error)) : job.resolve(value);
+      error ? job.reject(typeof error === 'string' ? new Error(error) : Object.assign(new Error(error.message), error)) : job.resolve(value);
     });
     const call = (method, ...args) =>
       new Promise((resolve, reject) => {

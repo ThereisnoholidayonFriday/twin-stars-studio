@@ -10,6 +10,7 @@ import {
   saveSharedAssetVersion,
   reuseAssetFolder,
   unlinkAssetFolder,
+  updateAssetFolder,
 } from "./assetLibrary";
 import { changeProjectLifecycle } from "./lifecycle";
 import { recoverState } from "./utils";
@@ -41,7 +42,7 @@ function fixture() {
   };
 }
 describe("公共资产库", () => {
-  it("associates a folder with descendants once and imports only new active assets on refresh", () => {
+  it("pins a folder with descendants and imports new assets only after explicit update", () => {
     let state = fixture();
     const [source, target] = state.projects;
     state = {
@@ -79,6 +80,8 @@ describe("公共资产库", () => {
       { ...source.assets[0], id: "new", folderId: "child" },
     ]);
     state = reuseAssetFolder(state, "root", target.id);
+    expect(state.projects[1].assets).toHaveLength(target.assets.length + 2);
+    state = updateAssetFolder(state, 'root', target.id);
     expect(state.projects[1].assets).toHaveLength(target.assets.length + 3);
     const copies = state.projects[1].assets;
     state = unlinkAssetFolder(state, "root", target.id);

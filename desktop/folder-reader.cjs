@@ -59,7 +59,7 @@ function createFolderReader(profile) {
     const g = (await load()).find((g) => g.id === id);
     if (closed) throw new Error("资料后台已停止");
     if (!g || (scope && g.scope && g.scope !== scope))
-      throw new Error("此文件夹尚未关联，请重新选择文件夹。");
+      throw Object.assign(new Error("此文件夹尚未关联，请重新选择文件夹。"), { code: 'FOLDER_NOT_GRANTED', category: 'authorization' });
     return g;
   }
   async function grant(input, scope) {

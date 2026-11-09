@@ -35,6 +35,7 @@ export function assertEditorExportBudget(
   width: number,
   height: number,
   layers: EditorLayer[],
+  bounds?: Map<string, { width: number; height: number }>,
 ) {
   if (
     ![width, height].every(
@@ -43,7 +44,12 @@ export function assertEditorExportBudget(
   )
     throw new Error("画布尺寸无效或过大，无法导出源文件。");
   const rasterCount = layers.filter((layer) => layer.type !== "blank").length;
-  const estimate = width * height * 4 * (rasterCount + 4);
+  const layerPixels = bounds ? layers.filter(layer => layer.type !== 'blank').reduce((sum, layer) => {
+    const box = bounds.get(layer.id);
+    if (!box || ![box.width, box.height].every(value => Number.isInteger(value) && value > 0 && value <= 32768)) throw new Error('图层边界无效或过大，无法导出源文件。');
+    return sum + box.width * box.height;
+  }, 0) : width * height * rasterCount;
+  const estimate = (layerPixels * 2 + width * height * 4) * 4;
   if (estimate > 512 * 1024 * 1024)
     throw new Error(
       "当前图层导出预计需要超过 512 MB 像素缓冲，请减少图层或画布尺寸后导出。",
@@ -116,13 +122,14 @@ export function buildEditorPhotoshopDocument(
   layers: EditorLayer[],
   pixels: Map<string, PixelData>,
   composite: PixelData,
+  bounds?: Map<string, { left: number; top: number }>,
 ): Psd {
   const children: PhotoshopLayer[] = layers.map((layer) => {
     const item: PhotoshopLayer = {
       name: layer.name,
       hidden: !layer.visible || layer.type === "mask",
-      left: 0,
-      top: 0,
+      left: bounds?.get(layer.id)?.left ?? 0,
+      top: bounds?.get(layer.id)?.top ?? 0,
     };
     if (layer.type !== "blank") {
       const data = pixels.get(layer.id);

@@ -15,14 +15,14 @@ export function normalizeProject(project: Project): Project {
 export function canvasProject(project: Project, canvasId?: string): Project {
   const p = project.projectSchema === 2 && project.canvases?.length ? project : normalizeProject(project);
   const canvas = p.canvases!.find(c => c.id === (canvasId || p.activeCanvasId) && isActiveItem(c)) || p.canvases!.find(isActiveItem);
-  if (!canvas) return { ...p, nodes: [], edges: [], canvasChat: [], composerDraft: undefined, canvasDraft: undefined, activeCanvasId: undefined };
-  return attachProjectHistory({ ...p, nodes: canvas.nodes, edges: canvas.edges, viewport: canvas.viewport, canvasChat: canvas.canvasChat, composerDraft: canvas.composerDraft, canvasDraft: canvas.canvasDraft, activeCanvasId: canvas.id, activeConversationId: undefined }, p, 'canvas', canvas.id);
+  if (!canvas) return { ...p, nodes: [], edges: [], canvasChat: [], composerDraft: undefined, canvasDraft: undefined, canvasUndo: undefined, activeCanvasId: undefined };
+  return attachProjectHistory({ ...p, nodes: canvas.nodes, edges: canvas.edges, viewport: canvas.viewport, canvasChat: canvas.canvasChat, composerDraft: canvas.composerDraft, canvasDraft: canvas.canvasDraft, canvasUndo: canvas.canvasUndo, activeCanvasId: canvas.id, activeConversationId: undefined }, p, 'canvas', canvas.id);
 }
 export function patchCanvas(project: Project, canvasId: string, patch: Partial<Project>): Project {
   const p = normalizeProject(project);
   if (!p.canvases!.some(c => c.id === canvasId && isActiveItem(c))) return p;
-  const { nodes, edges, viewport, canvasChat, composerDraft, canvasDraft, ...shared } = patch;
-  const local = Object.fromEntries(Object.entries({ nodes, edges, viewport, canvasChat, composerDraft, canvasDraft }).filter(([,v]) => v !== undefined));
+  const { nodes, edges, viewport, canvasChat, composerDraft, canvasDraft, canvasUndo, ...shared } = patch;
+  const local = Object.fromEntries(Object.entries({ nodes, edges, viewport, canvasChat, composerDraft, canvasDraft, canvasUndo }).filter(([,v]) => v !== undefined));
   const canvases = p.canvases!.map(c => c.id === canvasId ? { ...c, ...local } : c);
   // Legacy readers continue to see the default canvas, never a child canvas's layout.
   const root = canvases[0];

@@ -103,7 +103,7 @@ export default function ProjectMembers({
       <button className="project-memory-button" title="自动保存整个项目的对话，查看和搜索全部原文" onClick={()=>setMemoryOpen(true)}>项目记忆 · {projectMemory(project).enabled ? `${projectConversation(project,true).length} 条` : '已暂停引用'}</button>
       {memoryOpen && <ProjectMemoryDialog project={project} onChange={onChange} onClose={()=>setMemoryOpen(false)}/>}
       {isChildConversation(project) ? null : project.kind === 'chat' ? <button className="project-coordinator-chip" onClick={async () => { if (await confirm({ title: '升级为方案决策？', description: '保留对话、资料和画布，启用 Twin Stars 完整流程。', confirmLabel: '升级为方案决策' })) onChange({ kind: 'decision', category: 'set', skillBinding: { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' } }); }}>升级为方案决策</button> : project.kind === 'canvas' ? null : <ProjectCoordinator project={project} models={models} onChange={onChange} disabled={otherBusy} onBusyChange={setCoordinatorBusy} workspace={coordinatorWorkspace} />}
-      {project.kind !== 'decision' && <ProjectResourcesButton project={project} onChange={onChange}/>}
+      {project.kind !== 'decision' && <ProjectResourcesButton project={project} onChange={onChange} openMaterials={!!project.activeConversationId}/>}
       {ids.map((id) => (
         <span className="project-member" key={id}>
           {models.find((m) => m.id === id)?.name || "已移除的成员"}

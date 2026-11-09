@@ -1,0 +1,33 @@
+无限画布项目素材入口——最终增量交接（2026-11-09，Asia/Shanghai）
+
+交接入口
+最新增量 manifest：build-cache/canvas-materials-handoff-20261109/manifest.json。
+该 manifest 的 effectiveFiles 是上一轮架构修复文件与本次增量的合并清单，使用当前哈希；同路径的旧哈希被明确替代。source-inventory-final.json 记录完整 Git 可见工作区文件哈希，包含既有未提交改动，仅作为验证基线，不代表本轮全部修改。
+上一轮 docs/architecture-audit-2026-11-09.txt、build-cache/architecture-audit-20261109/manifest.json、before 和 handoff 原样保留。旧 manifest 仅描述按钮加入前的状态，不能单独用于最新交付。
+
+本次功能增量（已完成，当前交接验证未新增功能）
+1. 无限画布右上角、搜索按钮左侧新增“项目素材”按钮，打开既有共享素材面板。
+2. 复用图片/文档切换、按名称/来源/正文搜索及多选；提交动作明确显示“添加到当前画布”。搜索逻辑是既有能力，不重复计为新实现。
+3. 所选图片复用项目资产 ID 和 URL，不复制资产；有正文的文档作为文本节点添加。只写入当前画布，不影响同项目其他画布。
+4. 一次批量添加记录一个撤销步骤，支持整批撤销和重做，并定位新增节点。
+5. 保留关联文件夹入口；修复深色画布中素材面板按钮、文档标题、卡片、预览及提示区域的文字对比度。聊天页默认提交文案保持不变。
+功能/验证文件仅四项：src/components/Canvas.tsx、src/components/ProjectMaterials.tsx、src/components/ProjectMaterials.css、scripts/canvas-materials-smoke.cjs。
+前两项增量以旧 handoff 为基线；CSS 未在上一轮架构修复中修改，使用最初 before 中该文件为基线；smoke 脚本是新增文件。增量 patch 不包含此前已有功能修改。
+
+最终验证
+完整测试：pnpm test，144 个文件、1,076 项全部通过，日志 full-tests-retry.log。
+首次全量运行：1,075 通过、1 失败；tests/projectResources.test.mjs 的“skips symlink escapes and shows unsupported-file failures without inventing content”在 afterEach 清理钩子超过 10 秒。日志 full-tests.log 完整保留。未修改源码、测试或超时时限；停止与构建并行后，按相同 pnpm test 命令完整重跑通过。该清理超时原因未被证实已修复，仍是间歇性测试风险。
+定向回归：projectMaterials、projectCanvases、canvasGraph、canvasRendering 四个文件的 29 项通过，记录来自按钮实现后的定向运行；这些属于 1,076 项的子集，不能相加。
+Electron 隔离界面：最终源码再次通过 5 项检查——按钮位于搜索左侧、提交文案正确、多选只写当前子画布且保留资产引用、整批撤销、整批重做。使用合成图片和文档、隐藏窗口和隔离 profile，不接入真实项目或付费 API。
+深色入口及面板已查看截图确认。搜索复用既有代码；上述 5 项没有独立的搜索输入断言，不宣称新增了该自动化覆盖。
+生产构建：pnpm build（tsc -b + vite build）通过；仍有既有超过 500 kB chunk 提示。
+git diff --check 通过。两次测试间及交接前源文件哈希未变化；交接新增文件为本报告，验证脚本和证据文件另记。
+
+证据与交接使用
+build-cache/canvas-materials-handoff-20261109 下保留全量测试两次日志、build.log、diff-check.log、targeted-tests.log、ui.log、ui/report.json 和三张界面截图。
+handoff/ 提供本次四个文件及本报告的最终副本；delta.patch 只记录相对上一轮交接的功能增量。
+后续合并应同时使用旧 manifest 与本增量 manifest，或直接使用 effectiveFiles；不要用旧 Canvas.tsx / ProjectMaterials.tsx 哈希验证新代码，也不要把整个脏工作区差异归入本次按钮改动。
+
+未完成边界与状态
+当前版本仍为 0.1.59；没有版本提升、Git 提交、安装、覆盖应用、推送或发布；未联系“版本更新”。已安装 app.asar SHA-256 复核仍为 9a57ea36d61bcb882392fb6cac25e30d5dda466f5bb1fa4324a84060884d6460。
+未验证真实付费生成、外部 Lovart 端到端、Photoshop 实机重开编辑、独立安装包升级/回滚；金额硬上限仍未实现。上一轮报告中的这些边界不因本次入口验证而改变。

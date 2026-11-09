@@ -276,8 +276,8 @@ if (process.argv.includes("--studio-smoke")) {
           outside.ok === false;
       } catch {}
       try {
-        const waitFor = async (selector) => {
-          const until = Date.now() + 6000;
+        const waitFor = async (selector, timeout = 6000) => {
+          const until = Date.now() + timeout;
           while (Date.now() < until) {
             const element = document.querySelector(selector);
             if (element) return element;
@@ -306,9 +306,13 @@ if (process.argv.includes("--studio-smoke")) {
         // from the management entry. Images are never auto-selected.
         (await waitFor('.project-materials-toolbar button[aria-label="关联文件夹"]')).click();
         await waitFor('.project-materials-meta details');
-        const readyUntil = Date.now() + 10000;
-        while (document.querySelector('[aria-label="关闭项目素材"]')?.disabled && Date.now() < readyUntil) await new Promise(resolve => setTimeout(resolve, 50));
-        document.querySelector('[aria-label="关闭项目素材"]').click();
+        // The materials browser now has an explicit return action. Its button
+        // stays available during import, so wait for the import control first.
+        await waitFor('.project-materials-toolbar button[aria-label="关联文件夹"]:not(:disabled)', 10000);
+        (await waitFor('.project-materials-dialog button[aria-label="返回项目"]')).click();
+        const closedUntil = Date.now() + 6000;
+        while (document.querySelector('.project-materials-dialog') && Date.now() < closedUntil) await new Promise(resolve => setTimeout(resolve, 50));
+        if (document.querySelector('.project-materials-dialog')) throw new Error('UI fixture: 返回项目 did not close the materials browser');
         (await waitFor(".project-members .project-resources-button")).click();
         await waitFor(".resource-folder");
         folderLinkUiPassed =
@@ -317,8 +321,8 @@ if (process.argv.includes("--studio-smoke")) {
           document
             .querySelector(".resource-folder")
             .textContent.includes("material-fixture");
-        document.querySelector('[aria-label="关闭项目资料"]').click();
-        document.querySelector(".wb-attachment-menu > summary").click();
+        (await waitFor('[aria-label="关闭项目资料"]')).click();
+        (await waitFor(".wb-attachment-menu > summary")).click();
         [...document.querySelectorAll(".wb-attachment-options button")]
           .find((button) => button.textContent.trim() === "导入资料")
           .click();

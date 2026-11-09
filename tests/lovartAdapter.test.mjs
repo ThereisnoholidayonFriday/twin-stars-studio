@@ -1,5 +1,17 @@
 import { it, expect } from 'vitest';
 import { normalizeLovartResult } from '../desktop/lovart-adapter.cjs';
+import { createLovartAdapter } from '../desktop/lovart-adapter.cjs';
+import fs from 'node:fs/promises';import path from 'node:path';import os from 'node:os';
+it('can cancel its own run before connection without claiming remote cancellation',async()=>{
+  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'lovart-abort-'));
+  try{
+    await fs.writeFile(path.join(directory,'lovart-connection.json'),JSON.stringify({endpoint:'https://offline.invalid',toolName:'image',fields:{prompt:'prompt',image:'image'}}));
+    const adapter=createLovartAdapter(directory,{list:async()=>[]});
+    const pending=adapter.generate({}, {runId:'run-one'}).catch(error=>error);
+    adapter.abortRun('run-one');
+    expect((await pending).name).toBe('AbortError');
+  }finally{await fs.rm(directory,{recursive:true,force:true});}
+});
 it('records actual mapped Lovart result metadata without inventing completed status or model', () => {
   const pending = normalizeLovartResult({ structuredContent: { task_id: 'actual-123', status: 'pending' } }, {});
   expect(pending.taskId).toBe('actual-123'); expect(pending.images).toEqual([]); expect(pending.lovartResult.model).toBeUndefined();

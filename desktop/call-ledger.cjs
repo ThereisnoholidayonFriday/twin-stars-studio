@@ -8,6 +8,10 @@ function normalizedUsage(raw) {
   const usage = Object.fromEntries(Object.entries(values).filter(([, v]) => Number.isSafeInteger(v) && v >= 0));
   return Object.keys(usage).length ? usage : null;
 }
+function normalizedCost(raw) {
+  return raw && typeof raw.amount === 'number' && Number.isFinite(raw.amount) && raw.amount >= 0 && /^[A-Z]{3}$/.test(raw.currency || '') && raw.source === 'provider'
+    ? { amount: raw.amount, currency: raw.currency, source: 'provider' } : null;
+}
 function createCallLedger(profile) {
   const directory = path.join(profile, 'call-ledger'), active = new Map(), claims = new Set();
   async function run(config, action, trace = {}, invoke, onProgress) {
@@ -45,11 +49,13 @@ function createCallLedger(profile) {
         });
         writes.catch(() => {}); // surface durable-write failures after transport settles
       });
-      await writes;
       if (result?.taskId) row.taskId = String(result.taskId);
       if (attemptId) await atomic(path.join(root, 'provider', attemptId + '.json'), result);
+      if (root && action === 'chat' && result?.ok && typeof result.text === 'string') await atomic(path.join(root, 'text-results', callId + '-part.json'), { requestId: callId, text: result.text, outputTruncated: !!result.outputTruncated });
+      await writes;
       row.status = result?.ok === false ? 'uncertain' : 'completed';
       row.usage = normalizedUsage(result?.usage);
+      row.cost = normalizedCost(result?.cost);
       return result;
     } catch (error) {
       await writes.catch(() => {});
@@ -73,8 +79,15 @@ function createCallLedger(profile) {
       } catch { issues.push(name); }
     }
     rows.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-    return { total: rows.length, active: rows.filter(r => r.status === 'requesting').length, uncertain: rows.filter(r => r.status === 'uncertain').length, images: rows.filter(r => r.action === 'image').length, queries: rows.filter(r => r.action === 'query').length, tokens: rows.reduce((n, r) => n + (r.usage?.totalTokens || 0), 0), missingUsage: rows.filter(r => r.action !== 'connection' && !r.usage).length, cost: null, rows: rows.slice(0, 100), issues };
+    const knownCosts = {};
+    for (const row of rows) { const cost = normalizedCost(row.cost); if (cost) knownCosts[cost.currency] = (knownCosts[cost.currency] || 0) + cost.amount; }
+    return { total: rows.length, active: rows.filter(r => r.status === 'requesting').length, uncertain: rows.filter(r => r.status === 'uncertain').length, images: rows.filter(r => r.action === 'image').length, queries: rows.filter(r => r.action === 'query').length, tokens: rows.reduce((n, r) => n + (r.usage?.totalTokens || 0), 0), missingUsage: rows.filter(r => r.action !== 'connection' && !r.usage).length, cost: null, knownCosts, missingCost: rows.filter(row => row.action !== 'connection' && !normalizedCost(row.cost)).length, rows: rows.slice(0, 100), issues };
   }
-  return { run, list, hasActiveRun: runId => [...active.values()].some(row => row.runId === runId) };
+  async function completeText(trace, text) {
+    if (!trace?.runId || !trace.callId) return;
+    if (typeof text !== 'string' || !text.trim()) throw new Error('文字结果为空，不能记为已完成');
+    await atomic(path.join(profile, 'skill-runs', id(trace.runId), 'text-results', id(trace.callId) + '.json'), { requestId: trace.callId, complete: true, text, completedAt: new Date().toISOString() });
+  }
+  return { run, list, completeText, hasActiveRun: runId => [...active.values()].some(row => row.runId === runId) };
 }
-module.exports = { createCallLedger, normalizedUsage };
+module.exports = { createCallLedger, normalizedUsage, normalizedCost };

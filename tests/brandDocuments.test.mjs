@@ -15,11 +15,12 @@ it("parses actual uploaded PPTX text, including the last slide, and reports prev
   const result = await readBrandDocument({
     name: "Brand.pptx",
     sourceData: Buffer.from(source).toString("base64"),
-  }, (bytes, name) => parseMaterial(bytes, name, { renderOffice: false }));
+  }, (bytes, name, options) => parseMaterial(bytes, name, { ...options, renderOffice: false }));
   expect(result.content).toContain("24pt");
   expect(result.content).toContain("#123456");
   expect(result.content).toContain("幻灯片 2");
   expect(Array.isArray(result.warnings)).toBe(true);
+  expect(result.locations.some(location => location.label === '幻灯片 2')).toBe(true);
 });
 it("accepts uploaded bytes only and rejects unsupported, empty or invalid payloads", async () => {
   const parse = vi.fn();
@@ -56,6 +57,7 @@ it("returns PDF pages and warnings from the native reader without inventing cont
   );
   expect(parse).toHaveBeenCalledWith(Buffer.from("%PDF-fixture"), "Brand.pdf", {
     renderOffice: true,
+    fullText: true,
   });
   expect(result.content).toContain("留白 12px");
   expect(result.images).toEqual([

@@ -1,6 +1,8 @@
 import { isInlineParts } from './inlineContent';
 import { resolveAutoImageSize, type ImageResolution } from './imageSizing';
 import { validProjectMemory } from "./projectMemory";
+import { portableBrandSummary, validBrandRule } from "./brandProvenance";
+import { validAssetFolderReferences } from './assetFolderVersions';
 import type { Asset, DocumentAsset, Project, StudioState } from "./types";
 export const uid = (prefix = "id") => `${prefix}-${crypto.randomUUID()}`;
 export const now = () => new Date().toISOString();
@@ -118,11 +120,13 @@ export function createProjectExport(project: Project) {
       linkedFolder: undefined,
       linkedFolders: undefined,
       linkedAssetFolderIds: undefined,
+      assetFolderReferences: undefined,
       folderMemories: undefined,
       documents,
       ...(brandDocuments ? { brandDocuments } : {}),
       ...(brandFontDocuments ? { brandFontDocuments } : {}),
       ...(brandLogoDocuments ? { brandLogoDocuments } : {}),
+      brandSummary: portableBrandSummary(project.brandSummary),
       ...(researchDocuments ? { researchDocuments } : {}),
     },
     ...(unavailableAttachments.length
@@ -255,6 +259,22 @@ export function validateImportedProject(data: unknown): Project {
     if (!record(summary) || !str(summary.modelId, 200) || !str(summary.generatedAt, 100) || !Number.isFinite(Date.parse(summary.generatedAt)) ||
       !Array.isArray(summary.sourceDocumentIds) || summary.sourceDocumentIds.length > 10000 || summary.sourceDocumentIds.some(id => !str(id, 200)) ||
       !Array.isArray(summary.warnings) || summary.warnings.length > 10000 || summary.warnings.some(warning => !str(warning, 32000))) fail();
+    if (summary.sourceVersions !== undefined && (!record(summary.sourceVersions) || Object.keys(summary.sourceVersions).length > 10000 || Object.entries(summary.sourceVersions).some(([id, version]) => !str(id, 200) || !str(version, 200000)))) fail();
+    if (summary.rules !== undefined && (!Array.isArray(summary.rules) || summary.rules.length > 10000 || !summary.rules.every(validBrandRule))) fail();
+    if (summary.sectionSources !== undefined) {
+      if (!record(summary.sectionSources) || Object.keys(summary.sectionSources).some(key => !["layout", "colors"].includes(key))) fail();
+      for (const source of Object.values(summary.sectionSources)) {
+        if (!record(source) || !str(source.modelId, 200) || !str(source.generatedAt, 100) || !Number.isFinite(Date.parse(source.generatedAt)) ||
+          !Array.isArray(source.sourceDocumentIds) || source.sourceDocumentIds.length > 10000 || source.sourceDocumentIds.some(id => !str(id, 200)) ||
+          (source.sourceVersions !== undefined && (!record(source.sourceVersions) || Object.keys(source.sourceVersions).length > 10000 || Object.entries(source.sourceVersions).some(([id, version]) => !str(id, 200) || !str(version, 200000))))) fail();
+      }
+    }
+  }
+  if (p.brandProfileVersion !== undefined && (!Number.isSafeInteger(p.brandProfileVersion) || p.brandProfileVersion < 1)) fail();
+  if (p.brandRuleRevisions !== undefined) {
+    if (!record(p.brandRuleRevisions) || Object.keys(p.brandRuleRevisions).some(key => !["layout", "colors"].includes(key))) fail();
+    for (const revision of Object.values(p.brandRuleRevisions))
+      if (!record(revision) || !str(revision.text) || !str(revision.updatedAt, 100) || !Number.isFinite(Date.parse(revision.updatedAt))) fail();
   }
   for (const key of [
     "mobile",
@@ -402,6 +422,12 @@ export function validateImportedProject(data: unknown): Project {
   const nodeIds = new Set(p.nodes.map((n) => n.id));
   if (p.memory !== undefined && !validProjectMemory(p.memory)) fail();
   if (p.composerDraft !== undefined && !isInlineParts(p.composerDraft)) fail();
+  if (p.composerSession !== undefined) {
+    const session = p.composerSession;
+    const ids = (value: unknown) => Array.isArray(value) && value.length <= 10000 && value.every(id => str(id, 200));
+    if (!record(session) || !ids(session.documentIds) || session.editingMessageId !== null && !str(session.editingMessageId, 200)) fail();
+    if (session.beforeEdit !== null && (!record(session.beforeEdit) || !str(session.beforeEdit.text) || !ids(session.beforeEdit.images) || !ids(session.beforeEdit.documents))) fail();
+  }
   if (p.canvasChat !== undefined) {
     if (!Array.isArray(p.canvasChat) || p.canvasChat.length > 10000) fail();
     uniqueIds(p.canvasChat);
@@ -550,6 +576,9 @@ export function validateImportedProject(data: unknown): Project {
       (msg.assetIds !== undefined &&
         (!Array.isArray(msg.assetIds) ||
           msg.assetIds.some((id) => !str(id, 200)))) ||
+      (msg.documentIds !== undefined &&
+        (!Array.isArray(msg.documentIds) || msg.documentIds.length > 10000 ||
+          msg.documentIds.some((id) => !str(id, 200)))) ||
       (msg.action !== undefined && !oneOf(msg.action, ["chat", "image"]))
     )
       fail();
@@ -600,7 +629,7 @@ export function validateImportedProject(data: unknown): Project {
     for (const chat of p.conversations) {
       if (!str(chat.name, 120) || !chat.name.trim() || chat.id === `${p.id}-chat` || (chat.archivedAt !== undefined && !str(chat.archivedAt, 100))) fail();
       for (const key of ['archivedAt', 'deletedAt', 'pinnedAt', 'purgedAt'] as const) if (chat[key] !== undefined && (!str(chat[key], 100) || !Number.isFinite(Date.parse(chat[key]!)))) fail();
-      validateImportedProject({format:'twin-stars-project',version:1,project:{...p,canvases:undefined,conversations:undefined,activeConversationId:undefined,messages:chat.messages,composerDraft:chat.composerDraft}});
+      validateImportedProject({format:'twin-stars-project',version:1,project:{...p,canvases:undefined,conversations:undefined,activeConversationId:undefined,messages:chat.messages,composerDraft:chat.composerDraft,composerSession:chat.composerSession}});
     }
   }
   if (p.rootConversationState !== undefined) {
@@ -644,13 +673,17 @@ export function validateImportedProject(data: unknown): Project {
     ...p,
     // Library source identities are local to the originating installation.
     assets: p.assets.map(({ sharedAssetId: _sharedAssetId, ...asset }) => asset),
+    canvasUndo: undefined,
+    canvases: p.canvases?.map(canvas => ({ ...canvas, canvasUndo: undefined })),
     linkedFolder: undefined,
     linkedFolders: undefined,
     linkedAssetFolderIds: undefined,
+    assetFolderReferences: undefined,
     folderMemories: undefined,
     id: uid("project"),
     activeConversationId: p.conversations?.some(c=>c.id===p.activeConversationId) ? p.activeConversationId : undefined,
     brandProfileId: undefined,
+    brandSummary: portableBrandSummary(p.brandSummary),
     archivedAt: undefined,
     deletedAt: undefined,
     autoRunPaused: true,
@@ -672,6 +705,7 @@ export function recoverState(state: StudioState): StudioState {
     ...state,
     projects: state.projects.map((p) => ({
       ...p,
+      assetFolderReferences: validAssetFolderReferences(p.assetFolderReferences),
       conversations: p.conversations?.map(chat => ({...chat,messages:chat.messages.map(message => message.delivery === 'pending' ? {...message,delivery:'failed' as const,errorDetail:'软件已重启，上次请求已中断。'} : message)})),
       messages: p.messages.map((message) =>
         message.delivery === "pending"

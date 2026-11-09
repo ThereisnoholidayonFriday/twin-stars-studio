@@ -1,6 +1,7 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import LocalFiles from './LocalFiles';
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Check, Download, FileText, FolderPlus, Grid2X2, ImagePlus, Pencil, Search, X } from 'lucide-react';
+import { ArrowLeft, Check, Download, FileText, FolderPlus, Grid2X2, ImagePlus, Pencil, Search } from 'lucide-react';
 import type { Asset, DocumentAsset, Project } from '../types';
 import { activeAssets } from '../lifecycle';
 import { projectFolders, linkedFolderPatch } from '../projectResources';
@@ -11,6 +12,11 @@ import { saveOriginalImage } from '../imageDownloads';
 import { useImageThumbnail } from './useImageThumbnail';
 import { searchMaterials } from '../materialSearch';
 import './ProjectMaterials.css';
+import { initialState } from '../data';
+import AssetExportStatus, { useAssetExport } from './AssetExportStatus';
+
+type MaterialsView = { tab: 'images' | 'documents'; query: string; page: number; images: string[]; documents: string[]; scroll: number };
+const viewStates = new Map<string, MaterialsView>();
 
 const PAGE_SIZE = 60;
 function MaterialThumbnail({ asset }: { asset: Asset }) {
@@ -18,16 +24,24 @@ function MaterialThumbnail({ asset }: { asset: Asset }) {
   return thumbnail ? <img src={thumbnail} alt={asset.name} loading="lazy" decoding="async" /> : <span className="project-materials-thumbnail-placeholder" aria-hidden="true" />;
 }
 
-export default function ProjectMaterials({ project, getProject, onChange, onClose, onReference, onCanvas, onEdit, onManageFolders, busy = false }: {
+export default function ProjectMaterials({ project, getProject, onChange, onClose, onReference, onCanvas, onEdit, onManageFolders, onCollect, onImported, onNotify, referenceLabel = '用于本轮对话', busy = false }: {
   project: Project; getProject: () => Project; onChange: (patch: Partial<Project>) => void;
   onClose: () => void; onReference: (images: Asset[], documents: DocumentAsset[]) => void;
   onCanvas: (asset: Asset) => void; onEdit: (asset: Asset) => void; onManageFolders: () => void; busy?: boolean;
+  onImported?: (added: DocumentAsset[], files: File[]) => void | Promise<void>;
+  onNotify?: (message: string) => void;
+  referenceLabel?: string;
+  onCollect?: (assets: Asset[]) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null), alive = useRef(true), importing = useRef(false), initial = useRef(false);
   const pendingFolders = useRef(new Set<string>()), refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [tab, setTab] = useState<'images' | 'documents'>('images');
-  const [query, setQuery] = useState(''), [page, setPage] = useState(0);
-  const [selectedImages, setSelectedImages] = useState<string[]>([]), [selectedDocuments, setSelectedDocuments] = useState<string[]>([]);
+  const remembered = useRef(viewStates.get(project.id));
+  const [tab, setTab] = useState<'images' | 'documents'>(remembered.current?.tab || 'images');
+  const [query, setQuery] = useState(remembered.current?.query || ''), [page, setPage] = useState(remembered.current?.page || 0);
+  const [selectedImages, setSelectedImages] = useState<string[]>(remembered.current?.images || []), [selectedDocuments, setSelectedDocuments] = useState<string[]>(remembered.current?.documents || []);
+  const contentRef = useRef<HTMLDivElement>(null), scrollPosition = useRef(remembered.current?.scroll || 0);
+  const exportContext = useMemo(() => initialState(), []);
+  const exportTask = useAssetExport(exportContext);
   const [preview, setPreview] = useState<Asset | DocumentAsset>();
   const [loading, setLoading] = useState(false), [progress, setProgress] = useState(''), [error, setError] = useState('');
   const [saving, setSaving] = useState(false), [warnings, setWarnings] = useState<string[]>([]);
@@ -50,8 +64,14 @@ export default function ProjectMaterials({ project, getProject, onChange, onClos
   const count = tab === 'images' ? shownImages.length : shownDocuments.length;
   const currentPage = Math.min(page, Math.max(0, Math.ceil(count / PAGE_SIZE) - 1));
   const chosenImages = images.filter(item => selectedImages.includes(item.id));
-  const chosenDocuments = documents.filter(item => selectedDocuments.includes(item.id) && item.content?.trim());
+  const chosenDocuments = documents.filter(item => selectedDocuments.includes(item.id));
+  const referenceDocuments = chosenDocuments.filter(item => item.content?.trim());
   const selectionCount = chosenImages.length + chosenDocuments.length;
+  useEffect(() => {
+    viewStates.set(project.id, { tab, query, page, images: selectedImages, documents: selectedDocuments, scroll: scrollPosition.current });
+    if (viewStates.size > 30) viewStates.delete(viewStates.keys().next().value!);
+  }, [project.id, tab, query, page, selectedImages, selectedDocuments]);
+  useLayoutEffect(() => { if (!preview && contentRef.current) contentRef.current.scrollTop = scrollPosition.current; }, [preview]);
   const toggle = (id: string, kind: 'images' | 'documents') => {
     (kind === 'images' ? setSelectedImages : setSelectedDocuments)(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
   };
@@ -109,19 +129,21 @@ export default function ProjectMaterials({ project, getProject, onChange, onClos
     }
     return () => { alive.current = false; unsubscribe?.(); if (refreshTimer.current) clearTimeout(refreshTimer.current); pendingFolders.current.clear(); };
   }, []);
-  useEffect(() => { setPage(0); }, [query, tab]);
+  const firstFilter = useRef(true);
+  useEffect(() => { if (firstFilter.current) { firstFilter.current = false; return; } setPage(0); scrollPosition.current = 0; if (contentRef.current) contentRef.current.scrollTop = 0; }, [query, tab]);
   return createPortal(<dialog ref={dialog} className="project-materials-dialog" aria-label="项目素材" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }} onKeyDown={event => event.stopPropagation()}>
     <header className="project-materials-header">
       <div><h2>项目素材</h2><p>选择已有图片和资料，直接引用、编辑或打开画布。</p></div>
-      <button type="button" aria-label="关闭项目素材" onClick={onClose}><X size={20} /></button>
+      <button type="button" aria-label="返回项目" onClick={onClose}><ArrowLeft size={16} />返回项目</button>
     </header>
     {preview ? <>
       <div className="project-materials-preview-heading"><button type="button" onClick={() => setPreview(undefined)}><ArrowLeft size={16} />返回素材</button><strong>{preview.name}</strong></div>
       <div className="project-materials-preview">{'url' in preview ? <img src={preview.url} alt={preview.name} /> : <pre>{preview.content?.trim() || '此文件没有可预览的正文；原文件已保留，可下载使用。'}</pre>}</div>
-      <details className="project-materials-source"><summary>来源与文件信息</summary><p>{materialSource(preview)}</p>{'url' in preview && <p>{materialImageKind(preview)} · {preview.width} × {preview.height} · 版本 {preview.version}</p>}</details>
+      <details className="project-materials-source" open><summary>来源、版本与引用</summary><p>{materialSource(preview)}</p>{'url' in preview && <><p>{materialImageKind(preview)} · {preview.width} × {preview.height} · 版本 {preview.version}</p><p>当前项目：{project.name}{preview.sharedAssetId ? ' · 来自公共资产库的独立副本' : ''}</p>{project.assetFolderReferences?.filter(ref => ref.members.some(member => member.projectAssetId === preview.id)).map(ref => <p key={ref.id}>固定文件夹版本：{ref.folderName} · {new Date(ref.createdAt).toLocaleString()}</p>)}</>}</details>
       <footer className="project-materials-footer">
         <button type="button" disabled={saving} onClick={() => void download(preview)}><Download size={16} />保存原文件</button>
-        {'url' in preview ? <><button type="button" disabled={busy} onClick={() => { onEdit(preview); onClose(); }}><Pencil size={16} />编辑</button><button type="button" disabled={busy} onClick={() => { onCanvas(preview); onClose(); }}><Grid2X2 size={16} />在画布打开</button><button type="button" className="material-primary" disabled={busy} onClick={() => { onReference([preview], []); onClose(); }}><ImagePlus size={16} />用于本轮对话</button></> : <button type="button" className="material-primary" disabled={busy || !preview.content?.trim()} onClick={() => { onReference([], [preview]); onClose(); }}><FileText size={16} />用于本轮对话</button>}
+        {'url' in preview && onCollect && <button type="button" disabled={busy} onClick={() => onCollect([preview])}>收藏到公共资产库</button>}
+        {'url' in preview ? <><button type="button" disabled={busy} onClick={() => { onEdit(preview); onClose(); }}><Pencil size={16} />编辑</button><button type="button" disabled={busy} onClick={() => { onCanvas(preview); onClose(); }}><Grid2X2 size={16} />在画布打开</button><button type="button" className="material-primary" disabled={busy} onClick={() => { onReference([preview], []); onClose(); }}><ImagePlus size={16} />{referenceLabel}</button></> : <button type="button" className="material-primary" disabled={busy || !preview.content?.trim()} onClick={() => { onReference([], [preview]); onClose(); }}><FileText size={16} />{referenceLabel}</button>}
       </footer>
     </> : <>
       <div className="project-materials-toolbar">
@@ -129,20 +151,22 @@ export default function ProjectMaterials({ project, getProject, onChange, onClos
         <label className="project-materials-search"><Search size={16} /><input aria-label="搜索项目素材" placeholder="搜索名称、来源或文档正文" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <button type="button" aria-label="关联文件夹" disabled={loading || busy} onClick={() => void linkFolder()}><FolderPlus size={16} />关联文件夹</button>
       </div>
-      <div className="project-materials-content" aria-busy={searching}>
+      <details><summary>导入副本与来源备注</summary><p>关联文件夹允许本项目读取原目录；导入会保存独立副本；来源备注仅供记录，不授予目录访问权限。</p><LocalFiles documents={project.documents} sourcePath={project.localSourcePath} scopeKey={project.id + ":brief"} onPathChange={localSourcePath => onChange({ localSourcePath })} onDocumentsChange={documents => onChange({ documents })} onImported={onImported} onNotify={onNotify || setProgress} title="已导入的需求文件" description="选择文件或文件夹，复制资料到当前项目；更新原文件后需重新导入。" compact /></details>
+      <div className="project-materials-content" ref={contentRef} onScroll={event => { scrollPosition.current = event.currentTarget.scrollTop; const saved = viewStates.get(project.id); if (saved) saved.scroll = scrollPosition.current; }} aria-busy={searching}>
         {tab === 'images' ? <div className="project-materials-grid">{shownImages.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(asset => <article key={asset.id}>
           <button type="button" className="project-materials-thumbnail" aria-label={`预览${asset.name}`} onClick={() => setPreview(asset)}><MaterialThumbnail asset={asset} /></button>
           <label className="project-materials-select"><input type="checkbox" aria-label={`选择${asset.name}`} checked={selectedImages.includes(asset.id)} onChange={() => toggle(asset.id, 'images')} /><span title={asset.name}>{asset.name}</span>{selectedImages.includes(asset.id) && <Check size={14} />}</label>
           <small title={materialSource(asset)}>{materialImageKind(asset)} · {asset.folderSource?.folderName || '当前项目'}</small>
           <div className="project-materials-item-actions"><button type="button" disabled={busy} onClick={() => { onReference([asset], []); onClose(); }}>引用</button><button type="button" disabled={busy} onClick={() => { onEdit(asset); onClose(); }}>编辑</button><button type="button" disabled={busy} onClick={() => { onCanvas(asset); onClose(); }}>画布</button></div>
-        </article>)}</div> : <div className="project-materials-documents">{shownDocuments.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(item => <article key={item.id}><input type="checkbox" aria-label={`选择${item.name}`} disabled={!item.content?.trim()} checked={selectedDocuments.includes(item.id)} onChange={() => toggle(item.id, 'documents')} /><FileText size={22} /><button type="button" className="project-materials-document-title" onClick={() => setPreview(item)}><strong>{item.name}</strong><small>{materialSource(item)}</small></button><button type="button" onClick={() => setPreview(item)}>预览</button><button type="button" disabled={saving || !item.storageKey} onClick={() => void download(item)} aria-label={`保存${item.name}原文件`}><Download size={16} /></button></article>)}</div>}
+        </article>)}</div> : <div className="project-materials-documents">{shownDocuments.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(item => <article key={item.id}><input type="checkbox" aria-label={`选择${item.name}`} checked={selectedDocuments.includes(item.id)} onChange={() => toggle(item.id, 'documents')} /><FileText size={22} /><button type="button" className="project-materials-document-title" onClick={() => setPreview(item)}><strong>{item.name}</strong><small>{materialSource(item)}</small></button><button type="button" onClick={() => setPreview(item)}>预览</button><button type="button" disabled={saving || !item.storageKey} onClick={() => void download(item)} aria-label={`保存${item.name}原文件`}><Download size={16} /></button></article>)}</div>}
         {!count && <p className="project-materials-empty">{searching ? '正在搜索资料…' : query ? '没有找到匹配的素材。' : loading ? '正在载入关联资料…' : '关联文件夹或上传资料后，可在这里浏览和选用。'}</p>}
       </div>
       <div className="project-materials-meta"><span>{count ? `${currentPage * PAGE_SIZE + 1}–${Math.min((currentPage + 1) * PAGE_SIZE, count)} / ${count}` : '0 项'}</span>{count > PAGE_SIZE && <div><button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><button type="button" disabled={(currentPage + 1) * PAGE_SIZE >= count} onClick={() => setPage(currentPage + 1)}>下一页</button></div>}
         {!!folders.length && <details><summary>关联资料 · {folders.length} 个文件夹</summary><div>{folders.map(folder => <p key={folder.id} title={folder.path}>{folder.name}</p>)}<button type="button" disabled={loading || busy} onClick={() => void synchronize()}>更新资料</button><button type="button" disabled={loading} onClick={onManageFolders}>管理关联</button></div></details>}
       </div>
-      <footer className="project-materials-footer"><span>已选 {chosenImages.length} 张图片、{chosenDocuments.length} 份文档</span><button type="button" disabled={!selectionCount} onClick={() => { setSelectedImages([]); setSelectedDocuments([]); }}>清空选择</button><button type="button" className="material-primary" disabled={busy || !selectionCount} onClick={() => { onReference(chosenImages, chosenDocuments); onClose(); }}><ImagePlus size={16} />用于本轮对话</button></footer>
+      <footer className="project-materials-footer"><span>已选 {chosenImages.length} 张图片、{chosenDocuments.length} 份文档</span><button type="button" disabled={!count} onClick={() => tab === 'images' ? setSelectedImages(shownImages.map(item => item.id)) : setSelectedDocuments(shownDocuments.map(item => item.id))}>选择当前结果</button><button type="button" disabled={!selectionCount} onClick={() => { setSelectedImages([]); setSelectedDocuments([]); }}>清空选择</button><button type="button" disabled={exportTask.exporting || !selectionCount} onClick={() => void exportTask.start([...chosenImages, ...chosenDocuments], `${project.name}-项目素材`, true)}>导出所选</button><button type="button" disabled={exportTask.exporting || !count} onClick={() => void exportTask.start(tab === 'images' ? shownImages : shownDocuments, `${project.name}-筛选结果`, true)}>导出当前结果</button>{onCollect && <button type="button" disabled={busy || !chosenImages.length} onClick={() => onCollect(chosenImages)}>收藏所选图片</button>}<button type="button" className="material-primary" disabled={busy || !(chosenImages.length + referenceDocuments.length)} onClick={() => { onReference(chosenImages, referenceDocuments); onClose(); }}><ImagePlus size={16} />{referenceLabel}</button></footer>
     </>}
+    <AssetExportStatus task={exportTask} />
     {(loading || progress) && <p className="project-materials-status" role="status">{progress || '正在载入资料…'}</p>}
     {error && <p className="project-materials-error" role="alert">{error}</p>}
     {!!warnings.length && <details className="project-materials-source"><summary>资料提示 · {warnings.length}</summary>{warnings.map((warning, index) => <p key={index}>{warning}</p>)}</details>}

@@ -1,4 +1,6 @@
 import type { Node, Edge } from "@xyflow/react";
+import type { AssetFolderReference } from './assetFolderVersions';
+import type { BrandRule } from './brandProvenance';
 export type View =
   "home" | "workbench" | "canvas" | "settings" | "assets" | "brand" | "skills";
 export type Grade = "S" | "A" | "B" | "C";
@@ -79,6 +81,7 @@ export type Task = {
   error?: string;
 };
 export type Message = {
+  documentIds?: string[];
   inlineParts?: import('./inlineContent').InlinePart[];
   sourceRecords?: import("./projectResources").ResourceSource[];
   callDetails?: string;
@@ -171,6 +174,10 @@ export type Project = {
   rootConversationState?: ProjectItemState & { name?: string };
   pinnedAt?: string;
   brandProfileId?: string;
+  brandProfileVersion?: number;
+  brandRuleRevisions?: Partial<Record<'layout' | 'colors', { text: string; updatedAt: string }>>;
+  composerSession?: ComposerSession;
+  canvasUndo?: { undo: { nodes: Node<CanvasNodeData>[]; edges: Edge[] }[]; redo: { nodes: Node<CanvasNodeData>[]; edges: Edge[] }[] };
   composerDraft?: import('./inlineContent').InlinePart[];
   canvasDraft?: { operation: import('./canvasOperations').OperationId; value: import('./components/CanvasComposer').CanvasComposerValue; referenceIds: string[] | null; attachmentIds: string[] };
   coordinator?: import('./projectCoordinator').CoordinatorConfig;
@@ -203,8 +210,9 @@ export type Project = {
   brandDocuments?: DocumentAsset[];
   brandFontDocuments?: DocumentAsset[];
   brandLogoDocuments?: DocumentAsset[];
-  brandSummary?: { modelId: string; generatedAt: string; sourceDocumentIds: string[]; warnings: string[] };
+  brandSummary?: { modelId: string; generatedAt: string; sourceDocumentIds: string[]; warnings: string[]; sourceVersions?: Record<string, string>; rules?: BrandRule[]; sectionSources?: Partial<Record<'layout' | 'colors', { modelId: string; generatedAt: string; sourceDocumentIds: string[]; sourceVersions?: Record<string, string> }>> };
   linkedAssetFolderIds?: string[];
+  assetFolderReferences?: AssetFolderReference[];
   brandGuidance?: {
     fonts: string;
     layout: string;
@@ -248,6 +256,7 @@ export type ProjectItemState = {
   purgedAt?: string;
 };
 export type ProjectCanvas = ProjectItemState & {
+  canvasUndo?: Project['canvasUndo'];
   id: string;
   name: string;
   parentId?: string;
@@ -259,12 +268,19 @@ export type ProjectCanvas = ProjectItemState & {
   canvasDraft?: { operation: import('./canvasOperations').OperationId; value: import('./components/CanvasComposer').CanvasComposerValue; referenceIds: string[] | null; attachmentIds: string[] };
 };
 export type ProjectConversation = ProjectItemState & {
+  composerSession?: ComposerSession;
   id: string;
   name: string;
   messages: Message[];
   composerDraft?: import('./inlineContent').InlinePart[];
 };
-export type BrandProfile = Pick<Project, 'brand' | 'language' | 'brandRules' | 'brandGuidance' | 'brandDocuments' | 'brandFontDocuments' | 'brandLogoDocuments' | 'brandSummary'> & {
+export type ComposerSession = {
+  documentIds: string[];
+  editingMessageId: string | null;
+  beforeEdit: { text: string; images: string[]; documents: string[] } | null;
+};
+export type BrandProfile = Pick<Project, 'brand' | 'language' | 'brandRules' | 'brandGuidance' | 'brandDocuments' | 'brandFontDocuments' | 'brandLogoDocuments' | 'brandSummary' | 'brandRuleRevisions'> & {
+  version?: number;
   id: string;
   createdAt: string;
   updatedAt: string;
@@ -364,6 +380,7 @@ export type HermesConnection = {
   homeChannel: string;
 };
 export type WorkbenchProps = {
+  onCollect?: (assets: Asset[]) => void;
   onAssetFolders?: () => void;
   assetFolderRequest?: { id: string; assetIds: string[] };
   onAssetFolderRequestHandled?: () => void;

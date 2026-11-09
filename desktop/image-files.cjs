@@ -1,6 +1,22 @@
 const path = require("node:path");
 const fs = require("node:fs/promises");
-const LIMIT = 2400 * 1024 * 1024;
+const LIMIT = 64 * 1024 * 1024;
+const MAX_PIXELS = 40_000_000;
+async function validateImageDimensions(bytes) {
+  // libvips does not decode BMP; inspect its standard DIB dimensions without allocating pixels.
+  let metadata;
+  if (bytes.toString('ascii', 0, 2) === 'BM') {
+    if (bytes.length < 26) throw new Error('BMP 图片头不完整');
+    const dib = bytes.readUInt32LE(14);
+    if (dib === 12) metadata = { width: bytes.readUInt16LE(18), height: bytes.readUInt16LE(20) };
+    else if (dib >= 40 && bytes.length >= 54) metadata = { width: bytes.readInt32LE(18), height: Math.abs(bytes.readInt32LE(22)) };
+    else throw new Error('不支持的 BMP 图片头');
+  } else metadata = await require('sharp')(bytes, { limitInputPixels: MAX_PIXELS }).metadata();
+  const pixels = metadata.width * metadata.height * (metadata.pages || 1);
+  if (!Number.isSafeInteger(pixels) || pixels <= 0 || pixels > MAX_PIXELS || metadata.width > 32768 || metadata.height > 32768)
+    throw new Error('图片解码尺寸过大，最多支持 4000 万像素（动图按所有帧累计）。请先缩小图片再导入。');
+  return metadata;
+}
 
 function imageExtension(bytes) {
   if (
@@ -41,7 +57,7 @@ async function readImageSource(source, fetcher = fetch) {
     typeof source !== "string" ||
     source.length > Math.ceil((LIMIT * 4) / 3) + 200
   )
-    throw new Error("图片超过 2400 MB 或地址无效。");
+    throw new Error("图片超过 64 MB 或地址无效。");
   let bytes;
   if (source.startsWith("data:")) {
     const match =
@@ -74,7 +90,7 @@ async function readImageSource(source, fetcher = fetch) {
     }
     if (Number(response.headers.get("content-length")) > LIMIT) {
       await response.body.cancel();
-      throw new Error("图片超过 2400 MB，未保存。");
+      throw new Error("图片超过 64 MB，未保存。");
     }
     const reader = response.body.getReader(),
       chunks = [];
@@ -86,9 +102,9 @@ async function readImageSource(source, fetcher = fetch) {
         size += value.length;
         if (size > LIMIT) {
           await reader.cancel();
-          throw new Error("图片超过 2400 MB，未保存。");
+          throw new Error("图片超过 64 MB，未保存。");
         }
-        chunks.push(Buffer.from(value));
+        chunks.push(value);
       }
     } finally {
       reader.releaseLock();
@@ -96,7 +112,7 @@ async function readImageSource(source, fetcher = fetch) {
     bytes = Buffer.concat(chunks);
   }
   if (!bytes.length || bytes.length > LIMIT)
-    throw new Error("图片为空或超过 2400 MB。");
+    throw new Error("图片为空或超过 64 MB。");
   return { bytes, extension: imageExtension(bytes) };
 }
 async function saveImageFile(
@@ -120,6 +136,9 @@ async function saveImageFile(
   return { status: "saved", filePath: selection.filePath };
 }
 module.exports = {
+  LIMIT,
+  MAX_PIXELS,
+  validateImageDimensions,
   imageExtension,
   imageFilename,
   readImageSource,

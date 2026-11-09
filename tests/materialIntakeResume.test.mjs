@@ -102,6 +102,11 @@ it('resumes only unfinished text subparts after restart and retains completed fr
   const requestOffset = h.requests.length, progressOffset = h.progress.length;
   const restarted = await h.openSession();
   await restarted.runner.resume('r'); await restarted.runner.whenIdle('r');
+  expect(h.requests).toHaveLength(requestOffset); // Unknown 524 cannot be retried merely by resuming.
+  const unknown = (await h.job()).failure;
+  expect(unknown.kind).toBe('model_unknown');
+  await restarted.runner.control('r', 'retry-text-request', { requestId: unknown.requestId, confirmed: true });
+  await restarted.runner.whenIdle('r');
   const completed = await h.job(), newRequests = h.requests.slice(requestOffset);
   expect(completed, completed.error).toMatchObject({ status: 'waiting', waiting: { kind: 'options' } });
   expect(completed.coverage).toHaveLength(5);

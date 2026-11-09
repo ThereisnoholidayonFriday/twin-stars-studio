@@ -27,6 +27,7 @@ function assetProgress(snapshot, job = {}) {
       : needsProbe && needsGeneration ? 'needs_probe'
       : job.regenerate?.includes(asset.asset_id) ? 'revision_pending' : reviewed ? 'passed' : passed ? 'sample_passed'
       : fresh ? 'needs_repair' : current ? 'awaiting_review' : scope.has(asset.asset_id) ? 'pending' : approval?.valid ? 'not_selected' : 'awaiting_approval';
+    const prompt = controls.prompt_package?.assets?.find(row => row.asset_id === asset.asset_id);
     return {
       assetId: asset.asset_id, logicalAssetId: asset.logical_asset_id, directionId: asset.direction_id,
       purpose: asset.purpose, width: asset.width, height: asset.height, format: asset.format,
@@ -34,6 +35,12 @@ function assetProgress(snapshot, job = {}) {
       inScope: scope.has(asset.asset_id), status, used: history.length, ceiling, remaining, needsProbe, probeVersion,
       attemptId: current?.attempt_id, sha256: current?.image?.sha256, selfChecked: passed, reviewed,
       issues: fresh ? review.errors || [] : [],
+      details: {
+        requirements: (controls.requirements?.requirements || []).filter(row => asset.requirement_ids?.includes(row.requirement_id)),
+        copies: (controls.copy_master?.entries || []).filter(row => asset.visible_copy_ids?.includes(row.copy_id)),
+        prompt: typeof prompt?.prompt_zh === 'string' ? { text: prompt.prompt_zh, sha256: prompt.prompt_sha256, revisionId: prompt.effective_revision_id || asset.prompt_source_revision_id } : null,
+        review: review ? { record: review, current: fresh, independent: fresh && !!review.reviewer_id && !!current?.producer_id && review.reviewer_id !== current.producer_id } : null,
+      },
       history: history.map(a => ({ attemptId: a.attempt_id, status: a.status, ordinal: a.ordinal, createdAt: a.created_at, selected: a.attempt_id === current?.attempt_id })),
     };
   });

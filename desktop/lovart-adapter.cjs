@@ -20,16 +20,20 @@ function buildLovartArguments(config, tool, input) {
 }
 function createLovartAdapter(profile, credentials) {
   const file = path.join(profile, 'lovart-connection.json');
-  async function connect(config, action) {
+  const active = new Set();
+  async function connect(config, action, signal) {
     const endpoint = new URL(config.endpoint);
     if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) throw new Error('Lovart MCP 需要 HTTPS 服务地址');
     const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([import('@modelcontextprotocol/sdk/client/index.js'), import('@modelcontextprotocol/sdk/client/streamableHttp.js')]);
     const key = (await credentials.list()).find(k => k.id === 'studio-lovart' && k.baseUrl === config.endpoint)?.key;
     const client = new Client({ name: 'twin-stars-studio', version: '0.1.28' });
+    const abort = () => { void client.close().catch(() => {}); };
+    signal?.throwIfAborted(); signal?.addEventListener('abort', abort, { once: true });
     try {
-      await client.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers: key ? { Authorization: `Bearer ${key}` } : {} } }));
+      await client.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { signal, headers: key ? { Authorization: `Bearer ${key}` } : {} } }));
+      signal?.throwIfAborted();
       return await action(client);
-    } finally { await client.close().catch(() => {}); }
+    } finally { signal?.removeEventListener('abort', abort); await client.close().catch(() => {}); }
   }
   async function configure(value) {
     if (value.token) await credentials.save({ id: 'studio-lovart', baseUrl: value.endpoint, key: value.token });
@@ -42,18 +46,25 @@ function createLovartAdapter(profile, credentials) {
     const config = { endpoint: value.endpoint, toolName: value.toolName || '', queryTool: value.queryTool || '', queryField: value.queryField || 'task_id', resultPaths: value.resultPaths || {}, fields: value.fields || {}, defaults: value.defaults || {}, tools: result.tools, verifiedAt: new Date().toISOString() };
     await atomic(file, config); return config;
   }
-  async function generate(input) {
+  async function generate(input, trace = {}) {
+    const abort = new AbortController(), request = { runId: trace.runId, abort };
+    active.add(request);
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(360000)]);
+    try { return await generateRequest(input, signal); } finally { active.delete(request); }
+  }
+  async function generateRequest(input, signal) {
     const config = await read(file);
     if (!config?.toolName || !config.fields.prompt || !config.fields.image) throw new Error('请先连接 Lovart 并配置生成工具的提示词、参考图字段');
     return connect(config, async client => {
-      const tools = await client.listTools();
+      const tools = await client.listTools(undefined, { signal, timeout: 30000 });
       const tool = tools.tools.find(t => t.name === config.toolName);
       if (!tool) throw new Error('Lovart 生成工具已不可用');
       const args = buildLovartArguments(config, tool, input);
-      const result = await client.callTool({ name: config.toolName, arguments: args }, undefined, { timeout: 300000 });
+      const result = await client.callTool({ name: config.toolName, arguments: args }, undefined, { timeout: 300000, signal });
+      signal.throwIfAborted();
       if (result.isError) throw new Error('Lovart 返回工具错误：' + JSON.stringify(result.content));
       return normalizeLovartResult(result, config);
-    });
+    }, signal);
   }
   async function query(taskId) {
     const config = await read(file);
@@ -64,7 +75,8 @@ function createLovartAdapter(profile, credentials) {
       return normalizeLovartResult(await client.callTool({ name: config.queryTool, arguments: args }, undefined, { timeout: 30000 }), config);
     });
   }
-  return { configure, generate, query, status: () => read(file) };
+  function abortRun(runId) { if (runId) for (const request of active) if (request.runId === runId) request.abort.abort(new DOMException('已停止本地等待，Lovart 远端结果待核对', 'AbortError')); }
+  return { configure, generate, query, abortRun, status: () => read(file) };
 }
 function normalizeLovartResult(result, config) {
   if (result.isError) throw new Error('Lovart 查询返回错误：' + JSON.stringify(result.content));

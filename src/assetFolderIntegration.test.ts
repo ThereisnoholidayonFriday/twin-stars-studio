@@ -10,6 +10,7 @@ import {
 import { createProjectExport, validateImportedProject } from "./utils";
 import type { DocumentAsset, SharedAsset } from "./types";
 import { rootConversationId } from "./projectConversations";
+import { updateAssetFolder } from './assetLibrary';
 
 function fixture() {
   const state = initialState();
@@ -227,7 +228,9 @@ describe("whole folder calls", () => {
       ),
     ).toBe(true);
     first.state.sharedAssets!.push({ ...state.sharedAssets![0], id: "new" });
-    const refreshed = callAssetFolder(first.state, "root", target);
+    const unchanged = callAssetFolder(first.state, 'root', target);
+    expect(canvasProject(unchanged.state.projects[0], 'child').nodes).toHaveLength(2);
+    const refreshed = callAssetFolder(updateAssetFolder(first.state, 'root', project.id), "root", target);
     const result = canvasProject(refreshed.state.projects[0], "child").nodes;
     expect(result).toHaveLength(3);
     expect(result.every((node) => !node.hidden && !node.data.collapsed)).toBe(

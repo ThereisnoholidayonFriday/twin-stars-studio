@@ -4,6 +4,9 @@ import {
   brandFields,
   createBrand,
   editableBrandGuidance,
+  brandVersion,
+  brandProjectFingerprint,
+  previewBrandApplication,
   saveBrand,
 } from "../brandLibrary";
 import {
@@ -23,9 +26,12 @@ import { supportsModelTask } from "../modelCapabilities";
 import { readLocalFile } from "../localLibrary";
 import {
   summarizeBrandDocuments,
+  adoptBrandSummary,
   type BrandSummaryDraft,
 } from "../brandSummary";
 import LocalFiles from "./LocalFiles";
+import BrandRuleSources from "./BrandRuleSources";
+import { brandSummaryOutdated, mergeBrandManuals } from "../brandProvenance";
 import "./BrandLibrary.css";
 
 export default function BrandLibrary({
@@ -43,17 +49,26 @@ export default function BrandLibrary({
 }) {
   const [showArchived, setShowArchived] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [impact, setImpact] = useState<ReturnType<typeof previewBrandApplication> | null>(null);
   const brands = (state.brands || []).filter((brand) =>
     showArchived ? !!brand.archivedAt : !brand.archivedAt,
   );
   const selected = state.brands?.find((brand) => brand.id === detailId);
   const open = (id: string) => {
+    setImpact(null);
+    setCreating(false);
     setDetailId(id);
     onUpdate((previous) => ({ ...previous, activeBrandId: id }));
   };
   const add = (source?: Project | BrandProfile) => {
+    if (!source && !newName.trim()) {
+      setCreating(true);
+      return;
+    }
     const profile = {
-      ...createBrand(),
+      ...createBrand(source ? undefined : newName.trim()),
       ...(source ? brandFields(source) : {}),
       ...(source
         ? { brand: source.brand ? `${source.brand} 副本` : "项目品牌" }
@@ -64,7 +79,10 @@ export default function BrandLibrary({
       activeBrandId: profile.id,
     }));
     setShowArchived(false);
-    setDetailId(profile.id);
+    setCreating(false);
+    setNewName("");
+    setDetailId(null);
+    onNotify(source ? "品牌副本已保存，可从品牌列表继续管理。" : "品牌已创建，可从列表进入管理。");
   };
   const change = (patch: Partial<BrandProfile>) => {
     if (!selected) return;
@@ -75,7 +93,10 @@ export default function BrandLibrary({
       return current ? saveBrand(previous, { ...current, ...patch }) : previous;
     });
   };
-  const backToLibrary = () => setDetailId(null);
+  const backToLibrary = () => { setDetailId(null); setImpact(null); };
+  const impactOutdated = !!impact && (!selected || !project ||
+    impact.brandId !== selected.id || impact.brandVersion !== brandVersion(selected) ||
+    impact.projectId !== project.id || impact.projectFingerprint !== brandProjectFingerprint(project));
   return (
     <div className="bl-page">
       <header className="bl-heading">
@@ -89,7 +110,7 @@ export default function BrandLibrary({
           </button>
         )}
         <span>BRAND LIBRARY</span>
-        <h1>{selected ? selected.brand || "未命名品牌" : "品牌规范"}</h1>
+        <h1>{selected ? selected.brand || "未命名品牌" : "产品规范"}</h1>
         <p>
           {selected
             ? "品牌文件与设计规范独立保存，随时应用到创作项目。"
@@ -128,11 +149,17 @@ export default function BrandLibrary({
                 保存项目规范为品牌
               </button>
             )}
-            <button className="button primary" onClick={() => add()}>
+            <button className="button primary" onClick={() => setCreating(true)}>
               <Plus size={15} />
               新建品牌
             </button>
           </div>
+          {creating && <form className="bl-create-form" onSubmit={event => { event.preventDefault(); if (newName.trim()) add(); }}>
+            <label htmlFor="bl-new-name">新建独立品牌</label>
+            <input id="bl-new-name" autoFocus value={newName} onChange={event => setNewName(event.target.value)} placeholder="品牌名称" maxLength={160} />
+            <button className="button primary" type="submit" disabled={!newName.trim()}>完成创建</button>
+            <button className="button" type="button" onClick={() => { setCreating(false); setNewName(""); }}>取消</button>
+          </form>}
           {brands.length ? (
             <div className="bl-brand-grid">
               {brands.map((brand) => (
@@ -153,10 +180,11 @@ export default function BrandLibrary({
                       {brand.brandLogoDocuments?.length || 0} 份标志
                     </p>
                     <span className="bl-card-status">
+                      v{brandVersion(brand)} · {" "}
                       {brand.archivedAt
                         ? "已归档"
                         : brand.brandSummary
-                          ? "已整理品牌规范"
+                          ? brandSummaryOutdated(brand.brandDocuments || [], brand.brandSummary) ? "手册已更新 · 总结待核对" : "已整理品牌规范"
                           : "编辑品牌规范"}
                     </span>
                   </button>
@@ -173,7 +201,7 @@ export default function BrandLibrary({
                   : "上传品牌手册和字体包，把常用规范整理在一起。"}
               </span>
               {!showArchived && (
-                <button className="button primary" onClick={() => add()}>
+                <button className="button primary" onClick={() => setCreating(true)}>
                   <Plus size={14} />
                   新建品牌
                 </button>
@@ -187,7 +215,7 @@ export default function BrandLibrary({
             <span>
               {selected.archivedAt
                 ? "此品牌已归档，恢复后可编辑和应用。"
-                : "更改自动保存在本机"}
+                : `v${brandVersion(selected)} · 更改自动保存在本机`}
             </span>
             <button className="button" onClick={() => add(selected)}>
               <Copy size={14} />
@@ -218,23 +246,41 @@ export default function BrandLibrary({
                 <strong>当前项目：{project.name}</strong>
                 <span>
                   已应用：{project.brand || "未设置品牌"}
-                  。应用后更新此项目的规范副本。
+                  {project.brandProfileVersion ? ` · v${project.brandProfileVersion}` : ""}
+                  。项目使用固定规范副本。
                 </span>
               </div>
               <button
                 className="button primary"
                 disabled={!!selected.archivedAt}
-                onClick={() => {
-                  onUpdate((previous) =>
-                    applyBrand(previous, selected.id, project.id),
-                  );
-                  onNotify("品牌规范已应用到当前项目");
-                }}
+                onClick={() => setImpact(previewBrandApplication(selected, project))}
               >
-                应用到当前项目
+                预览应用影响
               </button>
             </div>
           )}
+          {impact && selected && project && <section className="bl-impact" aria-label="品牌应用影响预览">
+            <h2>应用前确认影响 · {project.name}</h2>
+            <p>当前：{project.brand || "未设置品牌"}{project.brandProfileVersion ? ` v${project.brandProfileVersion}` : ""} → {selected.brand} v{impact.brandVersion}</p>
+            <div className="bl-impact-sections">
+              {impact.sections.map(section => <details key={section.key} open={section.changed}>
+                <summary>{section.title}<span>{section.changed ? "将更新" : "内容不变"}</span></summary>
+                <div className="bl-impact-comparison"><div><small>当前项目</small><p>{section.before || "未设置"}</p></div><div><small>拟应用的品牌版本</small><p>{section.after || "未设置"}</p></div></div>
+              </details>)}
+            </div>
+            <p>仅更新「{project.name}」的规范副本。已有图片、任务记录和已交付文件保留；正在执行的任务不会自动重启。</p>
+            <p>其他 {state.projects.filter(item => item.id !== project.id && item.brandProfileId === selected.id && !item.deletedAt).length} 个引用此品牌的项目继续使用各自版本。</p>
+            {brandSummaryOutdated(selected.brandDocuments || [], selected.brandSummary) && <p className="bl-error">品牌手册已更新，当前总结尚未重新核对；继续应用将保留这份待核对总结和现有规范。</p>}
+            {impactOutdated && <p className="bl-error" role="status">品牌或项目规范已变化，请重新预览最新差异。</p>}
+            <footer>
+              <button className="button" onClick={() => setImpact(null)}>暂用当前版本</button>
+              {impactOutdated ? <button className="button primary" onClick={() => setImpact(previewBrandApplication(selected, project))}>刷新预览</button> : <button className="button primary" disabled={!!selected.archivedAt} onClick={() => {
+                onUpdate(previous => applyBrand(previous, selected.id, project.id, impact));
+                onNotify(`品牌 ${selected.brand} v${impact.brandVersion} 已应用到当前项目，其他项目保留原版本。`);
+                setImpact(null);
+              }}>确认应用到当前项目</button>}
+            </footer>
+          </section>}
           <fieldset
             className="bl-editor-fieldset"
             disabled={!!selected.archivedAt}
@@ -334,6 +380,9 @@ function BrandEditor({
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<BrandSummaryDraft | null>(null);
+  const [adoptSections, setAdoptSections] = useState({ layout: true, colors: true });
+  const latestBrand = useRef(brand);
+  latestBrand.current = brand;
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
   const summarize = async () => {
@@ -351,7 +400,10 @@ function BrandEditor({
         controller.signal,
         setProgress,
       );
-      if (!controller.signal.aborted) setDraft(result);
+      if (!controller.signal.aborted) {
+        setDraft(result);
+        setAdoptSections({ layout: !latestBrand.current.brandRuleRevisions?.layout, colors: !latestBrand.current.brandRuleRevisions?.colors });
+      }
     } catch (error) {
       if (!controller.signal.aborted)
         setError(
@@ -367,15 +419,8 @@ function BrandEditor({
       }
     }
   };
-  const sourceIds = (brand.brandDocuments || [])
-    .map((document) => document.id)
-    .sort()
-    .join("|");
-  const draftOutdated =
-    !!draft && sourceIds !== [...draft.sourceDocumentIds].sort().join("|");
-  const summaryOutdated =
-    !!brand.brandSummary &&
-    sourceIds !== [...brand.brandSummary.sourceDocumentIds].sort().join("|");
+  const draftOutdated = brandSummaryOutdated(brand.brandDocuments || [], draft);
+  const summaryOutdated = brandSummaryOutdated(brand.brandDocuments || [], brand.brandSummary);
   return (
     <div className="bl-editor">
       <div className="bl-basics">
@@ -392,11 +437,13 @@ function BrandEditor({
         documents={brand.brandDocuments || []}
         scopeKey={`${brand.id}:brand`}
         onDocumentsChange={(brandDocuments) => onChange({ brandDocuments })}
+        onImported={documents => onChange({ brandDocuments: mergeBrandManuals(brand.brandDocuments || [], documents) })}
         onNotify={onNotify}
         title="品牌规范文档"
-        description="上传品牌 PDF / PPT 手册，读取后由所选 AI 模型整理排版与色彩结论。"
+        description="上传 PDF / PPT 品牌手册。同路径同名文件重新上传会更新原件引用；旧版本原件与项目副本保留。"
         accept=".pdf,.ppt,.pptx,.txt,.md"
       />
+      {summaryOutdated && <p className="bl-stale" role="status">规范总结待核对：手册已变更，或旧总结未记录文件版本。已有结论与用户修订保留，重新读取后可预览采用。</p>}
       <div className="bl-extract-bar">
         <div>
           <Sparkles size={17} />
@@ -475,14 +522,13 @@ function BrandEditor({
             品牌规范总结预览
           </h3>
           <div className="bl-preview-grid">
-            <div>
-              <h4>排版与留白</h4>
-              <p>{draft.layout || "文档未说明"}</p>
-            </div>
-            <div>
-              <h4>色彩与背景</h4>
-              <p>{draft.colors || "文档未说明"}</p>
-            </div>
+            {(["layout", "colors"] as const).map(section => <div key={section}>
+              <h4>{section === "layout" ? "排版与留白" : "色彩与背景"}</h4>
+              <BrandRuleSources rules={draft.rules} section={section} onNotify={onNotify} />
+              <details className="bl-current-guidance"><summary>当前规范{brand.brandRuleRevisions?.[section] ? " · 含用户修订" : ""}</summary><p>{guidance[section] || "尚未设置"}</p></details>
+              <label className="bl-adopt-choice"><input type="checkbox" checked={adoptSections[section]} onChange={event => setAdoptSections(previous => ({ ...previous, [section]: event.target.checked }))} />采用此项结论替换当前规范</label>
+              {!adoptSections[section] && <span className="bl-note">保留当前内容及其原有出处与修订记录。</span>}
+            </div>)}
           </div>
           {!!draft.warnings.length && (
             <details open>
@@ -498,28 +544,15 @@ function BrandEditor({
             <p className="bl-error">品牌手册已变更，请重新总结后再采用。</p>
           )}
           <footer>
-            <span>采用后更新排版与色彩规范。</span>
+            <span>只替换已勾选的规范。出处与原文件版本一并保存。</span>
             <button className="button" onClick={() => setDraft(null)}>
               取消
             </button>
             <button
               className="button primary"
-              disabled={draftOutdated}
+              disabled={draftOutdated || (!adoptSections.layout && !adoptSections.colors)}
               onClick={() => {
-                onChange({
-                  brandGuidance: {
-                    ...guidance,
-                    layout: draft.layout,
-                    colors: draft.colors,
-                  },
-                  brandDocuments: draft.documents,
-                  brandSummary: {
-                    modelId: draft.modelId,
-                    generatedAt: draft.generatedAt,
-                    sourceDocumentIds: draft.sourceDocumentIds,
-                    warnings: draft.warnings,
-                  },
-                });
+                onChange(adoptBrandSummary(brand, draft, adoptSections));
                 setDraft(null);
                 onNotify("AI 总结已写入排版与色彩规范，可继续编辑。");
               }}
@@ -542,8 +575,8 @@ function BrandEditor({
           }
           onNotify={onNotify}
           title="字体包文件"
-          description="TTF、OTF、TTC、WOFF / WOFF2，或 ZIP、RAR、7Z 字体包。字体使用规则写在排版与留白中。"
-          accept=".ttf,.otf,.ttc,.woff,.woff2,.zip,.rar,.7z"
+          description="TTF、OTF、TTC、WOFF / WOFF2、ZIP 字体包。原文件完整保留，字体使用规则写在排版与留白中。"
+          accept=".ttf,.otf,.ttc,.woff,.woff2,.zip"
           compact
         />
         <LocalFiles
@@ -583,21 +616,27 @@ function BrandEditor({
             hint: "手册中的主色与辅助色、精确色值、背景使用规则、禁用色…",
           },
         ].map(({ key, title, icon: Icon, hint }) => (
-          <label className="bl-guidance" key={key}>
+          <div className="bl-guidance" key={key}>
             <span>
               <Icon size={17} />
               {title}
+              {brand.brandRuleRevisions?.[key] && <small className="bl-origin bl-origin-user">用户修订</small>}
             </span>
             <textarea
+              aria-label={title}
               value={guidance[key]}
-              onChange={(event) =>
+              onChange={(event) => {
+                if (draft) setAdoptSections(previous => ({ ...previous, [key]: false }));
                 onChange({
                   brandGuidance: { ...guidance, [key]: event.target.value },
-                })
-              }
+                  brandRuleRevisions: { ...brand.brandRuleRevisions, [key]: { text: event.target.value, updatedAt: new Date().toISOString() } },
+                });
+              }}
               placeholder={hint}
             />
-          </label>
+            {!!brand.brandSummary?.rules?.some(rule => rule.section === key) && <details className="bl-adopted-sources"><summary>已采用的文档要求与 AI 解释{brandSummaryOutdated(brand.brandDocuments || [], brand.brandSummary, key) ? " · 来源待核对" : ""}</summary>{brand.brandSummary.sectionSources?.[key] && <p className="bl-note">此项读取时间：{new Date(brand.brandSummary.sectionSources[key]!.generatedAt).toLocaleString("zh-CN")}</p>}<BrandRuleSources rules={brand.brandSummary.rules} section={key} onNotify={onNotify} /></details>}
+            {brand.brandSummary && !brand.brandSummary.rules && <p className="bl-note bl-legacy">旧总结未保存逐条出处，请重新读取后核对。</p>}
+          </div>
         ))}
       </div>
       {!!brand.brandSummary?.warnings.length && (

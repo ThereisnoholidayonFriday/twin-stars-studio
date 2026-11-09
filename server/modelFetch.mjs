@@ -1,8 +1,9 @@
 import { Agent } from "undici";
 
-// Model inference may take minutes. Keep transport establishment safeguards, but
-// do not impose a deadline on response headers or a pause in the response body.
-// This dispatcher is model-scoped; other networking keeps its own limits.
+// Long inference remains supported, but an abandoned transport cannot wait forever.
+// Abort is an unknown remote outcome, never permission to replay a paid request.
 const dispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
-export const modelFetch = (url, options) =>
-  globalThis.fetch(url, { ...options, dispatcher });
+export const modelFetch = (url, options = {}) =>
+  globalThis.fetch(url, { ...options, dispatcher, signal: AbortSignal.any([
+    AbortSignal.timeout(30 * 60 * 1000), ...(options.signal ? [options.signal] : []),
+  ]) });

@@ -434,7 +434,8 @@ else {
           }
         });
       }
-      const { saveImageFile, readImageSource } = require("./image-files.cjs");
+      const { saveImageFile, readImageSource, validateImageDimensions } = require("./image-files.cjs");
+      let imageCacheTail = Promise.resolve(), imageCachePending = 0;
       ipcMain.handle("studio:images:cache", async (event, source) => {
         if (
           event.sender !== mainWindow.webContents ||
@@ -442,16 +443,23 @@ else {
           !isAppUrl(event.senderFrame.url)
         )
           throw new Error("不允许的图片读取请求");
+        if (imageCachePending >= 4) return { error: '图片缓存任务较多，请等待当前图片保存后重试。' };
+        imageCachePending++;
+        const previousCache = imageCacheTail;
+        let releaseCache;
+        imageCacheTail = new Promise(resolve => { releaseCache = resolve; });
+        await previousCache;
         try {
           const { bytes, extension } = await readImageSource(source);
+          await validateImageDimensions(bytes);
           return {
             source: `data:image/${extension === "jpg" ? "jpeg" : extension};base64,${bytes.toString("base64")}`,
           };
-        } catch {
+        } catch (error) {
           return {
-            error: "无法保存原图到项目，远程链接可能已过期或图片超过 25 MB。",
+            error: `无法保存原图到项目：${String(error.message || '图片无效或链接已过期')}`,
           };
-        }
+        } finally { imageCachePending--; releaseCache(); }
       });
       let savingImage = false;
       ipcMain.handle("studio:images:save", async (event, value) => {
@@ -536,9 +544,15 @@ else {
       mainWindow.webContents.on("will-attach-webview", (event) =>
         event.preventDefault(),
       );
+      const recoverRenderer = require('./renderer-recovery.cjs').createRendererRecovery({
+        ask: options => dialog.showMessageBox(mainWindow, options),
+        alive: () => !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed(),
+        reload: () => mainWindow.webContents.reload(), report: error => errors.push('recovery:' + error.message),
+      });
       mainWindow.webContents.on("render-process-gone", (_event, details) => {
         errors.push(`renderer:${details.reason}`);
         if (smoke) void finishSmoke({ ok: false }, 1);
+        else if (!['clean-exit', 'killed'].includes(details.reason)) void recoverRenderer(details);
       });
       mainWindow.webContents.on(
         "did-fail-load",

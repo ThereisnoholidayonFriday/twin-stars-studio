@@ -22,11 +22,12 @@ async function readBrandDocument(
   const bytes = Buffer.from(input.sourceData, "base64");
   if (!bytes.length || bytes.length > maxBytes)
     throw new Error(`品牌文档为空或超过 ${limitMB} MB。`);
-  const result = await parse(bytes, input.name, { renderOffice: true });
+  const result = await parse(bytes, input.name, { renderOffice: true, fullText: true });
   return {
     content: result.content || "",
     images: (result.images || []).map(({ name, source }) => ({ name, source })),
     warnings: result.warnings || [],
+    locations: result.locations || [],
   };
 }
 

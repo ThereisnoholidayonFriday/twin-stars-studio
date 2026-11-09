@@ -434,7 +434,7 @@ function ResourcePreview({
     document.body,
   );
 }
-export default function ProjectResourcesButton({ project, onChange }: Props) {
+export default function ProjectResourcesButton({ project, onChange, openMaterials = false }: Props & { openMaterials?: boolean }) {
   const [open, setOpen] = useState(false),
     [error, setError] = useState("");
   const folders = projectFolders(project),
@@ -478,11 +478,11 @@ export default function ProjectResourcesButton({ project, onChange }: Props) {
     <>
       <button
         className="project-resources-button"
-        onClick={() => setOpen(true)}
+        onClick={() => openMaterials ? (window.dispatchEvent(new CustomEvent('studio:coordinator-close', { detail: project.id })), window.dispatchEvent(new CustomEvent('studio:project-materials-open', { detail: { projectId: project.id } }))) : setOpen(true)}
         title={error || "关联项目目录，搜索正文和查看来源"}
       >
         <FolderOpen size={14} />
-        项目资料{folders.length ? ` · ${folders.length}` : ""}
+        {openMaterials ? "项目素材" : "关联文件夹"}{folders.length ? ` · ${folders.length}` : ""}
       </button>
       {open && (
         <ResourceLibrary

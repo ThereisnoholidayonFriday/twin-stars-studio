@@ -130,6 +130,17 @@ export function matchesAssetQuery(
     .split(/\s+/)
     .every((word) => haystack.includes(word));
 }
+export function assetQueryMatches(state: StudioState, asset: SharedAsset, query: string): string[] {
+  const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length || !matchesAssetQuery(state, asset, query)) return [];
+  const fields: [string, string][] = [
+    ['名称', asset.name],
+    ['分类', state.assetCategories?.find(category => category.id === assetCategoryId(state, asset))?.name || '未分类'],
+    ['文件夹', assetFolderPath(state, asset.folderId)],
+    ['标签', (asset.tags || []).join('、')],
+  ];
+  return fields.filter(([, value]) => words.some(word => value.toLocaleLowerCase().includes(word))).map(([label, value]) => `${label}：${value}`);
+}
 export function assetTags(state: StudioState): string[] {
   return [
     ...new Set(

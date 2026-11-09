@@ -12,6 +12,7 @@ import {
   matchesAssetCategory,
   matchesAssetQuery,
   updateAssetTags,
+  assetQueryMatches,
 } from "./assetOrganization";
 it("organizes existing assets and new versions without mutating project copies", () => {
   let s = initialState();
@@ -70,6 +71,8 @@ it("searches folder ancestry, categories and tags without requiring a filename m
   ])
     expect(matchesAssetQuery(s, tagged, query), query).toBe(true);
   expect(matchesAssetQuery(s, tagged, "无匹配")).toBe(false);
+  expect(assetQueryMatches(s, tagged, '健康 加热')).toEqual(['分类：健康理疗', '标签：柔软、加热']);
+  expect(assetQueryMatches(s, tagged, '不存在')).toEqual([]);
   expect(assetFolderCategoryId(s, "detail")).toBe("health");
   expect(assetCategoryId(s, tagged)).toBe("health");
   expect(matchesAssetCategory(s, tagged, "__none")).toBe(false);

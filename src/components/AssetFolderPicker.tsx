@@ -4,23 +4,25 @@ import type { StudioState } from "../types";
 import {
   assetFolderCategoryId,
   assetFolderPath,
-  folderContains,
   matchesAssetQuery,
 } from "../assetOrganization";
-import { isActiveItem } from "../lifecycle";
 import "./AssetFolderPicker.css";
+import { currentFolderAssets, folderReference, folderReferenceAssets } from '../assetFolderVersions';
+import AssetFolderVersionDetails from './AssetFolderVersionDetails';
 
 export default function AssetFolderPicker({
   state,
   projectId,
   onUse,
   onUnlink,
+  onUpdateVersion,
   onClose,
 }: {
   state: StudioState;
   projectId: string;
   onUse: (folderId: string) => void;
   onUnlink?: (folderId: string) => void;
+  onUpdateVersion?: (folderId: string) => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -30,13 +32,12 @@ export default function AssetFolderPicker({
     dialog.current?.showModal();
   }, []);
   const project = state.projects.find((p) => p.id === projectId);
-  const assets = (state.sharedAssets || []).filter(isActiveItem);
-  const folders = (state.assetFolders || [])
+  const availableFolders = [...(state.assetFolders || [])];
+  for (const reference of project?.assetFolderReferences || []) if (!availableFolders.some(folder => folder.id === reference.folderId)) availableFolders.push({ id: reference.folderId, name: reference.folderName });
+  const folders = availableFolders
     .map((folder) => ({
       folder,
-      assets: assets.filter((a) =>
-        folderContains(state, folder.id, a.folderId),
-      ),
+      assets: currentFolderAssets(state, folder.id),
       category:
         state.assetCategories?.find(
           (c) => c.id === assetFolderCategoryId(state, folder.id),
@@ -45,7 +46,7 @@ export default function AssetFolderPicker({
     .filter(
       ({ folder, assets, category }) =>
         !query.trim() ||
-        `${category} ${assetFolderPath(state, folder.id)}`
+        `${category} ${folder.name} ${assetFolderPath(state, folder.id)}`
           .toLocaleLowerCase()
           .includes(query.trim().toLocaleLowerCase()) ||
         assets.some((a) => matchesAssetQuery(state, a, query)),
@@ -72,7 +73,7 @@ export default function AssetFolderPicker({
       </header>
       <h2 id="folder-picker-title">调用资产文件夹</h2>
       <p>
-        将整个文件夹及子文件夹的图片加入当前项目，后续可再次调用以补充新增资产。
+        整夹关联会固定成员和版本。再次调用使用已保存的副本；采用新版前可查看差异，旧引用保留。
       </p>
       <label className="folder-picker-search">
         <Search size={16} />
@@ -87,38 +88,35 @@ export default function AssetFolderPicker({
       <div className="folder-picker-list">
         {folders.map(({ folder, assets, category }) => {
           const linked = project?.linkedAssetFolderIds?.includes(folder.id);
-          const missing = assets.filter(
-            (a) =>
-              !project?.assets.some(
-                (p) => p.sharedAssetId === a.id && isActiveItem(p),
-              ),
-          ).length;
+          const reference = project && folderReference(project, folder.id);
+          const previews = reference && project ? folderReferenceAssets(project, folder.id) : assets;
           return (
             <article key={folder.id}>
               <div className="folder-picker-preview">
-                {assets.slice(0, 3).map((asset) => (
+                {previews.slice(0, 3).map((asset) => (
                   <img key={asset.id} src={asset.url} alt="" loading="lazy" />
                 ))}
                 {!assets.length && <FolderOpen size={26} />}
               </div>
               <div className="folder-picker-info">
                 <small>{category}</small>
-                <strong>{assetFolderPath(state, folder.id)}</strong>
+                <strong>{state.assetFolders?.some(item => item.id === folder.id) ? assetFolderPath(state, folder.id) : `${folder.name}（源文件夹已移除）`}</strong>
                 <span>
                   {assets.length} 张图片
                   {linked && (
                     <>
                       {" "}
                       · <Link2 size={12} />
-                      已关联{missing > 0 ? ` · ${missing} 张待补充` : ""}
+                      已关联{reference ? ` · 固定 ${reference.members.length} 张` : ' · 待固定旧关联'}
                     </>
                   )}
                 </span>
+                {(linked || reference) && <AssetFolderVersionDetails state={state} projectId={projectId} folderId={folder.id} onUpdateVersion={onUpdateVersion} />}
               </div>
               <div className="folder-picker-actions">
                 <button
                   className="button primary"
-                  disabled={!assets.length}
+                  disabled={!assets.length && !reference}
                   onClick={() => {
                     try {
                       onUse(folder.id);

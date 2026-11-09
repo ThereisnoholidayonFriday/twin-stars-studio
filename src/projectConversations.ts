@@ -22,6 +22,7 @@ export function conversationProject(
     activeConversationId: child.id,
     messages: child.messages,
     composerDraft: child.composerDraft,
+    composerSession: child.composerSession,
     kind: "chat",
     category: "fine",
     skillRunId: undefined,
@@ -43,6 +44,7 @@ export function patchConversation(
   const {
     messages,
     composerDraft,
+    composerSession,
     activeConversationId: _active,
     conversations: _conversations,
     kind: _kind,
@@ -54,6 +56,7 @@ export function patchConversation(
   } = merged;
   const local = {
     ...(messages !== undefined ? { messages } : {}),
+    ...(composerSession !== undefined ? { composerSession } : {}),
     ...(composerDraft !== undefined ? { composerDraft } : {}),
   };
   return {

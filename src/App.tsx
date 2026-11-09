@@ -33,7 +33,9 @@ import {
 } from "./lifecycle";
 import { editedSetVersion } from "./designSets";
 import LibraryHub, { type LibrarySection } from "./components/LibraryHub";
-import { collectAsset, renameProjectAsset, unlinkAssetFolder } from "./assetLibrary";
+import { renameProjectAsset, unlinkAssetFolder, updateAssetFolder } from "./assetLibrary";
+import AssetCollectionDialog from './components/AssetCollectionDialog';
+import AssetExportStatus, { useAssetExport } from './components/AssetExportStatus';
 import AssetFolderPicker from './components/AssetFolderPicker';
 import { callAssetFolder, type AssetFolderTarget } from './assetFolderIntegration';
 import { collectCanvasNode } from "./canvasSidebar";
@@ -60,6 +62,7 @@ import {
   ChevronRight,
   CircleHelp,
   Cloud,
+  Download,
   Command,
   Folder,
   FolderOpen,
@@ -170,6 +173,7 @@ function Studio() {
     useState<LibrarySection>("projects");
   const [libraryProjectId, setLibraryProjectId] = useState("");
   const [assetFolderTarget, setAssetFolderTarget] = useState<AssetFolderTarget | null>(null);
+  const [collectionTarget, setCollectionTarget] = useState<{ projectId: string; assetIds: string[] } | null>(null);
   const [assetFolderRequest, setAssetFolderRequest] = useState<(AssetFolderTarget & { id: string; assetIds: string[] }) | null>(null);
   const [workbenchPanelProjectId, setWorkbenchPanelProjectId] = useState("");
   const [state, setState] = useState<StudioState | null>(null);
@@ -1136,6 +1140,7 @@ function Studio() {
                     updateConversationById(sessionProject.id, sessionProject.activeConversationId!, patch, sessionProject)
                   }
                   onCanvas={sendToCanvas}
+                  onCollect={assets => setCollectionTarget({ projectId: sessionProject.id, assetIds: assets.map(asset => asset.id) })}
                   onEdit={(asset) =>
                     setEditor({ asset, projectId: sessionProject.id })
                   }
@@ -1286,6 +1291,7 @@ function Studio() {
                 {project && project.id === libraryProjectId && (
                   <AssetLibrary
                     key={project.id}
+                    state={state}
                     project={project}
                     onChange={updateProject}
                     onEdit={(asset) =>
@@ -1294,12 +1300,7 @@ function Studio() {
                     onCanvas={sendToCanvas}
                     onNotify={notify}
                     sharedAssets={state.sharedAssets || []}
-                    onCollect={(asset) => {
-                      setState((prev) =>
-                        prev ? collectAsset(prev, project.id, asset.id) : prev,
-                      );
-                      notify("已收藏到公共资产库，可在其他项目中复用。");
-                    }}
+                    onCollect={assets => setCollectionTarget({ projectId: project.id, assetIds: assets.map(asset => asset.id) })}
                   />
                 )}
               </LibraryHub>
@@ -1374,8 +1375,10 @@ function Studio() {
         )}
         {assetFolderTarget && <AssetFolderPicker state={state} projectId={assetFolderTarget.projectId}
           onUse={folderId => useAssetFolder(folderId, assetFolderTarget)}
+          onUpdateVersion={folderId => setState(prev => prev ? updateAssetFolder(prev, folderId, assetFolderTarget.projectId) : prev)}
           onUnlink={folderId => setState(prev => prev ? unlinkAssetFolder(prev, folderId, assetFolderTarget.projectId) : prev)}
           onClose={() => setAssetFolderTarget(null)} />}
+        {collectionTarget && <AssetCollectionDialog state={state} {...collectionTarget} onUpdate={change => setState(prev => prev ? change(prev) : prev)} onNotify={notify} onClose={() => setCollectionTarget(null)}/>}
         {editor && (
           <Suspense fallback={<div role="status">正在打开编辑器…</div>}>
             <ImageEditor
@@ -1774,6 +1777,7 @@ function NewProject({
   );
 }
 function AssetLibrary({
+  state,
   project,
   sharedAssets,
   onCollect,
@@ -1782,18 +1786,22 @@ function AssetLibrary({
   onCanvas,
   onNotify,
 }: {
+  state: StudioState;
   project: Project;
   sharedAssets: NonNullable<StudioState["sharedAssets"]>;
-  onCollect: (asset: Asset) => void;
+  onCollect: (assets: Asset[]) => void;
   onChange: (p: Partial<Project>) => void;
   onEdit: (a: Asset) => void;
   onCanvas: (a: Asset) => void;
   onNotify: (s: string) => void;
 }) {
   const [renameAsset, setRenameAsset] = useState<Asset | null>(null);
+  const exportTask = useAssetExport(state, onNotify);
   const [filter, setFilter] = useState("all");
   const [limit, setLimit] = useState(60);
   const [status, setStatus] = useState<ItemStatus>("active");
+  const [selected, setSelected] = useState<string[]>([]);
+  useEffect(() => setSelected([]), [filter, status]);
   useEffect(() => setLimit(60), [filter, status]);
   const confirm = useConfirm();
   const latest = useRef(project);
@@ -1926,9 +1934,13 @@ function AssetLibrary({
       <p className="lifecycle-note">
         归档或移到回收站后，不再出现在新素材选择中。历史消息和已有画布引用保留，恢复后可继续使用。
       </p>
+      {status === "active" && <div className="asset-actions"><button className="button secondary" onClick={() => setSelected(assets.map(asset => asset.id))}>全选当前素材</button><button className="button secondary" disabled={!selected.length} onClick={() => setSelected([])}>清空选择</button><button className="button primary" disabled={!selected.some(id => assets.some(asset => asset.id === id))} onClick={() => onCollect(assets.filter(asset => selected.includes(asset.id)))}>收藏选中到资产库 · {selected.length}</button><button className="button secondary" disabled={exportTask.exporting || !selected.length} onClick={() => void exportTask.start(assets.filter(asset => selected.includes(asset.id)), `${project.name}-选中素材`, true)}>导出所选</button><button className="button secondary" disabled={exportTask.exporting || !assets.length} onClick={() => void exportTask.start(assets, `${project.name}-筛选结果`, true)}>导出当前结果</button></div>}
+      <AssetExportStatus task={exportTask}/>
+
       <div className="asset-library-grid">
         {assets.slice(0, limit).map((a) => (
           <article className="asset-library-card" key={a.id}>
+            {status === "active" && <label className="asset-material-select"><input type="checkbox" aria-label={`选择素材 ${a.name}`} checked={selected.includes(a.id)} onChange={event => setSelected(ids => event.target.checked ? [...ids, a.id] : ids.filter(id => id !== a.id))}/>选择</label>}
             <button
               className="asset-library-image"
               disabled={status !== "active"}
@@ -1952,6 +1964,7 @@ function AssetLibrary({
                 </span>
               </p>
               <div className="asset-actions">
+                <button className="icon-button" title="导出原图" aria-label={`导出 ${a.name} 原图`} disabled={exportTask.exporting} onClick={() => void exportTask.start([a], a.name, false)}><Download size={16}/></button>
                 <button
                   className="button secondary"
                   disabled={status !== "active"}
@@ -1974,7 +1987,7 @@ function AssetLibrary({
                   }
                   aria-label={`收藏素材 ${a.name} 到资产库`}
                   disabled={status !== "active" || collectedIds.has(a.id)}
-                  onClick={() => onCollect(a)}
+                  onClick={() => onCollect([a])}
                 >
                   <Star
                     size={17}

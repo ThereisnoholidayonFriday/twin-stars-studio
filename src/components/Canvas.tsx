@@ -1,3 +1,8 @@
+import { retainedCanvasUndo } from '../canvasUndo';
+import ProjectMaterials from './ProjectMaterials';
+import { ResourceLibrary } from './ProjectResources';
+import { projectMaterialDocuments } from '../projectMaterials';
+import { isActiveItem } from '../lifecycle';
 import { angleBackReference } from "../multiAngle";
 import { visibleCanvasEdges } from '../canvasEdges';
 import { isCanvasTextFile, readCanvasTextFile } from '../canvasTextImport';
@@ -91,7 +96,7 @@ import { formatLatency, usesApilioBanana } from "../modelApi";
 import { supportsModelTask } from '../modelCapabilities';
 import { saveOriginalImage, cacheProjectImage } from "../imageDownloads";
 import { isLegacyCanvasPreview } from "../canvasLegacy";
-import type { Asset, CanvasNodeData, CanvasProps } from "../types";
+import type { Asset, DocumentAsset, CanvasNodeData, CanvasProps } from "../types";
 import { exportProject, resolveSize } from "../utils";
 import "@xyflow/react/dist/style.css";
 import "./Canvas.css";
@@ -510,6 +515,8 @@ function CanvasWorkspace({
   }, [flow]);
   const fileInput = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [materialsOpen, setMaterialsOpen] = useState(false);
+  const [materialFoldersOpen, setMaterialFoldersOpen] = useState(false);
   const selectionBeforeClickRef = useRef<{
     nodeId: string;
     ids: string[];
@@ -538,8 +545,9 @@ function CanvasWorkspace({
     targetId?: string;
     targetHandle?: string | null;
   } | null>(null);
-  const [undoStack, setUndoStack] = useState<Snapshot[]>([]);
-  const [redoStack, setRedoStack] = useState<Snapshot[]>([]);
+  const [undoStack, setUndoStack] = useState<Snapshot[]>(() => retainedCanvasUndo(project.canvasUndo).undo);
+  const [redoStack, setRedoStack] = useState<Snapshot[]>(() => retainedCanvasUndo(project.canvasUndo).redo);
+  useEffect(() => { onChange({ canvasUndo: retainedCanvasUndo({ undo: undoStack, redo: redoStack }) }); }, [undoStack, redoStack]);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(true);
   const [assistantBusy, setAssistantBusy] = useState(false);
@@ -740,8 +748,8 @@ function CanvasWorkspace({
   }, [redoStack, onChange]);
   useEffect(() => {
     setSelectedId(null);
-    setUndoStack([]);
-    setRedoStack([]);
+    setUndoStack(retainedCanvasUndo(project.canvasUndo).undo);
+    setRedoStack(retainedCanvasUndo(project.canvasUndo).redo);
 
     setClipboard(null);
     setNodeMenu(null);
@@ -860,6 +868,29 @@ function CanvasWorkspace({
     setMenu(null);
     setToolMenu(false);
     return node.id;
+  };
+  const addProjectMaterials = (images: Asset[], documents: DocumentAsset[]) => {
+    const current = projectRef.current;
+    const imageIds = new Set(images.map(asset => asset.id)), documentIds = new Set(documents.map(document => document.id));
+    const items: CanvasNodeData[] = [
+      ...current.assets.filter(asset => imageIds.has(asset.id) && isActiveItem(asset)).map(asset => ({ kind: 'image' as const, label: asset.name, assetId: asset.id, url: asset.url, width: asset.width, height: asset.height, locked: true })),
+      ...projectMaterialDocuments(current).filter(document => documentIds.has(document.id) && document.content?.trim()).map(document => ({ kind: 'prompt' as const, label: document.name, prompt: document.content! })),
+    ];
+    if (!items.length) { onNotify('选中的素材已不可用，请重新选择。'); return; }
+    const rect = workspaceElement.current?.getBoundingClientRect();
+    const position = flow.screenToFlowPosition({ x: rect ? rect.left + rect.width / 2 : window.innerWidth / 2, y: rect ? rect.top + rect.height / 2 : window.innerHeight / 2 });
+    const added = placeOutputNodes(items.map((data, index): StudioNode => ({ id: uid(), type: 'studio', selected: true, position: { x: position.x + index % 3 * 452, y: position.y + Math.floor(index / 3) * 360 }, data })), current.nodes);
+    history();
+    const patch = { nodes: [...current.nodes.map(node => ({ ...node, selected: false })), ...added] };
+    projectRef.current = { ...current, ...patch }; onChange(patch);
+    setSelectedId(added[0].id);
+    requestAnimationFrame(() => {
+      if (projectRef.current.id === current.id && projectRef.current.activeCanvasId === current.activeCanvasId) void flow.fitView({ nodes: added, padding: 0.2, maxZoom: 1, duration: 200 });
+    });
+    onNotify(`已添加 ${added.length} 项素材到当前画布，可撤销。`);
+  };
+  const patchMaterials = (patch: Partial<import('../types').Project>) => {
+    projectRef.current = { ...projectRef.current, ...patch }; onChange(patch);
   };
   const importImages = (files: FileList | File[], targetId?: string, role?: string, dropPoint?: { x: number; y: number }) => trackImport(async isCurrent => {
     const imageFiles = Array.from(files).filter((f) =>
@@ -3333,6 +3364,15 @@ function CanvasWorkspace({
         }
       }}
     >
+      {visible && materialsOpen && <ProjectMaterials
+        project={project} getProject={() => projectRef.current} onChange={patchMaterials}
+        onClose={() => setMaterialsOpen(false)} onReference={addProjectMaterials}
+        onCanvas={asset => addProjectMaterials([asset], [])} onEdit={onEdit} onNotify={onNotify}
+        referenceLabel="添加到当前画布"
+        onManageFolders={() => { setMaterialsOpen(false); setMaterialFoldersOpen(true); }}
+      />}
+      {visible && materialFoldersOpen && <ResourceLibrary project={project} onChange={patchMaterials}
+        onClose={() => { setMaterialFoldersOpen(false); setMaterialsOpen(true); }} />}
       <input
         ref={fileInput}
         type="file"
@@ -3347,6 +3387,9 @@ function CanvasWorkspace({
       />
       <div className="canvas-header">
         <div>
+          <button aria-label="选取项目素材" title="选取项目图片和文档，添加到当前画布" onClick={() => setMaterialsOpen(true)}>
+            <FolderOpen size={15} />项目素材
+          </button>
           <button
             aria-label="查找节点"
             title="查找节点 Ctrl+F"

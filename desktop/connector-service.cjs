@@ -72,10 +72,12 @@ function createConnectorService() {
     if (session.busy) throw Error('上一个请求仍在执行，请勿重复提交。');
     if (!input.arguments || typeof input.arguments !== 'object' || Array.isArray(input.arguments) || JSON.stringify(input.arguments).length > 256 * 1024) throw Error('参数必须为不超过 256 KB 的 JSON 对象。');
     session.busy = true;
+    session.abort = new AbortController();
     try {
       if (session.type === 'MCP') {
         if (!session.tools.some(tool => tool.name === input.tool)) throw Error('工具不在当前连接的发现清单中。');
-        const result = await session.client.callTool({ name: input.tool, arguments: input.arguments }, undefined, { timeout: 120000 });
+        const result = await session.client.callTool({ name: input.tool, arguments: input.arguments }, undefined, { timeout: 120000, signal: session.abort.signal });
+        session.abort.signal.throwIfAborted();
         return session.token ? JSON.parse(JSON.stringify(result).replaceAll(session.token, '[令牌]')) : result;
       }
       if (!['GET', 'POST'].includes(input.tool)) throw Error('API 仅支持 GET / POST。');
@@ -84,7 +86,6 @@ function createConnectorService() {
         if (value !== null && typeof value === 'object') throw Error('GET 查询参数须为文本、数字或布尔值。');
         url.searchParams.set(key, String(value));
       }
-      session.abort = new AbortController();
       const response = await fetch(url, { method: input.tool, redirect: 'error', signal: AbortSignal.any([session.abort.signal, AbortSignal.timeout(30000)]), headers: { Accept: 'application/json', ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}), ...(input.tool === 'POST' ? { 'Content-Type': 'application/json' } : {}) }, ...(input.tool === 'POST' ? { body: JSON.stringify(input.arguments) } : {}) });
       let text = '', bytes = 0; const decoder = new TextDecoder();
       for await (const chunk of response.body || []) { bytes += chunk.length; if (bytes > 4 * 1024 * 1024) throw Error('响应超过 4 MB，请缩小请求范围。'); text += decoder.decode(chunk, { stream: true }); }

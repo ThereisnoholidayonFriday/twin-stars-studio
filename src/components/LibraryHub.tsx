@@ -2,6 +2,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -22,6 +23,7 @@ import {
   reuseAsset,
   renameSharedAsset,
   saveSharedAssetVersion,
+  updateAssetFolder,
 } from "../assetLibrary";
 import {
   isActiveItem,
@@ -47,8 +49,11 @@ import {
   folderContains,
   matchesAssetCategory,
   matchesAssetQuery,
+  assetQueryMatches,
 } from "../assetOrganization";
-import { exportAssets } from "../assetExports";
+import AssetExportStatus, { useAssetExport } from './AssetExportStatus';
+import AssetFolderVersionDetails from './AssetFolderVersionDetails';
+import { folderReference } from '../assetFolderVersions';
 const ImageEditor = lazy(() => import("./ImageEditor"));
 
 export type LibrarySection = "projects" | "shared" | "prompts";
@@ -87,15 +92,21 @@ export default function LibraryHub({
   const [folder, setFolder] = useState("");
   const [category, setCategory] = useState("");
   const [tag, setTag] = useState("");
-  const [exporting, setExporting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedAsset, setSelectedAsset] = useState<SharedAsset | null>(null);
   const [targetId, setTargetId] = useState("");
+  const [detailId, setDetailId] = useState('');
+  const pageRef = useRef<HTMLDivElement>(null);
+  const scrollPositions = useRef<Record<string, number>>({});
+  const scrollKey = `${section}:${selectedProjectId}:${detailId}`;
+  const exportTask = useAssetExport(state, onNotify);
+  const exporting = exportTask.exporting;
   const dialog = useRef<HTMLDialogElement>(null);
   const confirm = useConfirm();
   const projects = state.projects.filter(isActiveItem);
   const shared = state.sharedAssets || [];
   const selectedProject = projects.find((p) => p.id === selectedProjectId);
+  const detail = shared.find(asset => asset.id === detailId);
   const filteredProjects = state.projects.filter(
     (p) =>
       itemStatus(p) === projectStatus &&
@@ -120,6 +131,7 @@ export default function LibraryHub({
     if (selectedAsset) dialog.current?.showModal();
     else dialog.current?.close();
   }, [selectedAsset]);
+  useLayoutEffect(() => { if (pageRef.current) pageRef.current.scrollTop = scrollPositions.current[scrollKey] || 0; }, [scrollKey]);
   const openAsset = (asset: SharedAsset) => {
     setTargetId(
       projects.some((p) => p.id === state.activeProjectId)
@@ -128,26 +140,10 @@ export default function LibraryHub({
     );
     setSelectedAsset(asset);
   };
-  const exportSelection = async (items: SharedAsset[]) => {
-    if (exporting || !items.length) return;
-    setExporting(true);
-    try {
-      const result = await exportAssets(
-        state,
-        items,
-        folder && folder !== "__none"
-          ? assetFolderPath(state, folder).replace(/ \/ /g, "-")
-          : "Twin-Stars-资产",
-      );
-      if (result.status !== "cancelled")
-        onNotify(
-          `已导出 ${items.length} 张原图${items.length > 1 ? "，ZIP 按分类与文件夹整理，并附标签清单" : ""}。`,
-        );
-    } catch (error) {
-      onNotify((error as Error).message);
-    } finally {
-      setExporting(false);
-    }
+  const exportSelection = (items: SharedAsset[], archive = false) => exportTask.start(items, folder && folder !== '__none' ? assetFolderPath(state, folder).replace(/ \/ /g, '-') : 'Twin-Stars-资产', archive);
+  const adoptFolderVersion = (id: string) => {
+    try { updateAssetFolder(state, id, state.activeProjectId); onUpdate(current => updateAssetFolder(current, id, current.activeProjectId)); onNotify('已采用文件夹新版；旧快照、项目图片和画布引用保留。'); }
+    catch (error) { onNotify((error as Error).message); }
   };
   const manage = async (asset: SharedAsset, action: LifecycleAction) => {
     if (
@@ -255,8 +251,14 @@ export default function LibraryHub({
           </div>
           {children}
         </>
+      ) : section === 'shared' && detail ? (
+        <div className="library-page asset-detail-page" ref={pageRef} onScroll={event => { scrollPositions.current[scrollKey] = event.currentTarget.scrollTop; }}>
+          <button className="button secondary" onClick={() => setDetailId('')}><ArrowLeft size={15} />返回资产列表</button>
+          <div className="asset-detail-layout"><img src={detail.url} alt={detail.name} /><div><h1>{detail.name}</h1><p>版本 {detail.version} · {detail.width} × {detail.height} · {itemStatus(detail) === 'active' ? '使用中' : itemStatus(detail) === 'archived' ? '已归档' : '回收站'}</p><p>{assetFolderPath(state, detail.folderId)} · {detail.tags?.join(' / ') || '无标签'}</p><p>来源：{detail.sourceProjectName || detail.folderSource?.folderName || '直接导入'}</p>{detail.folderSource && <p>{detail.folderSource.path} · 来源版本 {detail.folderSource.version}</p>}<h3>项目引用</h3><ul>{state.projects.filter(project => project.assets.some(asset => asset.sharedAssetId === detail.id) || project.assetFolderReferences?.some(ref => ref.members.some(member => member.sharedAssetId === detail.id))).map(project => <li key={project.id}>{project.name} · {project.assets.filter(asset => asset.sharedAssetId === detail.id).length} 份独立副本</li>)}</ul><div className="asset-actions"><button className="button secondary" disabled={exporting || !!detail.deletedAt} onClick={() => void exportSelection([detail])}>导出原文件</button><button className="button secondary" disabled={!isActiveItem(detail)} onClick={() => setEditing(detail)}>编辑图片</button><button className="button primary" disabled={!isActiveItem(detail)} onClick={() => openAsset(detail)}>添加到项目</button></div><p className="lifecycle-note">项目内编辑与移除不会覆盖此原件；历史文件夹版本继续使用已保存的项目副本。</p></div></div>
+          <AssetExportStatus task={exportTask} />
+        </div>
       ) : (
-        <div className="library-page">
+        <div className="library-page" ref={pageRef} onScroll={event => { scrollPositions.current[scrollKey] = event.currentTarget.scrollTop; }}>
           <div className="page-heading">
             <div>
               <span className="eyebrow">
@@ -393,17 +395,16 @@ export default function LibraryHub({
                 onNotify={onNotify}
               />
               {status === "active" &&
-                onUseFolder &&
                 state.assetFolders?.some((f) => f.id === folder) && (
                   <div className="asset-folder-use">
                     <span>
                       <FolderOpen size={15} />
                       {assetFolderPath(state, folder)}
                     </span>
-                    <button
+                    {onUseFolder && <button
                       className="button primary"
                       disabled={
-                        !shared.some(
+                        !state.projects.some(project => project.id === state.activeProjectId && !!folderReference(project, folder)?.members.length) && !shared.some(
                           (a) =>
                             isActiveItem(a) &&
                             folderContains(state, folder, a.folderId),
@@ -412,7 +413,9 @@ export default function LibraryHub({
                       onClick={() => onUseFolder(folder)}
                     >
                       关联并调用到当前项目
-                    </button>
+                    </button>}
+                    <button className="button secondary" disabled={exporting || !shared.some(asset => isActiveItem(asset) && folderContains(state, folder, asset.folderId))} onClick={() => void exportSelection(shared.filter(asset => isActiveItem(asset) && folderContains(state, folder, asset.folderId)), true)}>导出整个文件夹</button>
+                    <AssetFolderVersionDetails state={state} projectId={state.activeProjectId} folderId={folder} onUpdateVersion={adoptFolderVersion} />
                   </div>
                 )}
               {status !== "deleted" && assets.length > 0 && (
@@ -453,6 +456,7 @@ export default function LibraryHub({
                   </button>
                 </div>
               )}
+              <AssetExportStatus task={exportTask} />
               <div className="asset-library-grid">
                 {assets.slice(0, limit).map((a) => (
                   <article className="asset-library-card" key={a.id}>
@@ -474,9 +478,8 @@ export default function LibraryHub({
                     )}
                     <button
                       className="asset-library-image"
-                      disabled={status !== "active"}
-                      onClick={() => setEditing(a)}
-                      aria-label={`编辑资产 ${a.name}`}
+                      onClick={() => setDetailId(a.id)}
+                      aria-label={`查看资产 ${a.name}`}
                     >
                       <img
                         loading="lazy"
@@ -513,8 +516,9 @@ export default function LibraryHub({
                         </div>
                       )}
                       <p>
-                        {a.width} × {a.height}
+                        {a.width} × {a.height} · v{a.version}
                       </p>
+                      {assetQueryMatches(state, a, query).map(reason => <p className="asset-search-reason" key={reason}>命中{reason}</p>)}
                       <p
                         className="shared-asset-source"
                         title={a.sourceProjectName}

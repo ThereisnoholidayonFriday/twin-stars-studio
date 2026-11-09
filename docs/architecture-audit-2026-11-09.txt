@@ -1,0 +1,109 @@
+底层架构核查与修复交接（2026-11-09）
+
+范围与版本
+本轮处理 12 项运行与数据问题，以及项目资料入口重复。仅修改本地源码、构建和隔离测试；未安装、未替换应用、未推送、未发布、未提升版本号、未调用付费模型。
+当前源码和已安装程序均为 0.1.59。历史对话里的 0.1.43 不是本次基线。
+已安装位置：E:\Twin Stars studio\Twin Stars Studio.exe。
+开始和结束核对的 app.asar SHA-256 均为：
+9a57ea36d61bcb882392fb6cac25e30d5dda466f5bb1fa4324a84060884d6460
+Git 基线：f1598fc0fbba860a429c880a6026cf5976f99577。
+
+如何区分既有改动和本轮改动
+开始时工作区已经有大量未提交修改，包括四模块界面、资料持久化、资产文件夹及品牌资料改动。本轮保留全部既有修改，没有执行 reset、checkout、clean，也没有把它们计作本轮修复。
+先前 docs/audit-fixes-2026-11-09.md 中 A01–A13 是另一轮清单，不等同于本轮 12 项。
+开始前完整源码快照、状态和差异位于 build-cache/architecture-audit-20261109/before、before-status.txt、before-diff.patch。
+10 个关键后端文件与安装包逐字节相同；8 个前端源文件与既有打包源码相同，4 个主要前端包与安装包逐字节相同。见 baseline.json 和 installed-verification.json。
+“这些冲突和重复了”按资料入口重复处理，没有据此认定 Git 合并冲突，也没有覆盖其他工作的修改。
+
+逐项核查
+
+1. 导入路径误授权：确认存在，已修复。
+   localSourcePath 保留为来源记录，不再触发 folders.grant。只对本轮用户实际提交的路径建立新授权；已有链接通过后台授权表和项目范围重新解析，不相信导入对象里的路径。保留旧 linkedFolder 兼容和分类。
+   文件：desktop/project-inputs.cjs；tests/projectInputs.test.mjs。
+   验证：来源备注不授权、文档内路径指令不授权、明确用户路径可授权、失效或伪造授权拒绝。
+
+2. 4K 配置被固定 2K 覆盖：确认 Max API 路径存在，已修复请求规格。
+   软件模型 API 按批准资产的尺寸选择 1K/2K/4K，预检、尺寸证据键、预占记录、dispatch 文件和实际请求保持一致。Lovart 保持原合同明确要求的 2K，未静默改动原合同。
+   文件：desktop/generation-spec.cjs、desktop/skill-runner.cjs。
+   验证：本地检查实际 Gemini 请求的 imageConfig.imageSize 为 4K；既有真实控制程序的模拟全流程集成测试通过。
+   边界：没有调用收费生成；服务商是否实际返回该尺寸仍须通过既有样图实测，不能将请求参数当作实测成功。
+
+3. 大图内存风险：确认 2400 MB 缓冲上限存在，已收紧该路径。
+   原图读取限制为 64 MB，流式超限立即取消，不再逐块复制一次；项目缓存前检查解码尺寸，最多 4000 万像素，动图累计帧；缓存串行处理，最多接受 4 个待处理任务。超限明确报错，不偷偷缩图。保留 BMP 尺寸检查支持。
+   文件：desktop/image-files.cjs、desktop/main.cjs。
+   验证：声明超限、无 Content-Length 的流式超限、压缩图尺寸异常、正常 PNG/BMP、原始文件字节保留。
+   边界：这是单张图片及缓存并发的保护，不是整个项目的内存配额；大量已保存 base64 图片仍可能增加内存占用。
+
+4. 切页丢失草稿、引用及撤销：确认存在，已修复。
+   对话保存文档 ID、编辑消息状态和编辑前草稿；卸载前回写当前草稿。画布撤销/重做归属各自画布并随项目保存，每个栈最多 30 项，合计约 2M JSON 字符上限。继续释放闲置页面，不要求所有后台界面常驻。
+   文件：src/components/Workbench.tsx、Canvas.tsx、src/types.ts、projectConversations.ts、projectCanvases.ts、canvasUndo.ts。
+   验证：真实 React 卸载重开、取消编辑恢复、撤销按钮重开仍有效；序列化后子对话/子画布数据隔离。
+   边界：崩溃前尚未完成持久化的最后修改不能保证恢复；导入项目不会继承运行中的撤销历史。
+
+5. 同名文档错引用：确认存在，已修复。
+   新消息登记 documentIds；编辑按 ID 恢复。旧消息只有文件名时，仅恢复唯一匹配；同名歧义或缺失会提示重新选择，不会把同名文件全部选中。导入校验新增引用字段。
+   文件：src/composerReferences.ts、components/Workbench.tsx、types.ts、utils.ts。
+   验证：两个同名文件只引用指定 ID；旧同名附件不猜测；错误类型导入被拒绝；真实界面编辑复现通过。
+
+6. ImageEditor 缩放塌缩：确认负缩放及最小尺寸处理存在风险，已修复。
+   处理负数/非有限变换；禁用当前数据结构不能保存的翻转；按实际缩放设置最小拖拽边界；零尺寸容器不覆盖有效尺寸；大画布适配小容器。有效原始画布尺寸不被静默缩小。
+   文件：src/editorGeometry.ts、components/ImageEditor.tsx。
+   验证：负缩放、NaN、超大画布适配、原尺寸保留；真实编辑器加载与导出通过。
+   边界：未进行所有显卡、DPI 和触控设备组合测试。
+
+7. PSD 画布外像素裁掉：确认存在，已修复。
+   单层按完整图层边界导出，保留负 left/top；合成预览仍为画布范围。分配前按实际图层边界核算内存，包含编码工作空间。
+   文件：src/components/ImageEditor.tsx、imageEditorTools.ts、editorGeometry.ts。
+   验证：真实 Electron/Konva 编辑器导出 20×20 PSD，重读得到 40×40 图层、left=-10、top=-10，画布外像素仍不透明；既有 PSD/PSB 字节往返测试通过。
+   边界：这是 ag-psd 重读验证，不是 Photoshop 实机重开/编辑验证；原先留待验证的 Photoshop 项目没有被标记通过。
+
+8. 渲染进程崩溃只记日志：确认存在，已增加恢复交互。
+   异常退出后说明原因和未保存内容风险，用户可重新载入已保存项目或暂不恢复；不自动重发后台任务，不循环自动刷新。
+   文件：desktop/renderer-recovery.cjs、desktop/main.cjs。
+   验证：选择恢复/拒绝、重复崩溃通知互斥；隔离 Electron 中实际强制渲染进程崩溃，恢复选择后重新加载，已存数据仍在。
+
+9. 请求悬挂与停止：部分既有保护已经存在，本轮补足中止本地等待。
+   原有“暂停新增调用”保留持久化预占和未知请求保护。新增“停止新增调用并中止本地等待”；取消任务也中断匹配 runId 的请求。模型传输设 30 分钟上限；Lovart 生成有可取消信号和有界等待。中止网络不宣称服务商已取消或退款，未知结果保留台账，不能重发同一 callId。
+   文件：desktop/studio-models.cjs、studio-services.cjs、lovart-adapter.cjs、server/modelFetch.mjs、src/components/SkillRunPanel.tsx。
+   验证：悬挂模型调用中止后标为 uncertain、同一请求禁止重发、其他 runId 不受影响、真实本地 HTTP 取消、Lovart 连接前取消。
+   边界：没有实际连接外部 Lovart 或付费模型验证远端取消；网络取消不等于停止远端计费。
+
+10. 长聊天全量渲染：确认存在，已改为有界分页。
+   每页最多 60 条消息，提供更早、较新和回到最新的入口，不删除历史。
+   文件：src/components/Workbench.tsx。
+   验证：真实界面载入 1000 条模拟消息，DOM 只渲染 60 条。
+   边界：消息仍完整保存在项目内；本轮没有将整个聊天存储重写为数据库分页。
+
+11. 金额预算/费用台账：原有“未知费用不计为零”的说明是正确的；金额封顶尚未实现。
+   本轮只记录服务商明确返回且带币种的费用；按币种分别合计，显示费用未知次数，不根据 token 或失败状态编造价格；界面明确现有预算只限制生成次数。
+   文件：desktop/call-ledger.cjs、src/components/RunUsage.tsx。
+   验证：真实零费用与未知费用区分、不同币种不混加、无效或估算费用不当作账单。
+   剩余：目前没有可靠的调用前价格/余额预占接口，不能承诺“金额不超限”。现有适配器没有明确费用数据时仍显示未知。后续若实现金额硬上限，需要独立的价格来源、预占和结算合同。
+
+12. 连接器忙时不能断开：确认界面存在，已修复。
+   执行中可停止等待并断开；晚到结果不能重新激活会话。MCP 调用增加取消信号，HTTP 已有 AbortController 继续使用；不自动重试有副作用调用。
+   文件：src/components/ConnectorSession.tsx、desktop/connector-service.cjs。
+   验证：本地真实 HTTP 悬挂 POST、真实 MCP 悬挂读取断开、真实 React 忙时按钮可用、取消后晚到结果忽略。
+
+资料入口
+“项目素材”作为统一浏览/选用入口；需求页不再独立放一套文件列表。关联目录、导入副本和路径备注在同一个素材面板中解释清楚；关联管理仍操作原 linkedFolders/linkedFolder 数据，导入操作仍保留原 documents/assets。
+总管与成员入口复用同一个面板；画布目录管理明确称“关联文件夹”。没有合并或删除原目录、文档或图片。
+文件：src/components/ProjectMaterials.tsx、ProjectResources.tsx、ProjectMembers.tsx、ProjectCoordinator.tsx、Workbench.tsx。
+截图原件未取到，按协调对话确认的源码入口关系实施，未臆测截图中的其他细节。
+
+验证记录
+开始前：142 个测试文件、1060 项通过。
+完整回归、构建和界面测试的最终结果以 build-cache/architecture-audit-20261109/manifest.json 及下列原始日志为准：
+  build-cache/architecture-audit-20261109/final-tests.log
+  build-cache/architecture-audit-20261109/build.log
+  build-cache/architecture-audit-20261109/ui/report.json
+  build-cache/architecture-audit-20261109/import-regression.log
+真实界面验收共 11 项，包含真实 PSD 导出重读和渲染进程崩溃恢复。
+曾失败：新增测试的夹具缺少假 API token、错误的项目构造参数，以及 UI 脚本缺少 onEvent/选择器转义；修正后通过。第一次直接运行 vitest 未排除大型构建目录，已停止，改用项目 pnpm test。Windows 沙盒阻止 Electron 读取运行目录，采用授权的隔离隐藏窗口测试，不修改系统 ACL。
+未运行：真实付费生成、外部 Lovart 端到端、真实 Photoshop 重开、独立安装包升级/回滚、覆盖现有应用。未伪造这些验收通过。
+构建存在既有的大 chunk 提示，不是构建失败。
+
+建议后续版本合并范围
+将 manifest.json 列明的本轮文件作为一组功能修复审查；同时保留 before 快照中的既有四模块等改动。不要用完整工作区 diff 将前一轮工作重复归入本轮，也不要直接运行历史 scoped-local 打包脚本覆盖安装包。
+本轮不提交 Git、不发布、不更新现有程序。后续“版本更新”流程应从已审查源码重新构建独立候选，备份项目后进行安装/回滚验证，再按用户授权更新本机或发布。
+不能把“金额封顶”“远端撤销计费”“Photoshop 实机可编辑交付”写入已完成更新说明。

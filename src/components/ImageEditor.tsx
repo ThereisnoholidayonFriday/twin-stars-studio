@@ -1,3 +1,4 @@
+import { editorDimension, editorFitScale, transformedSize, pixelBounds } from '../editorGeometry';
 import { useEffect, useRef, useState } from "react";
 import { uniqueImageDownloadName } from "../imageDownloads";
 import { encodePhotoshop } from '../photoshopExport';
@@ -116,8 +117,8 @@ function ImageShape({
         onUpdate({
           x: node.x(),
           y: node.y(),
-          width: Math.max(8, (layer.width || 1) * node.scaleX()),
-          height: Math.max(8, (layer.height || 1) * node.scaleY()),
+          width: transformedSize(layer.width || 1, node.scaleX(), 8),
+          height: transformedSize(layer.height || 1, node.scaleY(), 8),
           rotation: node.rotation(),
         });
         node.scaleX(1);
@@ -155,8 +156,8 @@ export default function ImageEditor({
         ],
   );
   const [artSize, setArtSize] = useState({
-    width: asset.width || 1024,
-    height: asset.height || 1024,
+    width: editorDimension(asset.width),
+    height: editorDimension(asset.height),
   });
   const [tool, setTool] = useState<"select" | "text" | "mask" | "crop">(
     "select",
@@ -218,15 +219,7 @@ export default function ImageEditor({
         ?.focus();
   }, [closePrompt]);
   const selected = layers.find((l) => l.id === selectedId);
-  const scale =
-    Math.max(
-      0.05,
-      Math.min(
-        (containerSize.width - 72) / artSize.width,
-        (containerSize.height - 72) / artSize.height,
-        1,
-      ),
-    ) * zoomFactor;
+  const scale = editorFitScale(artSize.width, artSize.height, containerSize.width, containerSize.height, zoomFactor);
   const stageWidth = artSize.width * scale;
   const stageHeight = artSize.height * scale;
   const ratio =
@@ -250,7 +243,7 @@ export default function ImageEditor({
     if (!el) return;
     const observer = new ResizeObserver((entries) => {
       const rect = entries[0].contentRect;
-      setContainerSize({ width: rect.width, height: rect.height });
+      if (rect.width > 0 && rect.height > 0) setContainerSize({ width: rect.width, height: rect.height });
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -756,11 +749,16 @@ export default function ImageEditor({
     setJob(`正在导出 ${format.toUpperCase()}`);
     setJobError("");
     try {
-      assertEditorExportBudget(artSize.width, artSize.height, layers);
       const stage = stageRef.current!;
       if (!stage) throw new Error("画布未准备好。");
       controller.signal.throwIfAborted();
       const pixels = new Map<string, PixelData>();
+      const bounds = new Map(layers.filter(layer => layer.type !== "blank").map(layer => {
+        const node = stage.findOne(`#${layer.id}`);
+        if (!node) throw new Error(`图层「${layer.name}」尚未载入`);
+        return [layer.id, pixelBounds(node.getClientRect({ relativeTo: stage }))];
+      }));
+      assertEditorExportBudget(artSize.width, artSize.height, layers, bounds);
       const saved = stage
         .find("Image,Text,Line,Rect,Transformer")
         .map((node) => ({ node, visible: node.visible() }));
@@ -794,7 +792,12 @@ export default function ImageEditor({
             throw new Error(`图层「${layer.name}」尚未载入。`);
           node.show();
           stage.draw();
-          pixels.set(layer.id, capture());
+          const box = bounds.get(layer.id)!;
+          const canvas = node.toCanvas({ x: box.left * scale, y: box.top * scale, width: box.width * scale, height: box.height * scale, pixelRatio: 1 / scale });
+          const context = canvas.getContext("2d");
+          if (!context) throw new Error("无法读取图层像素");
+          pixels.set(layer.id, context.getImageData(0, 0, canvas.width, canvas.height));
+          canvas.width = 0; canvas.height = 0;
           node.hide();
           saved.forEach(({ node, visible }) => node.visible(visible));
           stage.draw();
@@ -817,6 +820,7 @@ export default function ImageEditor({
         exportLayers,
         pixels,
         composite!,
+        bounds,
       );
       controller.signal.throwIfAborted();
       setJob(`正在后台编码 ${format.toUpperCase()}，可随时取消`);
@@ -1163,14 +1167,8 @@ export default function ImageEditor({
                             updateLayer(layer.id, {
                               x: n.x(),
                               y: n.y(),
-                              width: Math.max(
-                                20,
-                                (layer.width || 100) * n.scaleX(),
-                              ),
-                              fontSize: Math.max(
-                                4,
-                                (layer.fontSize || 32) * n.scaleY(),
-                              ),
+                              width: transformedSize(layer.width || 100, n.scaleX(), 20),
+                              fontSize: transformedSize(layer.fontSize || 32, n.scaleY(), 4),
                               rotation: n.rotation(),
                             });
                             n.scaleX(1);
@@ -1203,10 +1201,11 @@ export default function ImageEditor({
                       anchorSize={7}
                       borderStrokeWidth={1.3}
                       rotateEnabled={true}
+                      flipEnabled={false}
                       onTransformStart={record}
                       boundBoxFunc={(oldBox, newBox) =>
-                        Math.abs(newBox.width) < 8 ||
-                        Math.abs(newBox.height) < 8
+                        !Object.values(newBox).every(Number.isFinite) || newBox.width < 8 * scale ||
+                        newBox.height < 8 * scale
                           ? oldBox
                           : newBox
                       }

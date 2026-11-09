@@ -7,6 +7,8 @@ import {
   applyBrand,
   createBrand,
   editableBrandGuidance,
+  brandVersion,
+  previewBrandApplication,
 } from "./brandLibrary";
 it("migrates all existing brand variants once and retains project contents", () => {
   const a = {
@@ -24,6 +26,41 @@ it("migrates all existing brand variants once and retains project contents", () 
   expect(state.brands?.map((b) => b.brandRules)).toEqual(["规则A", "规则B"]);
   expect(state.projects[0].brandRules).toBe("规则A");
   expect(ensureBrandLibrary(state)).toBe(state);
+});
+
+it("pins monotonic brand versions and rejects stale application previews", () => {
+  const project = makeProject("A"), other = makeProject("B");
+  const brand = createBrand("Brand");
+  let state = saveBrand({ ...initialState(), projects: [project, other], brands: [] }, brand);
+  expect(brandVersion(state.brands![0])).toBe(1);
+  const preview = previewBrandApplication(state.brands![0], project);
+  state = saveBrand(state, { ...state.brands![0], brandRules: "New rule" });
+  expect(brandVersion(state.brands![0])).toBe(2);
+  expect(applyBrand(state, brand.id, project.id, preview)).toBe(state);
+  const latest = previewBrandApplication(state.brands![0], project);
+  const changedProject = { ...state, projects: [{ ...project, brandRules: "Concurrent edit" }, other] };
+  expect(applyBrand(changedProject, brand.id, project.id, latest)).toBe(changedProject);
+  const applied = applyBrand(state, brand.id, project.id, latest);
+  expect(applied.projects[0].brandProfileVersion).toBe(2);
+  expect(applied.projects[1]).toBe(other);
+  expect(applied.projects[0].assets).toBe(project.assets);
+  expect(applied.projects[0].tasks).toBe(project.tasks);
+  const edited = saveBrand(applied, { ...applied.brands![0], brandRules: "Later edit" });
+  expect(edited.projects[0].brandRules).toBe("New rule");
+  expect(edited.projects[0].brandProfileVersion).toBe(2);
+  expect(brandVersion(edited.brands![0])).toBe(3);
+});
+
+it("shows original-file replacements even when filenames are unchanged and deep-copies provenance", () => {
+  const document = { id: "manual", name: "Manual.pdf", type: "application/pdf", size: 10, status: "attached" as const, storageKey: "old" };
+  const project = { ...makeProject("A"), brandDocuments: [document] };
+  const brand = { ...createBrand("Brand"), brandDocuments: [{ ...document, storageKey: "new" }], brandRuleRevisions: { layout: { text: "manual override", updatedAt: "2026-11-09T00:00:00Z" } }, brandSummary: { modelId: "model", generatedAt: "2026-11-09T00:00:00Z", sourceDocumentIds: ["manual"], sourceVersions: { manual: "v1" }, warnings: [], rules: [{ id: "rule", section: "layout" as const, origin: "document" as const, text: "quote", sources: [{ sourceId: "text", documentId: "manual", documentName: "Manual.pdf", version: "v1", kind: "text" as const, locator: "第1行", quote: "quote" }] }] } };
+  expect(previewBrandApplication(brand, project).sections.find(section => section.key === "brandDocuments")?.changed).toBe(true);
+  const state = applyBrand(saveBrand({ ...initialState(), projects: [project], brands: [] }, brand), brand.id, project.id);
+  state.projects[0].brandSummary!.rules![0].sources[0].quote = "edited in project";
+  state.projects[0].brandRuleRevisions!.layout!.text = "project edit";
+  expect(brand.brandSummary.rules[0].sources[0].quote).toBe("quote");
+  expect(brand.brandRuleRevisions.layout.text).toBe("manual override");
 });
 it("applies font/logo snapshots and summary provenance without changing project language", () => {
   const project = { ...makeProject("English project"), language: "English" };

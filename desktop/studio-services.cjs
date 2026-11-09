@@ -12,7 +12,7 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
   const models = require('./studio-models.cjs').createStudioModels(credentials, undefined, ledger);
   const lovart = require('./lovart-adapter.cjs').createLovartAdapter(profile, credentials);
   const trackedLovart = { ...lovart,
-    generate: (input, trace) => ledger.run({ modelId: 'lovart' }, 'image', trace, () => lovart.generate(input)),
+    generate: (input, trace) => ledger.run({ modelId: 'lovart' }, 'image', trace, () => lovart.generate(input, trace)),
     query: (taskId, trace) => ledger.run({ modelId: 'lovart' }, 'query', trace, () => lovart.query(taskId)),
   };
   const runner = (runnerFactory || require('./skill-runner.cjs').createSkillRunner)({ profile, controller, materials, models, web, registry, lovart: trackedLovart, memory, notify });
@@ -166,9 +166,25 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
       case 'runs.events': return runner.events(input.id, input.after, input.limit);
       case 'runs.confirm': return runner.confirm(input.id, input);
       case 'runs.pause': return runner.pause(input.id);
-      case 'runs.cancel': return runner.cancel(input.id);
+      case 'runs.stop-wait': {
+        const result = await runner.pause(input.id);
+        models.abortRun(input.id);
+        lovart.abortRun(input.id);
+        return result;
+      }
+        case 'runs.cancel': {
+          const result = await runner.cancel(input.id);
+          models.abortRun(input.id);
+          lovart.abortRun(input.id);
+          return result;
+        }
       case 'runs.resume': return runner.resume(input.id);
+      case 'runs.retry-save':
+        if (ledger.hasActiveRun(input.id)) throw new Error('原请求仍在处理中，请等待返回后恢复保存');
+        return runner.retrySave(input.id);
       case 'runs.control':
+        if (input.action === 'cancel') { const result = await runner.cancel(input.id); models.abortRun(input.id); lovart.abortRun(input.id); return result; }
+        if (input.action === 'retry-text-request' && ledger.hasActiveRun(input.id)) throw new Error('主进程仍在等待原请求，不能发起另一次请求');
         if (input.action === 'resolve-unknown' && ledger.hasActiveRun(input.id)) throw new Error('主进程仍在等待原请求，尚不能确认未生成结果');
         return runner.control(input.id, input.action, input.value);
       case 'runs.refresh': return runner.refreshInputs(input.id, input.project, input.models, await settings());

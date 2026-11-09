@@ -14,12 +14,16 @@ export function materialRecoveryView(coverage: ReadingCoverageRow[] = []) {
   };
 }
 
-export function readingExecutionState(run: { status?: string; workerActive?: boolean }, pendingAction = '') {
+export type ReadingRunState = { status?: string; workerActive?: boolean; storage?: { state: string }; failure?: { kind: string } };
+export function readingExecutionState(run: ReadingRunState, pendingAction = '') {
+  if (pendingAction === 'runs.retry-save') return '正在恢复保存';
+  if (run.storage?.state === 'failed' || run.failure?.kind === 'storage') return '保存待恢复';
+  if (run.failure?.kind === 'model_unknown') return '请求待核对';
   if (pendingAction === 'runs.pause' || run.status === 'paused' && run.workerActive) return '正在暂停';
   if (pendingAction === 'runs.resume') return '正在恢复';
   if (run.status === 'running') return run.workerActive ? '执行中' : '等待后台恢复';
   if (run.status === 'queued') return '排队中';
   if (run.status === 'paused') return '已暂停';
-  if (run.status === 'blocked') return '等你补读';
+  if (run.status === 'blocked') return run.failure?.kind === 'parse' ? '文件待修复' : run.failure?.kind ? '问题待处理' : '等你补读';
   return '已保存';
 }

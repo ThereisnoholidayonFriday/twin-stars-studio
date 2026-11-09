@@ -2,6 +2,7 @@ import { zip, unzip, strToU8, strFromU8 } from 'fflate';
 import type { Project } from './types';
 import { createProjectExport, validateImportedProject, downloadFile } from './utils';
 import { readLocalFile, saveLocalFile, removeLocalFile } from './localLibrary';
+import { brandDocumentVersions, remapBrandSummary } from './brandProvenance';
 
 const groups = ['documents', 'brandDocuments', 'brandFontDocuments', 'brandLogoDocuments', 'researchDocuments'] as const;
 const LIMIT = 512 * 1024 * 1024;
@@ -26,6 +27,7 @@ export async function createProjectBundle(project: Project) {
     entries.push({ group, index, path, sha256: await digest(bytes), size: bytes.length });
   }
   files['bundle.json'] = strToU8(JSON.stringify({ format: 'twin-stars-bundle', version: 1, entries, missing,
+    brandDocumentVersions: brandDocumentVersions(project.brandDocuments || []),
     scope: '项目记录、图片及可读取的文档原文件；不含 API 密钥、目录授权和后台执行检查点。导入后任务暂停。' }));
   if (total > LIMIT) throw Error('项目资料包超过 512 MB，请拆分项目后导出。');
   const bytes = await new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => zip(files, { level: 1 }, (error, data) => error ? reject(error) : resolve(data as Uint8Array<ArrayBuffer>)));
@@ -50,6 +52,7 @@ export async function importProjectBundle(file: File): Promise<{ project: Projec
   if (!files['project.json'] || !files['bundle.json']) throw Error('资料包缺少项目或附件清单。');
   const manifest = JSON.parse(strFromU8(files['bundle.json']));
   if (manifest.format !== 'twin-stars-bundle' || manifest.version !== 1 || !Array.isArray(manifest.entries) || !Array.isArray(manifest.missing) || manifest.missing.some((v: unknown) => typeof v !== 'string')) throw Error('不支持的资料包格式。');
+  if (manifest.brandDocumentVersions !== undefined && (!manifest.brandDocumentVersions || typeof manifest.brandDocumentVersions !== 'object' || Array.isArray(manifest.brandDocumentVersions) || Object.keys(manifest.brandDocumentVersions).length > 10000 || Object.entries(manifest.brandDocumentVersions).some(([id, version]) => id.length > 200 || typeof version !== 'string' || version.length > 200000))) throw Error('品牌原文件版本清单无效。');
   const source = JSON.parse(strFromU8(files['project.json']));
   const project = validateImportedProject(source);
   const seen = new Set<string>();
@@ -70,6 +73,12 @@ export async function importProjectBundle(file: File): Promise<{ project: Projec
       saved.push(stored.storageKey); doc.storageKey = stored.storageKey;
     }
   } catch (error) { await Promise.allSettled(saved.map(key => removeLocalFile(key))); throw error; }
+  if (project.brandSummary && manifest.brandDocumentVersions) {
+    // Rebind only a source version that matched the exported current original
+    // and whose bundled bytes were verified and successfully restored. A stale
+    // rule for an older manual must never point at the newly uploaded manual.
+    project.brandSummary = remapBrandSummary(project.brandSummary, source.project.brandDocuments || [], project.brandDocuments || [], manifest.brandDocumentVersions);
+  }
   const missing = groups.flatMap(group => (project[group] || []).filter(doc => doc.status !== 'demo' && !doc.storageKey).map(doc => `${group}: ${doc.name}`));
   project.messages = project.messages.slice(0, source.project.messages.length);
   project.messages.push({ id: crypto.randomUUID(), role: 'system', time: new Date().toISOString(), text: `资料包已恢复 ${saved.length} 份原文件。${missing.length ? `以下原文件未在导出时找到：${missing.join('、')}` : '包内原文件校验通过。'} 目录授权和后台执行检查点不随资料包迁移，自动任务保持暂停。` });

@@ -1,6 +1,6 @@
 import type { StudioState, Project } from "./types";
 import { reuseAssetFolder } from "./assetLibrary";
-import { folderContains } from "./assetOrganization";
+import { folderReferenceAssets } from './assetFolderVersions';
 import {
   canvasProject,
   normalizeProject,
@@ -117,16 +117,7 @@ export function callAssetFolder(
   }
   const next = reuseAssetFolder(state, folderId, target.projectId);
   const project = next.projects.find((p) => p.id === target.projectId)!;
-  const sourceIds = new Set(
-    (state.sharedAssets || [])
-      .filter(
-        (a) => isActiveItem(a) && folderContains(state, folderId, a.folderId),
-      )
-      .map((a) => a.id),
-  );
-  const assets = project.assets.filter(
-    (a) => isActiveItem(a) && a.sharedAssetId && sourceIds.has(a.sharedAssetId),
-  );
+  const assets = folderReferenceAssets(project, folderId);
   if (target.mode === "workbench") return { state: next, assets };
   const canvas = canvasProject(project, target.canvasId);
   if (!canvas.activeCanvasId) throw new Error("请先恢复或新建目标画布。");

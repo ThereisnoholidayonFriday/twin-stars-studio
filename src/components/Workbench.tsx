@@ -1,3 +1,4 @@
+import { messageDocumentIds } from '../composerReferences';
 import InlineDisplay from './InlineDisplay';
 import ImageResultCard from './ImageResultCard';
 import InlineInput, { insertInline } from './InlineInput';
@@ -68,7 +69,6 @@ import type {
   WorkbenchProps,
 } from "../types";
 import "./Workbench.css";
-import LocalFiles from "./LocalFiles";
 import ResearchPanel from "./ResearchPanel";
 import MaxWorkflowPanel from "./MaxWorkflowPanel";
 import { resolveSkillPrompt } from "../skillInvocation";
@@ -86,6 +86,7 @@ import { linkedFolderPatch, projectFolders } from "../projectResources";
 import { isChildConversation } from '../projectConversations';
 import { ResourceLibrary, ResourceSources } from "./ProjectResources";
 import ProjectMaterials from './ProjectMaterials';
+import CoordinatorStage from './CoordinatorStage';
 import { projectMaterialDocuments, reusableImageIds } from '../projectMaterials';
 import ModelCallDetails from "./ModelCallDetails";
 import ImageGenerationProgress from "./ImageGenerationProgress";
@@ -183,6 +184,7 @@ export default function Workbench({
   onChange,
   onCanvas,
   onEdit,
+  onCollect,
   onAngle,
   onNotify,
   onSettings,
@@ -194,6 +196,8 @@ export default function Workbench({
   const imageSettings = workbenchImageSettings(project.workbenchImageSettings);
   const [showDeletedMessages, setShowDeletedMessages] = useState(false);
   const libraryAssets = activeAssets(project);
+  const [messageOffset, setMessageOffset] = useState(0);
+  useEffect(() => { setMessageOffset(0); }, [showDeletedMessages]);
   const visibleMessages = project.messages.filter((m) =>
     showDeletedMessages ? !!m.deletedAt : !m.deletedAt,
   );
@@ -242,13 +246,16 @@ export default function Workbench({
     for (const id of next.filter(id => !old.includes(id))) { const asset = projectRef.current.assets.find(a => a.id === id); if (asset) kept.push({ type: 'image', id, label: asset.name, url: asset.url, version: String(asset.version) }); }
     return kept.map(encodePart).join('');
   });
-  const [documentIds, setDocumentIds] = useState<string[]>([]);
-  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [documentIds, setDocumentIds] = useState<string[]>(project.composerSession?.documentIds || []);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(project.composerSession?.editingMessageId || null);
   const draftBeforeEdit = useRef<{
     text: string;
     images: string[];
     documents: string[];
-  } | null>(null);
+  } | null>(project.composerSession?.beforeEdit || null);
+  const composerSession = { documentIds, editingMessageId, beforeEdit: draftBeforeEdit.current };
+  const composerRef = useRef({ composerDraft: decodeParts(message), composerSession });
+  composerRef.current = { composerDraft: decodeParts(message), composerSession };
   const [materialSelection, setMaterialSelection] =
     useState<MaterialSelection | null>(null);
   const allDocuments = projectMaterialDocuments(project);
@@ -258,6 +265,11 @@ export default function Workbench({
   const [referencePickerOpen, setReferencePickerOpen] = useState(false);
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
+  useEffect(() => {
+    const open = (event: Event) => { if ((event as CustomEvent).detail?.projectId === project.id) setMaterialsOpen(true); };
+    window.addEventListener('studio:project-materials-open', open);
+    return () => window.removeEventListener('studio:project-materials-open', open);
+  }, [project.id]);
   const [projectImagesOpen, setProjectImagesOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const referenceAssets = referenceIds.flatMap((id) => {
@@ -293,6 +305,7 @@ export default function Workbench({
   useEffect(() => {
     mountedRef.current = true;
     return () => {
+      changeRef.current(composerRef.current);
       mountedRef.current = false;
     };
   }, []);
@@ -304,9 +317,9 @@ export default function Workbench({
     setDocumentPreview(null);
   }, [project.id]);
   useEffect(() => {
-    setDocumentIds([]);
-    setEditingMessageId(null);
-    draftBeforeEdit.current = null;
+    setDocumentIds(project.composerSession?.documentIds || []);
+    setEditingMessageId(project.composerSession?.editingMessageId || null);
+    draftBeforeEdit.current = project.composerSession?.beforeEdit || null;
     setMaterialSelection(null);
     setReferencePickerOpen(false);
     setProjectImagesOpen(false);
@@ -338,8 +351,9 @@ export default function Workbench({
   const go = (stage: Stage) => {
     setTab(stage);
     window.dispatchEvent(new CustomEvent("studio:coordinator-open", { detail: { projectId: project.id, section: "workspace" } }));
-    if (!projectRef.current.maxWorkflow) patch({ stage });
+    if (!projectRef.current.maxWorkflow && !projectRef.current.skillRunId) patch({ stage });
   };
+  useEffect(() => { patch({ composerSession }); }, [documentIds, editingMessageId]);
   useEffect(() => { if ((project.composerDraft || []).map(encodePart).join('') !== message) patch({ composerDraft: decodeParts(message) }); }, [message]);
   useEffect(() => {
     const close = (e: PointerEvent) => { const target = e.target as HTMLElement; if (!target.closest('.wb-mention-menu,.inline-input')) setMention(null); if (!target.closest('.wb-reference-picker,.wb-attachment-menu')) setReferencePickerOpen(false); };
@@ -646,13 +660,9 @@ export default function Workbench({
         libraryAssets.some((asset) => asset.id === id),
       ),
     );
-    setDocumentIds(
-      allDocuments
-        .filter((document) =>
-          entry.attachments?.includes(document.relativePath || document.name),
-        )
-        .map((document) => document.id),
-    );
+    const ids = messageDocumentIds(entry, allDocuments);
+    setDocumentIds(ids);
+    if (entry.attachments?.length && !entry.documentIds && ids.length < entry.attachments.length) onNotify('部分旧附件名称重复或资料已缺失，请重新选择对应文件。');
     setMention(null);
     requestAnimationFrame(() => {
       chatInputRef.current?.focus();
@@ -789,6 +799,7 @@ export default function Workbench({
       inlineParts: decodeParts(rawText),
       time: now(),
       assetIds: references.map((a) => a.id),
+      documentIds: requestDocuments.map(document => document.id),
       attachments: requestDocuments.map(
         (document) => document.relativePath || document.name,
       ),
@@ -1166,7 +1177,7 @@ export default function Workbench({
 <div className="wb-workspace">
             <header className="wb-workspace-header">
               <div>
-                <h1>项目资料</h1>
+                <h1>阶段资料与结果</h1>
               </div>
               <button
                 className="button secondary wb-settings-button"
@@ -1217,20 +1228,7 @@ export default function Workbench({
               )}
               {tab === "intake" && (
                 <>
-                  <LocalFiles
-                    key={project.id}
-                    documents={project.documents}
-                    sourcePath={project.localSourcePath}
-                    scopeKey={project.id + ":brief"}
-                    onPathChange={(localSourcePath) =>
-                      patch({ localSourcePath })
-                    }
-                    onDocumentsChange={(documents) => patch({ documents })}
-                    onImported={acceptDocuments}
-                    onNotify={onNotify}
-                    title="资料与需求文件"
-                    description="添加图需、产品照片或文件夹，原始文件保存在本机。"
-                  />
+                  <button className="button secondary" onClick={() => setMaterialsOpen(true)}>打开项目素材 · 导入、关联与选用资料</button>
                   <div className="wb-brief-grid">
                     <label className="field">
                       销售平台
@@ -1477,7 +1475,7 @@ export default function Workbench({
                   </div>
                 </>
               )}
-              {project.skillRunId && ["directions", "samples", "production"].includes(tab) && <div className="wb-locked-stage"><h3>由项目总管连续执行</h3><p>当前大纲、样图选择、制作队列和审核记录集中在执行进度中。</p><button className="button primary" onClick={() => window.dispatchEvent(new CustomEvent("studio:coordinator-open", { detail: project.id }))}>查看执行进度与待确认事项</button></div>}
+              {project.skillRunId && <CoordinatorStage stage={tab} project={project}/>}
               {tab === "research" && !project.maxWorkflow && (
                 <ResearchPanel
                   project={project}
@@ -1584,7 +1582,7 @@ export default function Workbench({
       }}
     >
       {resourcesOpen && <ResourceLibrary project={project} onChange={patch} onClose={() => { setResourcesOpen(false); setMaterialsOpen(true); }} />}
-      {materialsOpen && <ProjectMaterials project={project} getProject={() => projectRef.current} onChange={patch} onClose={() => setMaterialsOpen(false)} onReference={referenceMaterials} onCanvas={onCanvas} onEdit={onEdit} onManageFolders={() => { setMaterialsOpen(false); setResourcesOpen(true); }} busy={chatBusy || uploading} />}
+      {materialsOpen && <ProjectMaterials project={project} getProject={() => projectRef.current} onChange={patch} onClose={() => setMaterialsOpen(false)} onReference={referenceMaterials} onCanvas={onCanvas} onEdit={onEdit} onCollect={onCollect} onImported={acceptDocuments} onNotify={onNotify} onManageFolders={() => { setMaterialsOpen(false); setResourcesOpen(true); }} busy={chatBusy || uploading} />}
       {materialSelection && (
         <MaterialImport
           selection={materialSelection}
@@ -1664,7 +1662,10 @@ export default function Workbench({
               <h1>从这里开始设计</h1>
             </div>
           )}
-          {visibleMessages.map((entry) => {
+          {visibleMessages.length > messageOffset + 60 && <button className="button secondary" onClick={() => setMessageOffset(offset => offset + 60)}>更早的消息</button>}
+          {messageOffset > 0 && <button className="button secondary" onClick={() => setMessageOffset(offset => Math.max(0, offset - 60))}>较新的消息</button>}
+          {messageOffset > 0 && <button className="button secondary" onClick={() => setMessageOffset(0)}>回到最新消息</button>}
+          {visibleMessages.slice(Math.max(0, visibleMessages.length - messageOffset - 60), Math.max(0, visibleMessages.length - messageOffset)).map((entry) => {
             const persona = personas.find((p) => p.id === entry.role);
             const messageModel = models.find(
               (model) => model.id === entry.modelId,

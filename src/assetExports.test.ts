@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
 import { initialState, makeProject } from "./data";
-import { buildAssetArchive, safeExportSegment } from "./assetExports";
+import { buildAssetArchive, buildAssetExport, readExportMaterial, unfinishedExportItems, safeExportSegment, type ExportMaterial } from "./assetExports";
 
 it("exports embedded originals without fetch when desktop CSP blocks data requests", async () => {
   const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Blocked by CSP"));
@@ -12,6 +12,45 @@ it("exports embedded originals without fetch when desktop CSP blocks data reques
     expect(Object.values(archive).some(value => value.length === bytes.length && value.every((byte, index) => byte === bytes[index]))).toBe(true);
     expect(fetcher).not.toHaveBeenCalled();
   } finally { fetcher.mockRestore(); }
+});
+
+it('exports readable originals with a failure manifest and retries only unfinished files', async () => {
+  const sample = makeProject('sample', 'quick', true).assets[0];
+  const assets = [{ ...sample, id: 'ok', name: '原图.png' }, { ...sample, id: 'missing', name: '失效.png' }];
+  const read = vi.fn(async (asset: ExportMaterial) => { if (asset.id === 'missing') throw new Error('来源已失效'); return { bytes: new Uint8Array([1, 2, 3]), extension: 'png' }; });
+  const progress = vi.fn();
+  const result = await buildAssetExport(initialState(), assets, { onProgress: progress }, read);
+  expect(result.report.status).toBe('partial');
+  expect(progress).toHaveBeenLastCalledWith(2, 2, '失效.png');
+  const files = unzipSync(result.bytes!);
+  expect(files['未分类/未分文件夹/原图.png']).toEqual(new Uint8Array([1, 2, 3]));
+  expect(JSON.parse(strFromU8(files['导出失败清单.json']))).toEqual([expect.objectContaining({ id: 'missing', error: '来源已失效', status: 'failed' })]);
+  const retry = unfinishedExportItems(assets, result.report);
+  expect(retry.map(asset => asset.id)).toEqual(['missing']);
+  const repaired = await buildAssetExport(initialState(), retry, {}, async () => ({ bytes: new Uint8Array([9]), extension: 'png' }));
+  expect(repaired.report.items.map(item => item.id)).toEqual(['missing']);
+  expect(repaired.report.status).toBe('downloaded');
+});
+
+it('cancels before packaging without claiming any file was saved', async () => {
+  const sample = makeProject('sample', 'quick', true).assets[0], controller = new AbortController();
+  const assets = [{ ...sample, id: 'one' }, { ...sample, id: 'two' }];
+  const read = vi.fn(async () => { controller.abort(); return { bytes: new Uint8Array([1]), extension: 'png' }; });
+  const result = await buildAssetExport(initialState(), assets, { signal: controller.signal }, read);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(result.bytes).toBeUndefined();
+  expect(result.report.status).toBe('cancelled');
+  expect(result.report.items.every(item => item.status === 'cancelled')).toBe(true);
+  expect(unfinishedExportItems(assets, result.report)).toHaveLength(2);
+});
+
+it('keeps a useful missing-original report and never exports parsed document text as the original', async () => {
+  const document = { id: 'doc', name: '品牌.pptx', type: 'application/octet-stream', size: 10, status: 'parsed' as const, content: 'only a summary' };
+  await expect(readExportMaterial(document)).rejects.toThrow('不会以摘要替代');
+  const result = await buildAssetExport(initialState(), [document]);
+  expect(result.report.status).toBe('failed');
+  const files = unzipSync(result.bytes!);
+  expect(Object.keys(files).sort()).toEqual(['导出失败清单.json', '资产清单.json'].sort());
 });
 
 it("exports actual original bytes with category/folder hierarchy, unique names, and tags", async () => {

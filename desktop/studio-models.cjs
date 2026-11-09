@@ -27,8 +27,22 @@ async function retryDelay(milliseconds, signal) {
   signal?.throwIfAborted();
 }
 function createStudioModels(credentials, injected, ledger) {
-  const active = new Map();
+  const active = new Map(), requests = new Set();
   async function call(config, action, payload = {}, signal, onProgress, trace = {}) {
+    const abort = new AbortController(), request = { runId: trace.runId, abort };
+    requests.add(request);
+    const signals = [abort.signal, AbortSignal.timeout(30 * 60 * 1000)];
+    if (signal && typeof signal.addEventListener === 'function') signals.push(signal);
+    try { return await callInternal(config, action, payload, AbortSignal.any(signals), onProgress, trace); }
+    finally { requests.delete(request); }
+  }
+  function abortRun(runId) {
+    if (!runId) return 0;
+    let count = 0;
+    for (const request of requests) if (request.runId === runId) { request.abort.abort(new DOMException('已停止等待；远端结果尚未确认，禁止自动重发', 'AbortError')); count++; }
+    return count;
+  }
+  async function callInternal(config, action, payload = {}, signal, onProgress, trace = {}) {
     if (!config?.baseUrl || !config.modelId || config.status === 'demo') throw new Error('请选择已配置的真实模型');
     const key = hash([config.id, config.baseUrl]);
     if (action === 'chat') await onProgress?.({ stage: 'queued' });
@@ -94,7 +108,11 @@ function createStudioModels(credentials, injected, ledger) {
             const result = await call(config, 'chat', { messages }, signal, onProgress, requestTrace);
             if (result.outputTruncated) throw Object.assign(new Error('输出截断'), { outputTruncated: true, partialText: result.partialText || result.text });
             if (!result.text) throw new Error('模型未返回正文，已保留阅读检查点');
-            return partial + result.text;
+            const text = partial + result.text;
+            // The main process retains the aggregate even if its worker exits
+            // after the provider returns but before acknowledging the result.
+            await ledger?.completeText?.(trace, text);
+            return text;
           } catch (error) {
             signal?.throwIfAborted();
             if (error.outputTruncated) {
@@ -141,6 +159,6 @@ function createStudioModels(credentials, injected, ledger) {
     }
     return rows.join('\n\n');
   }
-  return { call, text, summarize, query };
+  return { call, text, summarize, query, abortRun };
 }
 module.exports = { createStudioModels };

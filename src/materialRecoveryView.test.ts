@@ -1,6 +1,14 @@
 import { expect, it } from 'vitest';
 import { materialRecoveryView, readingExecutionState } from './materialRecoveryView';
 
+it('does not instruct rereading when the real failure is saving or an unknown request', () => {
+  expect(readingExecutionState({ status: 'blocked', storage: { state: 'failed' } })).toBe('保存待恢复');
+  expect(readingExecutionState({ status: 'paused', failure: { kind: 'model_unknown' } })).toBe('请求待核对');
+  expect(readingExecutionState({ status: 'blocked', failure: { kind: 'parse' } })).toBe('文件待修复');
+  expect(readingExecutionState({ status: 'blocked', failure: { kind: 'validation' } })).toBe('问题待处理');
+  expect(readingExecutionState({ status: 'blocked', storage: { state: 'failed' } }, 'runs.retry-save')).toBe('正在恢复保存');
+});
+
 it('reports the two remaining fragments and keeps each saved HTTP failure locator', () => {
   const view = materialRecoveryView([
     { file: '产品培训.pptx', analyzed: 41, total: 42, readError: true, warnings: ['正文片段 1：HTTP 524 · 服务商网关响应超时'] },

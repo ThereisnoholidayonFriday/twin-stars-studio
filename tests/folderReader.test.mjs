@@ -4,10 +4,27 @@ import path from "node:path";
 import os from "node:os";
 import sharp from "sharp";
 import { createFolderReader } from "../desktop/folder-reader.cjs";
-const roots = [];
+const roots = [], readers = [], links = [];
+function openReader(profile) { const reader = createFolderReader(profile); readers.push(reader); return reader; }
 afterEach(async () => {
-  for (const root of roots.splice(0))
-    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  let phase = 'reader.close';
+  const started = performance.now();
+  const diagnostic = setTimeout(() => console.warn(`Folder fixture cleanup is waiting in ${phase} (${Math.round(performance.now() - started)} ms)`), 5000);
+  try {
+    for (const reader of readers.splice(0)) await reader.close();
+    phase = 'junction unlink';
+    // Remove the reparse point before recursively deleting its sibling target.
+    // Recursive rm otherwise schedules both entries together on Windows.
+    for (const { link, target } of links.splice(0)) {
+      expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
+      await fs.unlink(link);
+      expect((await fs.stat(target)).isDirectory()).toBe(true);
+      expect(await fs.readFile(path.join(target, 'secret.txt'), 'utf8')).toBe('private');
+    }
+    phase = 'fixture directory removal';
+    for (const root of roots.splice(0))
+      await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } finally { clearTimeout(diagnostic); }
 });
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-folder-"));
@@ -20,12 +37,12 @@ async function fixture() {
 it("links without parsing files and reads only requested files, persisting the grant across restart", async () => {
   const { directory, profile } = await fixture();
   await fs.writeFile(path.join(directory, "坏图.png"), "not an image");
-  const reader = createFolderReader(profile),
+  const reader = openReader(profile),
     folder = await reader.grant(directory);
   const listing = await reader.tool(folder.id, { tool: "list_files" });
   expect(listing.entries).toHaveLength(2);
   expect(JSON.stringify(listing)).not.toContain("蓝色");
-  const resumed = createFolderReader(profile);
+  const resumed = openReader(profile);
   expect(
     (await resumed.tool(folder.id, { tool: "read_file", path: "需求.txt" }))
       .text,
@@ -42,7 +59,7 @@ it("links without parsing files and reads only requested files, persisting the g
 });
 it("blocks ungranted folders, traversal, symlink escape and unsupported actions", async () => {
   const { root, directory, profile } = await fixture();
-  const reader = createFolderReader(profile),
+  const reader = openReader(profile),
     folder = await reader.grant(directory);
   await fs.mkdir(path.join(root, "outside"));
   await fs.writeFile(path.join(root, "outside", "secret.txt"), "private");
@@ -51,6 +68,7 @@ it("blocks ungranted folders, traversal, symlink escape and unsupported actions"
     path.join(directory, "escape"),
     "junction",
   );
+  links.push({ link: path.join(directory, 'escape'), target: path.join(root, 'outside') });
   await expect(reader.tool("fake", { tool: "list_files" })).rejects.toThrow(
     "尚未关联",
   );
@@ -80,7 +98,7 @@ it("does not transmit image bytes until an image is explicitly opened and pages 
     .png()
     .toFile(path.join(directory, "图.png"));
   await fs.writeFile(path.join(directory, "长文.txt"), "a".repeat(13000));
-  const reader = createFolderReader(profile),
+  const reader = openReader(profile),
     folder = await reader.grant(directory);
   const metadata = await reader.tool(folder.id, {
     tool: "read_file",

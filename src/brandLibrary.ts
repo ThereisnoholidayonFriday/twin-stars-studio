@@ -43,21 +43,28 @@ export const brandFields = (
     | "brandFontDocuments"
     | "brandLogoDocuments"
     | "brandSummary"
+    | "brandRuleRevisions"
   >,
 ) => ({
   brand: p.brand,
   language: p.language,
   brandRules: p.brandRules,
   brandGuidance: p.brandGuidance ? { ...p.brandGuidance } : undefined,
-  brandDocuments: p.brandDocuments?.map((d) => ({ ...d })) || [],
-  brandFontDocuments: p.brandFontDocuments?.map((d) => ({ ...d })) || [],
-  brandLogoDocuments: p.brandLogoDocuments?.map((d) => ({ ...d })) || [],
+  brandDocuments: p.brandDocuments?.map((d) => ({ ...d, ...(d.folderSource ? { folderSource: { ...d.folderSource } } : {}) })) || [],
+  brandFontDocuments: p.brandFontDocuments?.map((d) => ({ ...d, ...(d.folderSource ? { folderSource: { ...d.folderSource } } : {}) })) || [],
+  brandLogoDocuments: p.brandLogoDocuments?.map((d) => ({ ...d, ...(d.folderSource ? { folderSource: { ...d.folderSource } } : {}) })) || [],
   brandSummary: p.brandSummary
     ? {
         ...p.brandSummary,
         sourceDocumentIds: [...p.brandSummary.sourceDocumentIds],
         warnings: [...p.brandSummary.warnings],
+        sourceVersions: p.brandSummary.sourceVersions ? { ...p.brandSummary.sourceVersions } : undefined,
+        sectionSources: p.brandSummary.sectionSources ? Object.fromEntries(Object.entries(p.brandSummary.sectionSources).map(([section, source]) => [section, { ...source, sourceDocumentIds: [...source.sourceDocumentIds], sourceVersions: source.sourceVersions ? { ...source.sourceVersions } : undefined }])) : undefined,
+        rules: p.brandSummary.rules?.map(rule => ({ ...rule, sources: rule.sources.map(source => ({ ...source })) })),
       }
+    : undefined,
+  brandRuleRevisions: p.brandRuleRevisions
+    ? Object.fromEntries(Object.entries(p.brandRuleRevisions).map(([key, value]) => [key, { ...value }]))
     : undefined,
 });
 /** Keep legacy freeform rules accessible when their former sections become uploads. */
@@ -81,6 +88,7 @@ export function editableBrandGuidance(
 export function createBrand(brand = "未命名品牌"): BrandProfile {
   return {
     id: uid("brand"),
+    version: 1,
     brand,
     language: "简体中文",
     brandRules: "",
@@ -127,8 +135,14 @@ export function saveBrand(
   state: StudioState,
   profile: BrandProfile,
 ): StudioState {
-  const current = ensureBrandLibrary(state),
-    value = migrateBrandResources({ ...profile, updatedAt: now() });
+  const current = ensureBrandLibrary(state);
+  const previous = current.brands!.find(brand => brand.id === profile.id);
+  const changed = !previous || JSON.stringify(brandFields(previous)) !== JSON.stringify(brandFields(profile));
+  const value = migrateBrandResources({
+    ...profile,
+    version: previous ? brandVersion(previous) + (changed ? 1 : 0) : 1,
+    updatedAt: now(),
+  });
   return {
     ...current,
     brands: current.brands!.some((b) => b.id === profile.id)
@@ -140,16 +154,48 @@ export function applyBrand(
   state: StudioState,
   id: string,
   projectId: string,
+  expected?: { brandVersion: number; projectFingerprint: string },
 ): StudioState {
   const brand = state.brands?.find((b) => b.id === id && !b.archivedAt);
   if (!brand) return state;
+  const project = state.projects.find(project => project.id === projectId && !project.deletedAt);
+  if (!project || (expected && (expected.brandVersion !== brandVersion(brand) ||
+    expected.projectFingerprint !== brandProjectFingerprint(project)))) return state;
   const { language: _legacyLanguage, ...fields } = brandFields(brand);
   return {
     ...state,
     projects: state.projects.map((p) =>
       p.id === projectId && !p.deletedAt
-        ? { ...p, ...fields, brandProfileId: id, updatedAt: now() }
+        ? { ...p, ...fields, brandProfileId: id, brandProfileVersion: brandVersion(brand), updatedAt: now() }
         : p,
     ),
+  };
+}
+
+export function brandVersion(brand: BrandProfile): number {
+  return typeof brand.version === "number" && Number.isSafeInteger(brand.version) && brand.version > 0 ? brand.version : 1;
+}
+
+export function brandProjectFingerprint(project: Project): string {
+  return JSON.stringify([project.brandProfileId, project.brandProfileVersion, brandFields(project)]);
+}
+
+export function previewBrandApplication(brand: BrandProfile, project: Project) {
+  const documentNames = (documents?: Project["brandDocuments"]) => documents?.map(document => document.name).join("、") || "无";
+  const sections = [
+    { key: "brand", title: "品牌名称", before: project.brand, after: brand.brand },
+    { key: "layout", title: "排版与留白", before: editableBrandGuidance(project).layout, after: editableBrandGuidance(brand).layout },
+    { key: "colors", title: "色彩与背景", before: project.brandGuidance?.colors || "", after: brand.brandGuidance?.colors || "" },
+    { key: "brandRules", title: "补充说明与保护要求", before: project.brandRules, after: brand.brandRules },
+    ...(["brandDocuments", "brandFontDocuments", "brandLogoDocuments"] as const).map((key, index) => ({
+      key, title: ["品牌手册", "字体包", "标志文件"][index],
+      before: documentNames(project[key]), after: documentNames(brand[key]),
+      // A replacement with the same filename still changes the applied bytes.
+      changed: JSON.stringify(project[key] || []) !== JSON.stringify(brand[key] || []),
+    })),
+  ].map(section => ({ ...section, changed: "changed" in section ? section.changed : section.before !== section.after }));
+  return {
+    brandId: brand.id, brandVersion: brandVersion(brand), projectId: project.id,
+    projectFingerprint: brandProjectFingerprint(project), sections,
   };
 }

@@ -22,10 +22,12 @@ export default function ProjectMemoryDialog({
   project,
   onChange,
   onClose,
+  embedded = false,
 }: {
   project: Project;
   onChange: (patch: Partial<Project>) => void;
   onClose: () => void;
+  embedded?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -103,8 +105,8 @@ export default function ProjectMemoryDialog({
   );
   const digest = useMemo(() => historyDigest(project), [project]);
   useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+    if (!embedded) dialog.current?.showModal();
+  }, [embedded]);
   function save() {
     if (entries.some((e) => !e.text.trim())) {
       setError("请填写记忆内容，或移除空白条目。");
@@ -131,17 +133,7 @@ export default function ProjectMemoryDialog({
     });
     onClose();
   }
-  return (
-    <dialog
-      ref={dialog}
-      className="project-memory-dialog"
-      aria-labelledby={titleId}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
+  const content = (
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -435,6 +427,6 @@ export default function ProjectMemoryDialog({
           </button>
         </footer>
       </form>
-    </dialog>
   );
+  return embedded ? <section className="project-memory-dialog project-memory-embedded" aria-labelledby={titleId}>{content}</section> : <dialog ref={dialog} className="project-memory-dialog" aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose(); }} onKeyDown={event => event.stopPropagation()}>{content}</dialog>;
 }

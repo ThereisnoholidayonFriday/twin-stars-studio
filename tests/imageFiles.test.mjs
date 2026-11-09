@@ -105,11 +105,11 @@ it("rejects expired image URLs and non-image responses without opening the save 
 it("rejects an oversized declared image before reading its body", async () => {
   const cancel = vi.fn();
   const response = new Response(new ReadableStream({ cancel }), {
-    headers: { "content-length": String(2401 * 1024 * 1024) },
+    headers: { "content-length": String(65 * 1024 * 1024) },
   });
   await expect(
     readImageSource("https://images.example/x", async () => response),
-  ).rejects.toThrow("2400 MB");
+  ).rejects.toThrow("64 MB");
   expect(cancel).toHaveBeenCalledOnce();
 });
 it("sanitizes Windows filenames while preserving dotted model names", () => {

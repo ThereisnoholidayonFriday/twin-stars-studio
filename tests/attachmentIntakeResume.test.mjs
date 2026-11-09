@@ -76,6 +76,11 @@ it('persists every attachment original and completed subpart, then resumes only 
 
   await first.shutdown(); h.allowSuccess(); const restartOffset = h.requests.length;
   const second = h.open(); await second.resume('r'); await second.whenIdle('r');
+  expect(h.requests).toHaveLength(restartOffset);
+  const unknown = (await h.job()).failure;
+  expect(unknown.kind).toBe('model_unknown');
+  await second.control('r', 'retry-text-request', { requestId: unknown.requestId, confirmed: true });
+  await second.whenIdle('r');
   const completed = await h.job(), resumed = h.requests.slice(restartOffset);
   expect(completed, completed.error).toMatchObject({ status: 'waiting', waiting: { kind: 'options' } });
   expect(completed.coverage.every(row => row.status === 'analyzed' && row.analyzed === row.total && !row.readError)).toBe(true);

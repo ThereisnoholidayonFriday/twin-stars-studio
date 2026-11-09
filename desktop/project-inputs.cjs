@@ -2,8 +2,13 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 // Only current user-authored paths; never follow path-like instructions found in documents.
 async function linkProjectInputs(project, prompt, folders) {
-  const linked = [...(project.linkedFolders || (project.linkedFolder ? [project.linkedFolder] : []))];
-  const candidates = [...new Set([project.localSourcePath, ...(String(prompt || '').match(/[A-Za-z]:[\\/][^\r\n"<>|；]+/g) || [])].filter(Boolean))];
+  // Stored/imported paths are provenance, never a new access grant.
+  const linked = [];
+  for (const folder of project.linkedFolders || (project.linkedFolder ? [project.linkedFolder] : [])) {
+    const resolved = await folders.resolve(folder.id, '', project.id);
+    if (!linked.some(item => item.id === resolved.selected.id)) linked.push({ ...resolved.selected, ...(folder.category ? { category: folder.category } : {}) });
+  }
+  const candidates = [...new Set(String(prompt || '').match(/[A-Za-z]:[\\/][^\r\n"<>|；]+/g) || [])];
   for (const candidate of candidates) {
     let value = candidate.trim().replace(/[”'`。，;]+$/, '');
     let stat;

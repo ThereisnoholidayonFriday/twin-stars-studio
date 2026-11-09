@@ -1,6 +1,7 @@
 import { normalizeProject, projectSupports } from './projectCanvases';
 import { isActiveItem } from "./lifecycle";
 import type { Project, StudioState } from "./types";
+import { remapBrandSummary } from "./brandProvenance";
 import { now, uid } from "./utils";
 
 export type ProjectMode = "workbench" | "canvas";
@@ -148,6 +149,14 @@ export function createProjectCopy(
     parentId: asset.parentId ? assetIds.get(asset.parentId) : undefined,
     status: asset.status === "source" ? "source" : "pending",
   }));
+  copy.assetFolderReferences = copy.assetFolderReferences?.map(reference => ({
+    ...reference,
+    id: id("folder-reference"),
+    members: reference.members.flatMap(member => {
+      const projectAssetId = assetIds.get(member.projectAssetId);
+      return projectAssetId ? [{ ...member, projectAssetId }] : [];
+    }),
+  }));
   const setIds = new Map(
     (copy.designSets ?? []).map((set) => [set.id, id("set")]),
   );
@@ -183,7 +192,7 @@ export function createProjectCopy(
   }));
   copy.brandFontDocuments = copy.brandFontDocuments?.map(doc => ({ ...doc, id: id("brand-font") }));
   copy.brandLogoDocuments = copy.brandLogoDocuments?.map(doc => ({ ...doc, id: id("brand-logo") }));
-  if (copy.brandSummary) copy.brandSummary = { ...copy.brandSummary, sourceDocumentIds: copy.brandDocuments?.map(doc => doc.id) || [] };
+  if (copy.brandSummary) copy.brandSummary = remapBrandSummary(copy.brandSummary, source.brandDocuments || [], copy.brandDocuments || []);
   copy.requirements = copy.requirements.map((requirement) => ({
     ...requirement,
     id: id("requirement"),
@@ -200,6 +209,7 @@ export function createProjectCopy(
   copy.stage =
     mode === "workbench" && source.linkedWorkbenchId ? "samples" : "intake";
   copy.messages = [];
+  delete copy.composerSession; delete copy.canvasUndo;
   copy.tasks = [];
   copy.optionsConfirmed = false;
   copy.outlineConfirmed = false;

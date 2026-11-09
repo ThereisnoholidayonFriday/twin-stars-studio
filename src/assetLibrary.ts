@@ -5,7 +5,8 @@ import {
   type LifecycleAction,
 } from "./lifecycle";
 import { now, uid } from "./utils";
-import { folderContains } from "./assetOrganization";
+import { assetFolderPath, folderContains, organizeAssets, updateAssetTags } from "./assetOrganization";
+import { assetFamilyKey, assetFingerprint, currentFolderAssets, folderReference, type AssetFolderReference } from './assetFolderVersions';
 
 // Copies retain image content, but never project-specific version/reference links.
 export function standaloneAsset(asset: Asset): Asset {
@@ -19,6 +20,7 @@ export function standaloneAsset(asset: Asset): Asset {
     status: "source",
     origin: "import",
     prompt: asset.prompt,
+    folderSource: asset.folderSource ? structuredClone(asset.folderSource) : undefined,
     layers: asset.layers ? structuredClone(asset.layers) : undefined,
     createdAt: now(),
   };
@@ -81,7 +83,7 @@ export function reuseAsset(
   };
 }
 
-/** Link a folder and import only missing active assets, leaving earlier project edits intact. */
+/** Calls keep the pinned membership. Updating is a separate, explicit operation. */
 export function reuseAssetFolder(
   state: StudioState,
   folderId: string,
@@ -91,25 +93,18 @@ export function reuseAssetFolder(
   const project = state.projects.find(
     (p) => p.id === projectId && isActiveItem(p),
   );
-  if (!folder || !project)
+  if (!project || (!folder && !folderReference(project, folderId)))
     throw new Error("请选择有效的资产文件夹和使用中的项目。");
-  const assets = (state.sharedAssets || []).filter(
-    (a) => isActiveItem(a) && folderContains(state, folderId, a.folderId),
-  );
-  if (!assets.length) throw new Error("此文件夹暂无使用中的资产。");
-  const existing = new Set(
-    project.assets.filter(isActiveItem).map((a) => a.sharedAssetId),
-  );
-  const copies = assets
-    .filter((a) => !existing.has(a.id))
-    .map((a) => ({ ...standaloneAsset(a), sharedAssetId: a.id }));
+  const reference = folderReference(project, folderId);
+  if (!reference) return captureAssetFolder(state, folderId, projectId, false);
+  const unavailable = reference.members.filter(member => !project.assets.some(asset => asset.id === member.projectAssetId && isActiveItem(asset)));
+  if (unavailable.length) throw new Error(`固定版本中 ${unavailable.length} 张项目副本不可用：${unavailable.map(member => member.name).join('、')}。请在项目素材恢复副本，或查看差异后采用文件夹新版。`);
   return {
     ...state,
     projects: state.projects.map((p) =>
       p.id === projectId
         ? {
             ...p,
-            assets: [...p.assets, ...copies],
             linkedAssetFolderIds: [
               ...new Set([...(p.linkedAssetFolderIds || []), folderId]),
             ],
@@ -118,6 +113,54 @@ export function reuseAssetFolder(
         : p,
     ),
   };
+}
+
+function captureAssetFolder(state: StudioState, folderId: string, projectId: string, update: boolean): StudioState {
+  const project = state.projects.find(item => item.id === projectId && isActiveItem(item));
+  if (!project || !state.assetFolders?.some(folder => folder.id === folderId)) throw new Error('请选择有效的资产文件夹和使用中的项目。');
+  let assets = currentFolderAssets(state, folderId);
+  // Freeze legacy links from their existing copies; newly added sources must not slip in.
+  const legacy = !update && project.linkedAssetFolderIds?.includes(folderId);
+  if (legacy) {
+    const imported = new Map<string, SharedAsset>();
+    for (const asset of state.sharedAssets || []) {
+      if (!folderContains(state, folderId, asset.folderId) || !project.assets.some(copy => copy.sharedAssetId === asset.id && isActiveItem(copy))) continue;
+      const key = assetFamilyKey(state, asset), previous = imported.get(key);
+      if (!previous || asset.version > previous.version || (asset.version === previous.version && asset.createdAt > previous.createdAt)) imported.set(key, asset);
+    }
+    assets = [...imported.values()];
+    if (!assets.length) throw new Error('旧关联没有可用的项目副本，请先查看文件夹变更并明确采用当前版本。');
+  }
+  if (!assets.length) throw new Error('此文件夹暂无使用中的资产。');
+  const copies: Asset[] = [];
+  const reference: AssetFolderReference = { id: uid('folder-version'), folderId, folderName: assetFolderPath(state, folderId), createdAt: new Date().toISOString(), members: [] };
+  for (const asset of assets) {
+    const fingerprint = assetFingerprint(asset);
+    const priorMember = project.assetFolderReferences?.flatMap(ref => ref.members).find(member => member.sharedAssetId === asset.id && member.fingerprint === fingerprint && project.assets.some(copy => copy.id === member.projectAssetId && isActiveItem(copy)));
+    const existing = priorMember ? project.assets.find(copy => copy.id === priorMember.projectAssetId) : project.assets.find(copy => copy.sharedAssetId === asset.id && isActiveItem(copy) && (legacy || copy.url === asset.url));
+    const copy = existing || { ...standaloneAsset(asset), sharedAssetId: asset.id };
+    if (!existing) copies.push(copy);
+    reference.members.push({ key: assetFamilyKey(state, asset), sharedAssetId: asset.id, projectAssetId: copy.id, version: asset.version, name: asset.name, fingerprint });
+  }
+  return { ...state, projects: state.projects.map(item => item.id === projectId ? { ...item, assets: [...item.assets, ...copies], linkedAssetFolderIds: [...new Set([...(item.linkedAssetFolderIds || []), folderId])], assetFolderReferences: [...(item.assetFolderReferences || []), reference], updatedAt: now() } : item) };
+}
+
+/** Preserve every prior snapshot and image; only future calls use this explicit update. */
+export function updateAssetFolder(state: StudioState, folderId: string, projectId: string): StudioState {
+  return captureAssetFolder(state, folderId, projectId, true);
+}
+
+export type AssetCollectionDestination = { folderId?: string; categoryId?: string; tags?: string[] };
+export function collectAssets(state: StudioState, projectId: string, assetIds: string[], destination: AssetCollectionDestination): StudioState {
+  const ids = [...new Set(assetIds)];
+  if (!ids.length) throw new Error('请先选择要收藏的项目图片。');
+  // Validate the destination before collecting anything.
+  organizeAssets(state, [], destination);
+  let next = state;
+  for (const id of ids) next = collectAsset(next, projectId, id);
+  const collected = (next.sharedAssets || []).filter(asset => asset.sourceProjectId === projectId && ids.includes(asset.sourceAssetId || '')).map(asset => asset.id);
+  next = organizeAssets(next, collected, { folderId: destination.folderId, categoryId: destination.categoryId });
+  return updateAssetTags(next, collected, destination.tags || []);
 }
 
 /** Unlinking never deletes copies already used by the project. */

@@ -59,6 +59,18 @@ it('rejects pending mutation after authorization is revoked', async () => {
   await ready; await f.bridge.stop(); release(); await pending;
   await new Promise(resolve => setTimeout(resolve, 20)); expect(f.runner.pause).not.toHaveBeenCalled();
 });
+it('disconnects an MCP tool while its server is still waiting, without retrying it', async () => {
+  const f = await fixture(); await f.service.connect({ connector: f.connector, token: f.connection.token });
+  let entered, release; const ready = new Promise(resolve => { entered = resolve; });
+  f.runner.get.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ id: 'run-one', status: 'running' }); entered(); }));
+  const pending = f.call('studio_task_status').catch(error => error);
+  await ready;
+  await f.service.disconnect({ id: f.connector.id });
+  const result = await pending;
+  expect(result.message).toContain('未自动重试');
+  release();
+  await expect(f.call('studio_task_status')).rejects.toThrow('连接已失效');
+});
 it('runs local API GET/POST, preserves streamed Unicode, redacts token and blocks duplicates', async () => {
   let hits = 0;
   const server = http.createServer(async (req, res) => {

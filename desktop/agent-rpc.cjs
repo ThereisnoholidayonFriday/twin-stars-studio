@@ -55,7 +55,7 @@ function createAgentRpc(send, methods = {}) {
     } catch (error) {
       // Keep model recovery metadata across both calls and callbacks without
       // serializing arbitrary error properties (configuration, credentials, stack).
-      reply = { error: Object.fromEntries(['message', 'code', 'taskId', 'outputTruncated', 'partialText', 'parts', 'httpStatus', 'status', 'category', 'errorCategory', 'providerResult'].filter(k => error[k] !== undefined).map(k => [k, error[k]])) };
+      reply = { error: Object.fromEntries(['message', 'code', 'requestId', 'stage', 'recoverable', 'taskId', 'outputTruncated', 'partialText', 'parts', 'httpStatus', 'status', 'category', 'errorCategory', 'providerResult'].filter(k => error[k] !== undefined).map(k => [k, error[k]])) };
     }
     if (!closed) { try { send({ type: 'reply', requestId: message.requestId, ...reply }); } catch { /* exit handler rejects callers */ } }
   }
