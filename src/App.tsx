@@ -94,7 +94,6 @@ import {
   backupWorkspaceForRecovery,
 } from "./storage";
 import {
-  exportProject,
   importImage,
   now,
   recoverState,
@@ -177,6 +176,8 @@ function Studio() {
   const [loadError, setLoadError] = useState("");
   useMaxWorkflow(state, setState);
   const [saveStatus, setSaveStatus] = useState("正在加载");
+  const exportBusy = useRef(false);
+  const [exportingProject, setExportingProject] = useState(false);
   const [toast, setToast] = useState("");
   const [newTask, setNewTask] = useState<Project["category"] | null>(null);
   const [editor, setEditor] = useState<{
@@ -797,9 +798,11 @@ function Studio() {
   };
   const importProject = async (file: File) => {
     try {
-      if (file.size > 100 * 1024 * 1024)
+      if (file.size > (/\.zip$/i.test(file.name) ? 512 : 100) * 1024 * 1024)
         throw new Error("项目文件请小于 100 MB");
-      const p = validateImportedProject(JSON.parse(await file.text()));
+      const p = /\.zip$/i.test(file.name)
+        ? (await (await import('./projectBundle')).importProjectBundle(file)).project
+        : validateImportedProject(JSON.parse(await file.text()));
       Object.assign(p, normalizeProject(p));
       p.mode = resolveProjectMode(p);
       setState((prev) =>
@@ -884,7 +887,7 @@ function Studio() {
                   onClick={() => setLibrarySection("shared")}
                 >
                   <Star size={15} />
-                  <span>资产库</span>
+                  <span>公共资产库</span>
                 </button>
                 <button className={`nav-item ${librarySection === "prompts" ? "active" : ""}`} onClick={() => setLibrarySection("prompts")}><Star size={15}/><span>提示词库</span></button>
               </div>
@@ -1072,11 +1075,17 @@ function Studio() {
               </button>
               <button
                 className="icon-button"
-                title="导出项目备份"
-                onClick={() => {
-                  if (!project) return;
-                  exportProject(project);
-                  notify("已导出当前项目备份");
+                title={exportingProject ? '正在打包项目与原文件…' : '导出项目资料包（含可用原文件）'}
+                disabled={exportingProject}
+                onClick={async () => {
+                  if (!project || exportBusy.current) return;
+                  exportBusy.current = true; setExportingProject(true);
+                  notify('正在打包项目与原文件…');
+                  try {
+                    const result = await (await import('./projectBundle')).exportProjectBundle(project);
+                    notify(result.missing.length ? `资料包已导出，${result.missing.length} 份原文件未找到，详见包内缺失清单；请保留源目录。` : `资料包已导出，包含 ${result.originals} 份原文件；后台执行记录和密钥不包含在内。`);
+                  } catch (error) { notify((error as Error).message); }
+                  finally { exportBusy.current = false; setExportingProject(false); }
                 }}
               >
                 <ArrowDownToLine size={17} />
@@ -1521,7 +1530,7 @@ function Home({
           <input
             id="import-project"
             type="file"
-            accept=".json"
+            accept=".json,.zip"
             hidden
             onChange={(e) => {
               const file = e.target.files?.[0];

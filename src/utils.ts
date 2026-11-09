@@ -108,7 +108,7 @@ export function createProjectExport(project: Project) {
     ...(brandLogoDocuments ?? []),
     ...(researchDocuments ?? []),
   ].filter(
-    (document) => document.status !== "demo" && document.content === undefined,
+    (document) => document.status !== "demo",
   );
   return {
     format: "twin-stars-project",
@@ -127,7 +127,8 @@ export function createProjectExport(project: Project) {
     },
     ...(unavailableAttachments.length
       ? {
-          attachmentNotice: `包含 ${unavailableAttachments.length} 份仅保留资料信息的附件；原始文件未嵌入，请在导入后重新添加。`,
+          attachmentNotice: `包含 ${unavailableAttachments.length} 份文档，JSON 仅保留已解析正文和资料信息，不包含原文件。请使用项目资料包迁移原文件，或在导入后重新添加。`,
+          missingOriginals: unavailableAttachments.map(({ id, name }) => ({ id, name })),
         }
       : {}),
   };
@@ -323,7 +324,7 @@ export function validateImportedProject(data: unknown): Project {
     )
       fail();
   }
-  resource(p.cover);
+  if (p.cover !== '') resource(p.cover);
   for (const list of [
     p.assets,
     p.nodes,
@@ -620,7 +621,7 @@ export function validateImportedProject(data: unknown): Project {
     ...(brandLogoDocuments ?? []),
     ...(researchDocuments ?? []),
   ].filter(
-    (document) => document.status !== "demo" && document.content === undefined,
+    (document) => document.status !== "demo",
   );
   const detachedKeys = [
     ...(p.documents || []),
@@ -636,7 +637,7 @@ export function validateImportedProject(data: unknown): Project {
       role: "system",
       time: now(),
       text: unavailableAttachments.length
-        ? `导入提示：${unavailableAttachments.length} 份附件仅保留名称、路径说明与资料记录，原始文件未随项目迁移。请重新上传所需附件；本地存储绑定已清除，不会读取其他项目文件。`
+        ? `导入提示：${unavailableAttachments.length} 份文档保留了已解析正文与资料记录，JSON 不包含原文件。请使用项目资料包或重新上传所需原文件；本地存储绑定已清除。`
         : "导入提示：附件的本地存储绑定已清除，可用文本已保留；如需打开原始文件，请重新上传。",
     });
   return {

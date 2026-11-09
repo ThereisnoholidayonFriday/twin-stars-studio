@@ -245,7 +245,7 @@ export default function WeChatSettings({
       <div className="wx-intro">
         <div>
           <h2>微信 · Hermes Agent</h2>
-          <p>通过 Hermes 管理微信账号与消息通道。</p>
+          <p>配置并检测 Hermes 微信通道。本页不提供微信控制 Twin Stars 本机任务的功能。</p>
         </div>
         <a
           href="https://hermes-agent.nousresearch.com/docs/user-guide/messaging/weixin"

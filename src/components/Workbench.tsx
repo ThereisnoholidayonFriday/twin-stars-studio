@@ -1968,7 +1968,7 @@ export default function Workbench({
           <div className="wb-composer">
             {projectFolders(project).length > 0 && (
               <button type="button" className="wb-link-folder" title={projectFolders(project).map(folder => folder.path).join("\n")} onClick={() => setMaterialsOpen(true)}>
-                <FolderOpen size={14} />项目资料 · {projectFolders(project).length} 个关联文件夹
+                <FolderOpen size={14} />项目素材 · {projectFolders(project).length} 个来源文件夹
               </button>
             )}
             <div className="wb-editor-heading">

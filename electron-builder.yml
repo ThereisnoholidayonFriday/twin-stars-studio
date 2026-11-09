@@ -3,6 +3,7 @@ productName: Twin Stars Studio
 copyright: Copyright © 2026 Twin Stars Studio
 asar: true
 compression: maximum
+afterPack: scripts/prune-office-runtime.cjs
 releaseInfo:
   releaseNotesFile: docs/release-notes.md
 electronDist: node_modules/electron/dist
@@ -33,6 +34,10 @@ asarUnpack:
   - '**/bmp-js/**'
   - '**/wasm-feature-detect/**'
 files:
+  # Windows x64 does not execute Linux, macOS or Windows ARM64 ONNX binaries.
+  - '!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**'
+  - '!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**'
+  - '!**/node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**'
   - dist/**/*
   - desktop/**/*
   - server/hermesBridge.mjs

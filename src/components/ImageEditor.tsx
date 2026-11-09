@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { uniqueImageDownloadName } from "../imageDownloads";
+import { encodePhotoshop } from '../photoshopExport';
 import {
   Stage,
   Layer,
@@ -758,7 +759,6 @@ export default function ImageEditor({
       assertEditorExportBudget(artSize.width, artSize.height, layers);
       const stage = stageRef.current!;
       if (!stage) throw new Error("画布未准备好。");
-      const psd = await import("ag-psd");
       controller.signal.throwIfAborted();
       const pixels = new Map<string, PixelData>();
       const saved = stage
@@ -783,7 +783,9 @@ export default function ImageEditor({
         composite = capture();
         saved.forEach(({ node }) => node.hide());
         for (const layer of layers) {
+          controller.signal.throwIfAborted();
           if (layer.type === "blank") continue;
+          saved.forEach(({ node }) => node.hide());
           const node = stage.findOne(`#${layer.id}`);
           if (
             !node ||
@@ -794,6 +796,10 @@ export default function ImageEditor({
           stage.draw();
           pixels.set(layer.id, capture());
           node.hide();
+          saved.forEach(({ node, visible }) => node.visible(visible));
+          stage.draw();
+          setJob(`正在提取图层 ${pixels.size}/${layers.filter(item => item.type !== 'blank').length}`);
+          await new Promise(resolve => setTimeout(resolve, 0));
         }
       } finally {
         saved.forEach(({ node, visible }) => node.visible(visible));
@@ -812,10 +818,10 @@ export default function ImageEditor({
         pixels,
         composite!,
       );
-      const buffer = psd.writePsd(document, {
-        psb: format === "psb",
-        noBackground: true,
-      });
+      controller.signal.throwIfAborted();
+      setJob(`正在后台编码 ${format.toUpperCase()}，可随时取消`);
+      const buffer = await encodePhotoshop(document, format === 'psb', controller.signal);
+      controller.signal.throwIfAborted();
       downloadEditorBlob(
         new Blob([buffer], { type: "image/vnd.adobe.photoshop" }),
         `${uniqueImageDownloadName(`${asset.name.replace(/\.[^.]+$/, "")}-图层`)}.${format}`,
@@ -825,7 +831,7 @@ export default function ImageEditor({
       );
     } catch (error) {
       if (liveRef.current)
-        setJobError((error as Error).message || "源文件导出失败。");
+        setJobError(controller.signal.aborted ? '已取消源文件导出，项目未改变。' : (error as Error).message || "源文件导出失败。");
     } finally {
       jobRef.current = null;
       if (liveRef.current) setJob("");

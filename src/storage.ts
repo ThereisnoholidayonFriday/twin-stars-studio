@@ -63,6 +63,12 @@ export const saveWorkspace = createLatestWriter(async (state: StudioState) => {
       tx.onerror = tx.onabort = () => reject(tx.error || new Error('本地保存事务已中止'));
       try {
         for (const [id, value] of prepared.pending) tx.objectStore('workspace-values').put(value, id);
+        // A different window may have reclaimed an old snapshot since this codec
+        // cached its IDs. Restore missing values atomically with the new snapshot.
+        for (const [id, value] of prepared.values) if (!prepared.pending.has(id)) {
+          const store = tx.objectStore('workspace-values'), lookup = store.getKey(id);
+          lookup.onsuccess = () => { if (lookup.result === undefined) store.put(value, id); };
+        }
         tx.objectStore('workspace').put(prepared.record, 'state');
       } catch (error) { tx.abort(); reject(error); }
     });
@@ -82,7 +88,38 @@ async function backupRecord(key: string) {
     tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error('备份未能完成')); };
   });
 }
-// Backup references remain valid: large values are retained, never garbage-collected here.
+// Cleanup considers every stored recovery point, in the same transaction as deletion.
+export async function inspectWorkspaceStorage(removeUnused = false) {
+  const db = await database();
+  return new Promise<{ unusedCount: number; unusedBytes: number; retainedCount: number }>((resolve, reject) => {
+    const tx = db.transaction(['workspace', 'workspace-values'], removeUnused ? 'readwrite' : 'readonly');
+    const referenced = new Set<string>();
+    const report = { unusedCount: 0, unusedBytes: 0, retainedCount: 0 };
+    const records = tx.objectStore('workspace').getAll();
+    records.onsuccess = () => {
+      try {
+        for (const value of records.result) {
+          const record = isWorkspaceRecord(value) ? value : value?.state;
+          if (isWorkspaceRecord(record)) for (const id of workspaceValueIds(record)) referenced.add(id);
+        }
+        const cursor = tx.objectStore('workspace-values').openCursor();
+        cursor.onsuccess = () => {
+          const entry = cursor.result;
+          if (!entry) return;
+          if (referenced.has(String(entry.key))) report.retainedCount++;
+          else {
+            report.unusedCount++;
+            report.unusedBytes += typeof entry.value === 'string' ? new Blob([entry.value]).size : 0;
+            if (removeUnused) entry.delete();
+          }
+          entry.continue();
+        };
+      } catch { tx.abort(); }
+    };
+    tx.oncomplete = () => { db.close(); resolve(report); };
+    tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error('无法确认恢复点引用，已取消清理以保护资料。')); };
+  });
+}
 export function backupWorkspaceForRecovery() { return backupRecord('recovery-backup'); }
 export async function backupWorkspaceBeforeUpdate() {
   await new Promise<void>((resolve, reject) => {

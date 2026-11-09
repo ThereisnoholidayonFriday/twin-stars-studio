@@ -36,6 +36,7 @@ import "./Settings.css";
 import WeChatSettings from "./WeChatSettings";
 import UpdateSettings from "./UpdateSettings";
 import SkillHub from "./SkillHub";
+import StorageMaintenance from './StorageMaintenance';
 import { ModelTestResult } from "./ModelConnection";
 import ModelSetupFields from "./ModelSetupFields";
 import { capabilityLabels, CapabilityStatus } from "./ModelCapabilityChecks";
@@ -65,11 +66,11 @@ const sections = [
     id: "connectors",
     label: "工具与连接器",
     icon: Plug,
-    caption: "让工具进入工作流",
+    caption: "预留工具配置草稿",
   },
   {
     id: "remote",
-    label: "微信遥控",
+    label: "微信连接设置",
     icon: MessageCircle,
     caption: "Hermes Agent 微信连接",
   },
@@ -434,6 +435,7 @@ export default function Settings({
     if (!connectorDraft) return;
     const draft = {
       ...connectorDraft,
+      enabled: false,
       name: connectorDraft.name.trim(),
       endpoint: connectorDraft.endpoint.trim(),
       status: "unverified" as const,
@@ -794,7 +796,7 @@ export default function Settings({
                 <ShieldCheck size={16} />
                 <p>
                   头像代表 AI
-                  角色，不代表真人。同模型的不同身份也不自动构成独立审核；审核隔离将在正式执行引擎中实现。
+                  角色，不代表真人。聊天身份不构成独立审核；项目总管审核使用独立上下文，仍需核对真实交付质量。
                 </p>
               </div>
             </>
@@ -804,8 +806,8 @@ export default function Settings({
             <>
               <div className="settings-section-heading">
                 <div>
-                  <h2>连接工作流里的工具</h2>
-                  <p>统一管理 MCP、服务 API 与消息通道。</p>
+                  <h2>连接器配置草稿</h2>
+                  <p>预留功能：可保存配置，暂不连接或调用外部工具。已接通的模型服务请在“模型服务”中设置。</p>
                 </div>
                 <button
                   className="primary settings-action"
@@ -869,22 +871,7 @@ export default function Settings({
                       </p>
                     </div>
                     <div className="settings-connector-controls">
-                      <Toggle
-                        label={`启用 ${connector.name} 配置`}
-                        checked={connector.enabled}
-                        onChange={() => {
-                          onChange({
-                            connectors: state.connectors.map((item) =>
-                              item.id === connector.id
-                                ? { ...item, enabled: !item.enabled }
-                                : item,
-                            ),
-                          });
-                          tell(
-                            `${connector.name} 配置已${connector.enabled ? "停用" : "启用"}；原型不建立实际连接。`,
-                          );
-                        }}
-                      />
+                      <span className="settings-chip">草稿 · 未连接</span>
                       <button
                         className="icon-button"
                         aria-label={`配置 ${connector.name}`}
@@ -950,6 +937,7 @@ export default function Settings({
                   </button>
                 </form>
               </div>
+              <StorageMaintenance />
             </>
           )}
 

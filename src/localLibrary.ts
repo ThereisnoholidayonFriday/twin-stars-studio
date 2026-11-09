@@ -117,6 +117,15 @@ export async function readLocalFile(storageKey: string): Promise<Blob | null> {
   );
   return record?.blob instanceof Blob ? record.blob : null;
 }
+export async function removeLocalFile(storageKey: string) {
+  const database = await openDatabase();
+  return new Promise<void>((resolve, reject) => {
+    const tx = database.transaction('files', 'readwrite');
+    tx.objectStore('files').delete(storageKey);
+    tx.oncomplete = () => { database.close(); resolve(); };
+    tx.onerror = tx.onabort = () => { database.close(); reject(tx.error); };
+  });
+}
 export async function downloadLocalFile(storageKey: string, filename: string) {
   const blob = await readLocalFile(storageKey);
   if (!blob)

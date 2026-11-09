@@ -124,6 +124,10 @@ describe("resolveSize: explicit choices and Auto precedence", () => {
 });
 
 describe("project import: portable data without external resource loading", () => {
+  it('imports a new project without a cover image', () => {
+    const project = makeProject('尚无封面', 'fine', false);
+    expect(validateImportedProject(createProjectExport(project)).cover).toBe('');
+  });
   it("accepts an exported project while assigning a fresh project identity", () => {
     const document = projectDocument();
     const result = validateImportedProject(
@@ -298,8 +302,8 @@ describe("project import: portable data without external resource loading", () =
       relativePath: "品牌\\品牌.pdf",
     });
     expect(result.brandDocuments?.[0]).not.toHaveProperty("storageKey");
-    expect(result.messages.at(-1)?.text).toContain("1 份附件");
-    expect(result.messages.at(-1)?.text).toContain("请重新上传");
+    expect(result.messages.at(-1)?.text).toContain("2 份文档");
+    expect(result.messages.at(-1)?.text).toContain("重新上传");
     expect(document.project.documents[0].storageKey).toBe(
       "unrelated-project-private-file",
     );
@@ -332,7 +336,8 @@ describe("project import: portable data without external resource loading", () =
     const exported = createProjectExport(document.project);
     expect(JSON.stringify(exported)).not.toContain('"storageKey"');
     expect(exported.project.brandDocuments?.[0].content).toBe("思源黑体");
-    expect(exported.attachmentNotice).toContain("1 份");
+    expect(exported.attachmentNotice).toContain("2 份");
+    expect(exported.missingOriginals).toEqual([{ id: 'binary', name: '图需.docx' }, { id: 'brand', name: '字体规范.txt' }]);
     expect(document.project.documents[0].storageKey).toBe("db-key");
     expect(validateImportedProject(exported).brandDocuments?.[0].content).toBe(
       "思源黑体",

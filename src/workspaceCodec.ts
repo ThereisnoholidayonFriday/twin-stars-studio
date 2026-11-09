@@ -59,8 +59,11 @@ export function createWorkspaceCodec() {
       try {
         const record: WorkspaceRecord = { storageFormat: 2, state: await encode(state) };
         const ids = workspaceValueIds(record);
+        const values = new Map<string, string>();
+        for (const [value, id] of strings) if (ids.has(id)) values.set(id, value);
+        for (const [value, id] of freshStrings) if (ids.has(id)) values.set(id, value);
         return {
-          record, pending,
+          record, pending, values,
           commit() {
             const next = new Map<string, string>();
             for (const [value, id] of strings) if (ids.has(id)) next.set(value, id);

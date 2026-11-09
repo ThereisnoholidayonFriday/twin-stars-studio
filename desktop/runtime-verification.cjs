@@ -25,6 +25,13 @@ async function verifyRuntime(output, profile) {
   const content = await registry.content(list[0]); assert.equal(content.missing.length, 0); checks.push('complete bundled skill dependency graph');
   // Loading actual packaged native modules catches ASAR/native ABI mistakes.
   require('ag-psd'); await import('@modelcontextprotocol/sdk/client/index.js'); checks.push('PSD parser and real MCP client load');
+  await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Running offline semantic encoder');
+  const semantic = require('./semantic-encoder.cjs');
+  try {
+    const vectors = await semantic.encode(['本机离线语义搜索验收']);
+    assert.equal(vectors.length, 1); assert.equal(vectors[0].length, semantic.dimensions);
+    assert(vectors[0].every(Number.isFinite)); checks.push('Windows x64 offline semantic model produces a real embedding');
+  } finally { await semantic.close(); }
   await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading isolated Agent process');
   const agent = require('./agent-process.cjs').createAgentProcess({ profile, notify: () => {} });
   try {
