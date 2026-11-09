@@ -43,6 +43,12 @@ describe('explicit release policy', () => {
     expect(workflow.jobs.release.if).toContain('inputs.confirm_release == true');
     const publish = workflow.jobs.release.steps.find(step => step.run === 'node scripts/publish-release.mjs');
     expect(publish.env.RELEASE_APPROVED).toBe('true');
+    const steps = workflow.jobs.release.steps;
+    const archive = steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+    expect(archive['continue-on-error']).toBe(true);
+    for (const step of steps.filter(step => step !== archive))
+      expect(step['continue-on-error']).not.toBe(true);
+    expect(steps.indexOf(archive)).toBeLessThan(steps.indexOf(publish));
   });
   it('refuses local push and publish commands before any side effects without explicit confirmation', () => {
     expect(() => execFileSync(process.execPath, ['scripts/push-release.mjs'], { stdio: 'pipe' })).toThrow();

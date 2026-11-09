@@ -18,7 +18,9 @@
 
 发布脚本先校验 `latest.yml` 的版本、安装包名、大小、SHA-512 和更新说明，再将附件上传至草稿 Release，全部成功才公开。缺少说明或清单不一致时拒绝发布。
 
-每次发布前更新 `docs/release-notes.md`。打包器将其写入 `latest.yml`，发布脚本将同一份内容写入 GitHub Release，软件内和版本页面使用一致的更新说明。经过自检的安装包和更新文件也保留为 Actions 的 `windows-release` artifact，便于发布凭据故障时检查和恢复。
+每次发布前更新 `docs/release-notes.md`。打包器将其写入 `latest.yml`，发布脚本将同一份内容写入 GitHub Release，软件内和版本页面使用一致的更新说明。经过自检的安装包和更新文件会尝试保留为 Actions 的 `windows-release` artifact，便于检查和恢复；Actions 附件存储是次级备份，额度不足不再阻断公开 Release。测试、打包、包内容及运行库校验仍是必须通过的发布门槛。
+
+如旧工作流在全部校验通过后仅因 artifact 存储额度失败，可使用同一发布标签对应、已完成全部本机校验的安装包运行 `scripts/publish-release.mjs` 恢复发布；必须再次核对版本、更新说明、包内文件、安装包哈希及安装验证记录。仅在已获明确发布授权时，在进程环境设置 `RELEASE_APPROVED=true` 和 `GH_TOKEN`。不要打印或落盘凭据，不覆盖已公开版本，也不改写原发布标签。
 
 ## 一次性发布权限
 
