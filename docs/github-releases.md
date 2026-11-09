@@ -12,13 +12,13 @@
 2. 在 `docs/release-notes.md` 写清本次新增、改进、修复和影响，使用逐项列表；发布前移除不属于本次更新的历史条目。
 3. 审核并提交待发布代码、版本号和说明到 `main`，运行测试。确保工作区干净。
 4. 用户明确要求推送后，执行 `pnpm release:push --confirm`。脚本检查仓库、版本及说明，创建对应 `v版本号` 标签，并原子推送源码与标签到 GitHub。
-5. Windows Actions 自动测试、打包、自检，再发布公开安装程序、blockmap、latest.yml 和 SHA-256。查看 Actions 确认成功；源码不会复制到公开仓库。
+5. Windows Actions 自动测试、打包、自检，再发布联网/离线安装程序、联网下载清单、blockmap、latest.yml 和 SHA-256。查看 Actions 确认成功；源码不会复制到公开仓库。
 
 也可在 GitHub Actions 的 **Windows release → Run workflow** 选择已审核的分支/标签并勾选明确发布确认。标签版本必须等于 `package.json`；已有正式 Release 不覆盖；旧版本不能取代最新版本。失败时先核对 Actions 和标签，可重跑失败工作流，不要强推或重复创建标签。
 
-发布脚本先校验 `latest.yml` 的版本、安装包名、大小、SHA-512 和更新说明，再将附件上传至草稿 Release，全部成功才公开。缺少说明或清单不一致时拒绝发布。
+发布脚本先校验 `latest.yml` 的版本、完整安装包名、大小、SHA-512 和更新说明，以及 `online-installer.json` 中的固定版本下载地址、两份安装器哈希和联网安装器 ≤50 MB，再将附件上传至草稿 Release，全部成功才公开。缺少说明或清单不一致时拒绝发布。
 
-每次发布前更新 `docs/release-notes.md`。打包器将其写入 `latest.yml`，发布脚本将同一份内容写入 GitHub Release，软件内和版本页面使用一致的更新说明。经过自检的安装包和更新文件会尝试保留为 Actions 的 `windows-release` artifact，便于检查和恢复；Actions 附件存储是次级备份，额度不足不再阻断公开 Release。测试、打包、包内容及运行库校验仍是必须通过的发布门槛。
+每次发布前更新 `docs/release-notes.md`。打包器将其写入 `latest.yml`，发布脚本在 GitHub Release 的安装入口说明下写入同一份更新内容，软件内和版本页面使用一致的更新说明。经过自检的安装包和更新文件会尝试保留为 Actions 的 `windows-release` artifact，便于检查和恢复；Actions 附件存储是次级备份，额度不足不再阻断公开 Release。测试、打包、包内容及运行库校验仍是必须通过的发布门槛。
 
 如旧工作流在全部校验通过后仅因 artifact 存储额度失败，可使用同一发布标签对应、已完成全部本机校验的安装包运行 `scripts/publish-release.mjs` 恢复发布；必须再次核对版本、更新说明、包内文件、安装包哈希及安装验证记录。仅在已获明确发布授权时，在进程环境设置 `RELEASE_APPROVED=true` 和 `GH_TOKEN`。不要打印或落盘凭据，不覆盖已公开版本，也不改写原发布标签。
 
@@ -52,3 +52,7 @@ Python/Pillow、LibreOffice 与 OCR 数据打包在私有源码仓库的 `studio
 已有更新模块的旧客户端可收到首个新版，但升级前仍显示旧提示界面；新弹窗和 15 分钟检查周期在安装此改动后生效。独立 Beta 安装版仍与正式版隔离，不跨渠道更新。
 
 实现依据：[GitHub Actions 触发事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)、[electron-builder v26 自动更新](https://www.electron.build/v26/docs/features/auto-update/)。
+
+## 联网安装入口
+
+`pnpm desktop:dist` 生成完整包后，运行 `pnpm desktop:online` 创建小型联网安装器。CI 自动完成两步，并运行真实下载及失败拦截沙盒。联网入口固定到同版本完整安装包，先下载、SHA-512 校验后才启动安装，不提前卸载旧版。原客户端 `latest.yml` 继续指向完整包；不改变版本确认弹窗。详见[联网安装构建及验收](online-installer.md)。

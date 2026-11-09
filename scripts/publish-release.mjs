@@ -2,6 +2,7 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createRequire } from 'node:module';
 import { readRelease, assertNewerVersion, releaseRepository, validateManifest } from './release-policy.mjs';
+import { artifactInfo, onlineNames, validateOnlineManifest } from './online-release.mjs';
 const requireUpdater = createRequire(import.meta.resolve('electron-updater'));
 const { load } = requireUpdater('js-yaml');
 const repository = releaseRepository;
@@ -34,19 +35,27 @@ const names = (await readdir("release")).filter(
     name.includes("Setup") &&
     !name.includes("__uninstaller"),
 );
-if (names.length !== 1)
-  throw new Error("Expected exactly one Windows installer");
-const installer = names[0];
+const expectedNames = onlineNames(version);
+if (names.length !== 2 || !names.includes(expectedNames.offline) || !names.includes(expectedNames.online))
+  throw new Error("Expected the exact offline and online Windows installers");
+const installer = expectedNames.offline;
 const installerData = await readFile(`release/${installer}`);
 const manifest = load(await readFile('release/latest.yml', 'utf8'));
 validateManifest(manifest, { version, notes: releaseNotes, installer, data: installerData });
+const offlineInfo = await artifactInfo(`release/${installer}`), onlineInfo = await artifactInfo(`release/${expectedNames.online}`);
+const onlineManifest = JSON.parse(await readFile('release/online-installer.json', 'utf8'));
+validateOnlineManifest(onlineManifest, { version, offline: offlineInfo, online: onlineInfo });
+const downloadRoot = `https://github.com/${repository}/releases/download/${tag}`;
+const releaseBody = `## 安装方式\n\n- [联网安装包（${(onlineInfo.size / 1_000_000).toFixed(2)} MB）](${downloadRoot}/${onlineInfo.name})：安装时下载约 ${(offlineInfo.size / 1_000_000).toFixed(1)} MB 完整程序，校验后安装。\n- [完整离线安装包](${downloadRoot}/${installer})：适合离线安装或网络受限环境。\n\n两者安装相同版本，全部功能保留。联网安装器减小首次下载的文件，不减少完整下载量或安装占用。\n\n## 本次更新\n\n${releaseNotes}`;
 await writeFile(
   "release/SHA256SUMS.txt",
-  `${createHash("sha256").update(installerData).digest("hex")}  ${installer}\n`,
+  `${createHash("sha256").update(installerData).digest("hex")}  ${installer}\n${onlineInfo.sha256}  ${onlineInfo.name}\n`,
 );
 // Check all required assets before making a release visible to existing installs.
 const files = [
   installer,
+  expectedNames.online,
+  'online-installer.json',
   `${installer}.blockmap`,
   "latest.yml",
   "SHA256SUMS.txt",
@@ -75,7 +84,7 @@ if (!release) {
       name: `Twin Stars Studio ${version}`,
       draft: true,
       prerelease: false,
-      body: releaseNotes,
+      body: releaseBody,
     }),
   });
 }
@@ -99,6 +108,6 @@ for (const name of files) {
 await request(`${api}/releases/${release.id}`, {
   method: "PATCH",
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ draft: false, make_latest: "true", body: releaseNotes }),
+  body: JSON.stringify({ draft: false, make_latest: "true", body: releaseBody }),
 });
 console.log(`Published https://github.com/${repository}/releases/tag/${tag}`);

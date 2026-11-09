@@ -49,6 +49,10 @@ jobs:
         run: node scripts/release-policy.mjs
       - name: Build Windows installer
         run: pnpm desktop:dist
+      - name: Build online installer below 50 MB
+        run: node scripts/build-online-installer.mjs release
+      - name: Verify bootstrap download, checksum and failure handling
+        run: node scripts/online-installer-smoke.mjs release
       - name: Verify packaged application
         shell: pwsh
         run: |
@@ -80,6 +84,7 @@ jobs:
             release/*Setup.exe
             release/*.blockmap
             release/latest.yml
+            release/online-installer.json
             release/smoke-ci/report.json
             docs/release-notes.md
           if-no-files-found: error
