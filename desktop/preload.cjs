@@ -314,6 +314,15 @@ if (process.argv.includes("--studio-smoke")) {
         while (document.querySelector('.project-materials-dialog') && Date.now() < closedUntil) await new Promise(resolve => setTimeout(resolve, 50));
         if (document.querySelector('.project-materials-dialog')) throw new Error('UI fixture: 返回项目 did not close the materials browser');
         (await waitFor(".project-members .project-resources-button")).click();
+        // Every browse entry opens the unified material picker. Folder access
+        // management is an explicit action inside its linked-folder section.
+        const linkedDetails = await waitFor('.project-materials-meta details');
+        linkedDetails.open = true;
+        await waitFor('.project-materials-meta details button:not(:disabled)', 10000);
+        const manageFolders = [...linkedDetails.querySelectorAll('button')]
+          .find(button => button.textContent.trim() === '管理关联');
+        if (!manageFolders || manageFolders.disabled) throw new Error('UI fixture: 管理关联 is unavailable');
+        manageFolders.click();
         await waitFor(".resource-folder");
         folderLinkUiPassed =
           !document.querySelector(".material-dialog") &&
