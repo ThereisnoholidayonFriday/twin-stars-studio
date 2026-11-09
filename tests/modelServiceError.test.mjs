@@ -46,6 +46,7 @@ it.each([
   [401, "invalid_api_key", "authentication", "API Key"],
   [404, "model_not_found", "configuration", "模型 ID"],
   [504, "", "provider_timeout", "未主动设置"],
+  [524, "", "provider_timeout", "网关等待模型响应超时"],
 ])(
   "distinguishes HTTP %i / %s without leaking provider echoes",
   async (status, code, category, hint) => {

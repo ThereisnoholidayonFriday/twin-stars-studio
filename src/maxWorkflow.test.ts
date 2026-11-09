@@ -57,7 +57,7 @@ const image: ModelConfig = {
   id: "image",
   modelId: "image",
   category: "image",
-  capabilities: ["image"],
+  capabilities: ["image", "edit"],
 };
 function fixture(
   options: {
@@ -150,6 +150,18 @@ function fixture(
   return { deps, get: () => project, generated: () => generated, stages };
 }
 describe("Max autonomous execution", () => {
+  it("uses one multi-capability member for reading, image editing and review", async () => {
+    const f = fixture();
+    const multi = { ...image, id: "multi", capabilities: ["text", "vision", "image", "edit"] };
+    f.deps.getModels = () => [multi];
+    f.get().activeChatModelId = multi.id;
+    f.get().generationModelId = multi.id;
+    f.get().maxWorkflow = newMaxWorkflow(f.get());
+    await runMaxWorkflow(f.deps, new AbortController().signal);
+    expect(f.get().maxWorkflow?.status).toBe("complete");
+    expect(f.get().maxWorkflow?.textModelId).toBe(multi.id);
+    expect(f.get().maxWorkflow?.imageModelId).toBe(multi.id);
+  });
   it("continues the real folder reader beyond two 24-step boundaries, then completes downstream stages", async () => {
     const f = fixture();
     f.get().linkedFolder = {

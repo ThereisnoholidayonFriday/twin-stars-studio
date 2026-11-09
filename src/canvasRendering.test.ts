@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { applyNodeChanges, type Edge, type Node } from "@xyflow/react";
 import type { CanvasNodeData } from "./types";
-import { canvasSnapshot, createCanvasRenderer } from "./canvasRendering";
+import { applyCanvasDragPositions, canvasSnapshot, createCanvasRenderer } from "./canvasRendering";
 import { resolveOperationSources } from "./canvasGraph";
 import { expandImageSources } from "./components/Canvas";
 
@@ -40,6 +40,34 @@ function fixture(
   const render = createCanvasRenderer();
   return { options, render: () => render({ ...options }) };
 }
+describe('canvas drag position overlay', () => {
+  it('preserves async additions, removals, data edits, selection and measurements during a drag', () => {
+    const before = [node('dragged'), node('removed'), node('unchanged')];
+    const canonical = [
+      { ...before[0], selected: true, measured: { width: 420, height: 315 }, parentId: 'new-group', data: { ...before[0].data, url: 'new-result', status: 'done' } },
+      before[2], node('new-output', 'result'),
+    ];
+    const positions = { dragged: { position: { x: 80, y: 60 }, dragging: true }, removed: { position: { x: 100, y: 90 }, dragging: true } };
+    const merged = applyCanvasDragPositions(canonical, positions);
+    expect(merged.map(item => item.id)).toEqual(['dragged', 'unchanged', 'new-output']);
+    expect(merged[0]).toMatchObject({ position: { x: 80, y: 60 }, dragging: true, selected: true, parentId: 'new-group', measured: { width: 420, height: 315 }, data: { url: 'new-result', status: 'done' } });
+    expect(merged[0].data).toBe(canonical[0].data);
+    expect(merged[1]).toBe(canonical[1]);
+    expect(merged[2]).toBe(canonical[2]);
+    expect(canonical[0].position).toEqual({ x: 0, y: 0 });
+    expect(before[0].data.url).toBe('data:image/png;base64,dragged');
+    expect(positions.dragged.position).toEqual({ x: 80, y: 60 });
+  });
+  it('preserves references for no-op frames and only changes dragging when provided', () => {
+    const nodes = [{ ...node('a'), dragging: true }];
+    expect(applyCanvasDragPositions(nodes, {})).toBe(nodes);
+    expect(applyCanvasDragPositions(nodes, { missing: { position: { x: 2, y: 3 } } })).toBe(nodes);
+    expect(applyCanvasDragPositions(nodes, { a: { position: { x: 0, y: 0 } } })).toBe(nodes);
+    expect(applyCanvasDragPositions(nodes, { a: { position: { x: 2, y: 3 } } })[0].dragging).toBe(true);
+    expect(applyCanvasDragPositions(nodes, { a: { position: { x: 0, y: 0 }, dragging: false } })[0].dragging).toBe(false);
+    expect(nodes[0].dragging).toBe(true);
+  });
+});
 describe("canvas render cache", () => {
   it("does no input resolution on a 300-node drag and preserves the other 299 cards", () => {
     const { options, render } = fixture(
@@ -92,6 +120,19 @@ describe("canvas render cache", () => {
     expect(next[2]).toBe(first[2]);
     options.edges = [];
     expect(render()[1].data.inputPreviews).toEqual([]);
+  });
+  it("passes known source dimensions to display thumbnails and preserves them during motion", () => {
+    const source = node('large');
+    source.data.width = 8192;
+    source.data.height = 4096;
+    const { options, render } = fixture([source, node('generate', 'generate')], [{ id: 'e', source: 'large', target: 'generate' }]);
+    const first = render();
+    const previews = first[1].data.inputPreviews;
+    expect(previews).toMatchObject([{ id: 'large', width: 8192, height: 4096 }]);
+    options.nodes = applyNodeChanges([{ id: 'large', type: 'position', position: { x: 50, y: 20 }, dragging: true }], options.nodes);
+    expect(render()[1].data.inputPreviews).toBe(previews);
+    options.nodes = options.nodes.map(n => n.id === 'large' ? { ...n, data: { ...n.data, width: 4096, height: 8192 } } : n);
+    expect(render()[1].data.inputPreviews).toMatchObject([{ width: 4096, height: 8192 }]);
   });
   it("refreshes group membership, parent ordering, batch results and run status", () => {
     const child = { ...node("child"), parentId: "group" };

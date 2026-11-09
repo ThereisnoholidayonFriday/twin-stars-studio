@@ -11,7 +11,8 @@ import {
   supportsOperationModel,
   type OperationId,
 } from "./canvasOperations";
-import { modelIsImage, modelRequest } from "./modelApi";
+import { modelRequest } from "./modelApi";
+import { modelCapabilities, supportsModelTask } from "./modelCapabilities";
 import { prepareModelImages } from "./modelReferences";
 import type { ModelConfig } from "./types";
 import type { Project } from "./types";
@@ -28,11 +29,7 @@ export function selectCanvasModel(
       model.status !== "demo" &&
       !!model.baseUrl.trim() &&
       !!model.modelId.trim() &&
-      supportsOperationModel(operation, model.capabilities, params) &&
-      (!["prompt-reverse", "angle-reference", "prompt-edit", "detail"].includes(
-        operation,
-      ) ||
-        !modelIsImage(model)),
+      supportsOperationModel(operation, modelCapabilities(model), params),
   );
 }
 
@@ -128,7 +125,7 @@ export async function requestCanvasModel(
       throw new Error("图片数量须为 1–4 张，请重新选择数量。");
     const definition = getOperation(input.operation);
     if (definition.execution === 'local') throw new Error('此节点使用本地处理，不需要模型。');
-    if (!supportsOperationModel(input.operation, input.model.capabilities, input.params)) throw new Error('所选模型能力不适用于此节点，请选择兼容的项目成员。');
+    if (!supportsOperationModel(input.operation, modelCapabilities(input.model), input.params)) throw new Error('所选模型能力不适用于此节点，请选择兼容的项目成员。');
     const roles = input.references.filter(r => r.role);
     if (roles.length) for (const role of definition.inputs.filter(r => r.kind === 'image')) {
       const supplied = roles.filter(r => r.role === role.key);
@@ -149,16 +146,10 @@ export async function requestCanvasModel(
       throw new Error(
         "请选择已配置接口地址和模型 ID 的真实模型，演示模型不能执行。",
       );
-    if (image !== modelIsImage(input.model))
-      throw new Error(
-        image
-          ? "图片生成需要选择图像模型。"
-          : "图片反推和提示词修改需要选择文本模型，反推还需要看图能力。",
-      );
     if (
       (["prompt-reverse", "angle-reference"].includes(input.operation) ||
         (!image && input.references.length)) &&
-      !input.model.capabilities.includes("vision")
+      !supportsModelTask(input.model, "vision")
     )
       throw new Error("所选文本模型未开启看图能力，请选择支持图片理解的模型。");
     if (
@@ -175,12 +166,12 @@ export async function requestCanvasModel(
     if (
       input.operation === "migrate" &&
       (input.references.length < 2 ||
-        !input.model.capabilities.includes("edit"))
+        !supportsModelTask(input.model, "edit"))
     )
       throw new Error(
         "产品替换需要两张图片（产品、目标场景）和支持图片编辑的模型。",
       );
-    if (input.operation === "angle" && (!input.references.length || !input.model.capabilities.includes("edit")))
+    if (input.operation === "angle" && (!input.references.length || !supportsModelTask(input.model, "edit")))
       throw new Error("多角度需要参考图片和支持图片编辑的模型。");
     const issue = memberTaskIssue(
       input.model,
@@ -216,18 +207,19 @@ export async function requestCanvasModel(
     const targetRole = input.operation === 'migrate' ? 'target' : input.operation === 'replicate' ? 'reference' : '';
     const targets = targetRole ? effectiveInput.references.filter(r => r.role === targetRole) : [];
     const batches = targets.length > 1 ? targets.map(target => ({ ...effectiveInput, references: effectiveInput.references.filter(r => r.role !== targetRole || r === target) })) : [effectiveInput];
-    for (const batch of batches) {
+    for (const [batchIndex, batch] of batches.entries()) {
     const references = await prepareModelImages(batch.references, signal);
     const prompt = canvasModelPrompt(batch);
     for (let index = 0; index < count; index++) {
+      const progressIndex = batchIndex * count + index;
       signal.throwIfAborted();
-      if (image) onProgress?.(index, { stage: "preparing" });
+      if (image) onProgress?.(progressIndex, { stage: "preparing" });
       const result = await modelRequest(input.model, image ? "image" : "chat", {
         signal,
         ...(image && onProgress
           ? {
               onProgress: (progress: GenerationProgress) =>
-                onProgress(index, progress),
+                onProgress(progressIndex, progress),
             }
           : {}),
         ...(image
@@ -275,7 +267,7 @@ export async function requestCanvasModel(
         const unique = [...new Set(transformed)];
         const fresh = unique.filter((url) => !images.includes(url));
         images.push(...fresh);
-        onProgress?.(index, { stage: "receiving" });
+        onProgress?.(progressIndex, { stage: "receiving" });
         if (unique.length !== 1 || fresh.length !== 1)
           throw new Error(
             `图片数量不符：每次请求 1 张，接口返回 ${unique.length} 张，其中新增 ${fresh.length} 张；已保留返回图片并停止后续请求。`,

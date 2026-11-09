@@ -5,8 +5,9 @@ import { saveLocalFile } from './localLibrary';
 import { studioCall } from './studioServices';
 
 type MaterialFile = { id: string; relativePath: string; version: string; size: number; status: string; images?: number; warnings?: string[]; reason?: string };
+type MaterialManifest = { status: string; files: MaterialFile[]; warnings: string[] };
 type Extraction = { file: MaterialFile; sourceData: string; content: string; images: { name: string; source: string; imageIndex: number; width: number; height: number }[] };
-export type FolderImportReport = { files: number; images: number; unchanged: number; warnings: string[]; failed: number };
+export type FolderImportReport = { files: number; images: number; unchanged: number; warnings: string[]; failed: number; pending?: number };
 const documentKeys = ['documents', 'brandDocuments', 'researchDocuments'] as const;
 const activeImports = new Set<string>();
 const sameFile = (source: FolderImportSource | undefined, folderId: string, path: string) => source?.folderId === folderId && source.path === path;
@@ -45,7 +46,7 @@ export function mergeFolderExtraction(project: Project, folder: LinkedFolder, ex
 }
 
 /** Persist each completed file before starting the next; failures remain retryable. */
-export async function importProjectFolders(getProject: () => Project, onChange: (patch: Partial<Project>) => void, onProgress: (message: string) => void = () => {}, folderIds?: string[]) {
+export async function importProjectFolders(getProject: () => Project, onChange: (patch: Partial<Project>) => void, onProgress: (message: string) => void = () => {}, folderIds?: string[], options: { cachedOnly?: boolean } = {}) {
   let current = getProject();
   let external = current;
   const refresh = () => { const next = getProject(); if (next !== external) { external = next; current = next; } return current; };
@@ -57,12 +58,20 @@ export async function importProjectFolders(getProject: () => Project, onChange: 
   try {
     for (const folder of projectFolders(current).filter(item => !folderIds || folderIds.includes(item.id))) {
       try {
-        onProgress(`正在扫描并解析 ${folder.name}…`);
-        const manifest = await studioCall<{ status: string; files: MaterialFile[]; warnings: string[] }>('materials.scanForProject', { projectId, folderId: folder.id });
-        if (manifest.status !== 'ready') throw new Error('解析未完成，请继续提取');
+        let manifest = options.cachedOnly ? await studioCall<MaterialManifest | null>('materials.status', { projectId, folderId: folder.id }) : null;
+        if (!manifest) {
+          // Opening an existing library must not rescan a missing/in-progress
+          // cache. A never-imported folder still needs its first preparation.
+          if (options.cachedOnly && documentKeys.some(key => (refresh()[key] || []).some(item => item.folderSource?.folderId === folder.id))) continue;
+          onProgress(`正在扫描并解析 ${folder.name}…`);
+          manifest = await studioCall<MaterialManifest>('materials.scanForProject', { projectId, folderId: folder.id });
+        }
+        if (manifest.status !== 'ready') {
+          if (options.cachedOnly) { report.pending = (report.pending || 0) + 1; continue; }
+          throw new Error('解析未完成，请继续提取');
+        }
         report.warnings.push(...manifest.warnings.map(value => `${folder.name}：${value}`));
         for (const [index, file] of manifest.files.entries()) {
-          onProgress(`提取 ${folder.name}/${file.relativePath} · ${index + 1}/${manifest.files.length}`);
           if (!['parsed', 'partial'].includes(file.status)) {
             report.warnings.push(`${folder.name}/${file.relativePath}：${file.reason || '尚未解析'}`);
             report.failed += file.status === 'unsupported' ? 0 : 1;
@@ -73,14 +82,25 @@ export async function importProjectFolders(getProject: () => Project, onChange: 
           current = refresh();
           if (current.id !== projectId || !projectFolders(current).some(item => item.id === folder.id)) throw new Error('项目或关联目录已变化，停止提取');
           const target = folder.category === '品牌规范' ? 'brandDocuments' : folder.category === '参考素材' ? 'researchDocuments' : 'documents';
-          const document = (current[target] || []).find(item => sameFile(item.folderSource, folder.id, file.relativePath));
+          const document = documentKeys.flatMap(key => current[key] || []).find(item => sameFile(item.folderSource, folder.id, file.relativePath));
           const pictures = current.assets.filter(item => isFolderOriginal(item) && sameFile(item.folderSource, folder.id, file.relativePath) && (item.folderSource?.version === file.version || item.deletedAt || item.archivedAt));
-          if (document?.folderSource?.version === file.version && document.storageKey && pictures.length >= (file.images || 0)) { report.unchanged++; continue; }
+          const savedOriginal = document?.folderSource?.version === file.version && document.storageKey ? { storageKey: document.storageKey, type: document.type } : undefined;
+          const pictureIndexes = new Set(pictures.map(item => item.folderSource?.imageIndex));
+          const allPicturesSaved = Array.from({ length: file.images || 0 }, (_, index) => index).every(index => pictureIndexes.has(index));
+          if (savedOriginal && allPicturesSaved) {
+            if (!(current[target] || []).some(item => item.id === document!.id)) publish(mergeFolderExtraction(current, folder, { file, sourceData: '', content: document!.content || '', images: [] }, savedOriginal));
+            report.unchanged++; continue;
+          }
           try {
+            onProgress(`载入 ${folder.name}/${file.relativePath} · ${index + 1}/${manifest.files.length}`);
             const extracted = await studioCall<Extraction>('materials.extract', { projectId, folderId: folder.id, fileId: file.id, version: file.version });
-            const bytes = Uint8Array.from(atob(extracted.sourceData), character => character.charCodeAt(0));
-            const original = new File([bytes], file.relativePath.split(/[\\/]/).pop()!, { type: 'application/octet-stream' });
-            const stored = await saveLocalFile(original, { relativePath: `${folder.name}/${file.relativePath}` });
+            let stored = savedOriginal;
+            if (!stored) {
+              const binary = atob(extracted.sourceData), bytes = new Uint8Array(binary.length);
+              for (let offset = 0; offset < binary.length; offset++) bytes[offset] = binary.charCodeAt(offset);
+              const original = new File([bytes], file.relativePath.split(/[\\/]/).pop()!, { type: 'application/octet-stream' });
+              stored = await saveLocalFile(original, { relativePath: `${folder.name}/${file.relativePath}` });
+            }
             current = refresh();
             if (current.id !== projectId || !projectFolders(current).some(item => item.id === folder.id)) throw new Error('项目或关联目录已变化，未应用此文件');
             publish(mergeFolderExtraction(current, folder, extracted, stored));

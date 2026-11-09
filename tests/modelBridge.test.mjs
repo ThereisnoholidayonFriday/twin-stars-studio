@@ -24,6 +24,20 @@ const json = (value, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 describe("model transport contracts", () => {
+  it("sends native alpha masks as a separate multipart PNG and never drops unsupported masks", () => {
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=";
+    const request = input({ action: "image", prompt: "edit selected area", images: [png], mask: png });
+    const wire = buildModelRequest(request);
+    expect(wire.url).toBe("https://example.com/v1/images/edits");
+    expect(wire.options.body.get("image").type).toBe("image/png");
+    expect(wire.options.body.get("mask").type).toBe("image/png");
+    expect(wire.options.body.getAll("image")).toHaveLength(1);
+    expect(wire.options.body.get("mask").name).toBe("mask.png");
+    expect(() => buildModelRequest({ ...request, images: [] })).toThrow("原始图片");
+    expect(() => buildModelRequest({ ...request, action: "models" })).toThrow("蒙版");
+    expect(() => buildModelRequest({ ...request, config: { ...request.config, protocol: "gemini" } })).toThrow("尚未接入原生蒙版");
+    expect(() => buildModelRequest({ ...request, config: { ...request.config, imageAdapter: "evolink-gpt" } })).toThrow("尚未接入原生蒙版");
+  });
   it("uses a larger default answer budget and preserves partial text without marking it complete", async () => {
     const request = buildModelRequest(
       input({ action: "chat", messages: [{ role: "user", content: "hello" }] }),

@@ -20,7 +20,8 @@ export type LocalDirectoryHandle = {
   requestPermission?: (options: { mode: "read" }) => Promise<PermissionState>;
 };
 export const LOCAL_FILE_LIMIT = 50 * 1024 * 1024;
-export const LOCAL_BATCH_LIMIT = 200 * 1024 * 1024;
+export const localFileLimit = (name: string) => /\.(xlsx|pptx|docx)$/i.test(name) ? 256 * 1024 * 1024 : LOCAL_FILE_LIMIT;
+export const LOCAL_BATCH_LIMIT = 512 * 1024 * 1024;
 export const LOCAL_FILE_COUNT_LIMIT = 250;
 const key = () => `local-${crypto.randomUUID()}`;
 function databaseName() {
@@ -93,8 +94,8 @@ export async function saveLocalFile(
   file: File,
   options: { relativePath?: string } = {},
 ): Promise<StoredLocalFile> {
-  if (file.size > LOCAL_FILE_LIMIT)
-    throw new Error(`${file.name} 超过单文件 50 MB 上限`);
+  if (file.size > localFileLimit(file.name))
+    throw new Error(`${file.name} 超过单文件 ${localFileLimit(file.name) / 1024 / 1024} MB 上限`);
   const metadata: StoredLocalFile = {
     storageKey: key(),
     name: file.name,
@@ -144,7 +145,7 @@ export async function importLocalDocuments(
         ? input
         : { file: input, relativePath: input.webkitRelativePath };
     if (bytes + file.size > LOCAL_BATCH_LIMIT) {
-      warnings.push(`${file.name} 未导入：本次资料超过 200 MB。`);
+      warnings.push(`${file.name} 未导入：本次资料超过 ${LOCAL_BATCH_LIMIT / 1024 / 1024} MB。`);
       continue;
     }
     try {
@@ -203,8 +204,8 @@ export async function collectDirectoryFiles(
         else {
           try {
             const file = await entry.getFile();
-            if (file.size > LOCAL_FILE_LIMIT) {
-              warnings.push(`${path} 超过 50 MB，未读取。`);
+            if (file.size > localFileLimit(file.name)) {
+              warnings.push(`${path} 超过 ${localFileLimit(file.name) / 1024 / 1024} MB，未读取。`);
               continue;
             }
             if (bytes + file.size > maxBytes) {

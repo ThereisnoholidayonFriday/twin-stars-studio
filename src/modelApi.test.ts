@@ -6,7 +6,9 @@ import {
   setModelKey,
   clearModelKey,
   modelRequest,
+  modelIsImage,
 } from "./modelApi";
+import { modelCapabilityStatus } from "./modelCapabilities";
 import type { ModelConfig } from "./types";
 const model: ModelConfig = {
   id: "qa",
@@ -24,6 +26,32 @@ afterEach(() => {
   clearModelKey(model.id);
 });
 describe("model session", () => {
+  it("routes a multi-capability model by action and sends native masks separately", async () => {
+    const multi: ModelConfig = { ...model, category: "image", capabilities: ["text", "vision", "image", "edit", "mask"] };
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ data: { ok: true, text: "hello", images: ["result"], elapsedMs: 1 } })));
+    vi.stubGlobal("fetch", fetcher);
+    expect(modelIsImage(multi)).toBe(true);
+    await modelRequest(multi, "chat", { token: "test", messages: [{ role: "user", content: "hello" }] });
+    await modelRequest(multi, "image", { token: "test", prompt: "edit", images: ["source"], mask: "alpha-mask" });
+    const bodies = fetcher.mock.calls.map(call => JSON.parse((call as unknown as [string, RequestInit])[1].body as string));
+    expect(bodies[0].action).toBe("chat");
+    expect(bodies[1]).toMatchObject({ action: "image", images: ["source"], mask: "alpha-mask" });
+    expect(modelCapabilityStatus(multi, "text")).toBe("unverified");
+  });
+  it("rejects missing task capabilities before making a call and keeps connection tests independent", async () => {
+    const image = { ...model, category: "image" as const, capabilities: ["image"] };
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ data: { ok: true, connectionOnly: true, elapsedMs: 1 } })));
+    vi.stubGlobal("fetch", fetcher);
+    expect((await modelRequest(image, "chat", { token: "test" })).ok).toBe(false);
+    expect((await modelRequest(image, "image", { token: "test", images: ["source"] })).ok).toBe(false);
+    expect((await modelRequest(model, "chat", { token: "test", messages: [{ role: "user", content: "read", images: ["source"] }] })).ok).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+    const result = await modelRequest(image, "connection", { token: "test" });
+    expect(result.ok).toBe(true);
+    expect(fetcher).toHaveBeenCalledOnce();
+    rememberModelTest(image, "test", result);
+    expect(modelCapabilityStatus(image, "image")).toBe("unverified");
+  });
   it("ignores legacy timeouts, waits for a late result, and preserves manual cancellation", async () => {
     vi.useFakeTimers();
     let finish!: (response: Response) => void;
@@ -70,7 +98,8 @@ describe("model session", () => {
     rememberModelTest(model, "key", result);
     expect(getModelTest(model)).toEqual(result);
     expect(getModelTest({ ...model, modelId: "different" })).toBeUndefined();
-    expect(getModelTest({ ...model, category: "image" })).toBeUndefined();
+    expect(getModelTest({ ...model, category: "image" })).toEqual(result);
+    expect(getModelTest({ ...model, capabilities: ["image"] })).toBeUndefined();
     setModelKey(model, "new-key");
     expect(getModelTest(model)).toBeUndefined();
   });

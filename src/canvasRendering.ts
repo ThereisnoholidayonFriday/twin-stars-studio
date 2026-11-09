@@ -3,8 +3,27 @@ import type { Asset, CanvasNodeData } from "./types";
 import { isLegacyCanvasPreview } from "./canvasLegacy";
 
 type StudioNode = Node<CanvasNodeData>;
+export type CanvasDragPositions = Record<string, {
+  position: { x: number; y: number };
+  dragging?: boolean;
+}>;
+
+/** Overlay only live drag coordinates; canonical async edits remain authoritative. */
+export function applyCanvasDragPositions(nodes: StudioNode[], positions: CanvasDragPositions): StudioNode[] {
+  let changed = false;
+  const next = nodes.map(node => {
+    const drag = positions[node.id];
+    if (!drag) return node;
+    const dragging = drag.dragging ?? node.dragging;
+    if (node.position.x === drag.position.x && node.position.y === drag.position.y && node.dragging === dragging) return node;
+    changed = true;
+    return { ...node, position: { ...drag.position }, ...(drag.dragging === undefined ? {} : { dragging }) };
+  });
+  return changed ? next : nodes;
+}
+
 type Inputs = { imageNodes: StudioNode[]; pendingSources: StudioNode[]; resolved?: { ports: Record<string, StudioNode[]> } };
-type Preview = { id: string; url: unknown; label: string; assetId: unknown };
+type Preview = { id: string; url: unknown; label: string; assetId: unknown; width?: number; height?: number };
 type Options = {
   nodes: StudioNode[];
   edges: Edge[];
@@ -74,6 +93,8 @@ export function createCanvasRenderer() {
           url: ref.data.url,
           label: ref.data.label,
           assetId: ref.data.assetId,
+          width: ref.data.width,
+          height: ref.data.height,
         }));
         const oldPreviews = old?.data.inputPreviews as Preview[] | undefined;
         if (

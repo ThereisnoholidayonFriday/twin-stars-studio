@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { requestWorkbenchModel } from "./workbenchModel";
+import { requestWorkbenchModel, workbenchModelAction } from "./workbenchModel";
 import type { ModelConfig } from "./types";
 import { makeProject } from "./data";
+import { workbenchImageSettings } from './workbenchImageSettings';
 
 const model: ModelConfig = {
   id: "image-model",
@@ -9,7 +10,7 @@ const model: ModelConfig = {
   provider: "test",
   baseUrl: "http://127.0.0.1:18765/v1",
   modelId: "qa-image",
-  capabilities: ["image"],
+  capabilities: ["image", "edit"],
   category: "image",
   status: "unverified",
   concurrency: 1,
@@ -90,7 +91,7 @@ const reference = {
 it("sends actual selected document text together with images and the question", async () => {
   const fetcher = mockResult({ ok: true, text: "读取完成", elapsedMs: 20 });
   await requestWorkbenchModel(
-    { ...model, category: "reasoning" },
+    { ...model, category: "reasoning", capabilities: ['text', 'vision'] },
     "分析",
     [{ role: "user", content: "分析" }],
     new AbortController().signal,
@@ -123,7 +124,7 @@ it("reads all images in bounded batches then summarizes, without silently droppi
     url: `data:image/png;base64,${index}`,
   }));
   const result = await requestWorkbenchModel(
-    { ...model, category: "reasoning" },
+    { ...model, category: "reasoning", capabilities: ['text', 'vision'] },
     "逐一分析",
     [{ role: "user", content: "逐一分析" }],
     new AbortController().signal,
@@ -162,7 +163,7 @@ it("stops a failed batch and retains earlier reading without claiming full compl
     );
   vi.stubGlobal("fetch", fetcher);
   const result = await requestWorkbenchModel(
-    { ...model, category: "reasoning" },
+    { ...model, category: "reasoning", capabilities: ['text', 'vision'] },
     "分析",
     [{ role: "user", content: "分析" }],
     new AbortController().signal,
@@ -201,7 +202,7 @@ it("sends selected original images for editing and records the new version relat
 it("attaches references only to the latest user message for vision conversation", async () => {
   const fetcher = mockResult({ ok: true, text: "I see it", elapsedMs: 20 });
   await requestWorkbenchModel(
-    { ...model, category: "reasoning" },
+    { ...model, category: "reasoning", capabilities: ['text', 'vision'] },
     "看图",
     [
       { role: "user", content: "earlier" },
@@ -259,20 +260,30 @@ it("submits an image-only model to image generation and links results to project
     url: "data:image/png;base64,test",
   });
 });
-it("uses the explicit image category even for a model also labelled text or vision", async () => {
-  mockResult({
-    ok: true,
-    images: ["https://example.com/result.png"],
-    elapsedMs: 30,
-  });
-  const reply = await requestWorkbenchModel(
-    { ...model, capabilities: ["image", "text", "vision"] },
-    "cat",
-    history,
-    new AbortController().signal,
-  );
-  expect(reply.action).toBe("image");
-  expect(reply.assets).toHaveLength(1);
+it("defaults a multi-capability model to chat and obeys each explicit task regardless of category", async () => {
+  const multi = { ...model, capabilities: ['image', 'edit', 'text', 'vision'] };
+  expect(workbenchModelAction(multi)).toBe('chat');
+  for (const task of ['chat', 'vision', 'generate', 'edit'] as const) {
+    const expected = task === 'generate' || task === 'edit' ? 'image' : 'chat';
+    const fetcher = mockResult({ ok: true, ...(expected === 'image' ? { images: ['data:image/png;base64,result'] } : { text: '说明' }), elapsedMs: 1 });
+    const reply = await requestWorkbenchModel(multi, '当前任务', history, new AbortController().signal, task === 'edit' || task === 'vision' ? [reference] : [], [], undefined, undefined, undefined, undefined, task);
+    expect(reply.action).toBe(expected);
+    expect(reply.delivery).toBe('complete');
+    expect(JSON.parse((fetcher.mock.calls as unknown as [string, RequestInit][])[0][1].body as string).action).toBe(expected);
+    expect(fetcher).toHaveBeenCalledOnce();
+  }
+});
+it('rejects a task outside the declared capabilities before contacting the provider', async () => {
+  const fetcher = mockResult({ ok: true, text: 'never sent' });
+  const reply = await requestWorkbenchModel({ ...model, capabilities: ['image'] }, '你好', [], new AbortController().signal, [], [], undefined, undefined, undefined, undefined, 'chat');
+  expect(reply.delivery).toBe('failed');
+  expect(reply.text).toContain('文本对话');
+  expect(fetcher).not.toHaveBeenCalled();
+});
+it('honors explicitly enabled generation settings on a multi-capability model', async () => {
+  const fetcher = mockResult({ ok: true, images: ['data:image/png;base64,result'], elapsedMs: 1 });
+  const result = await requestWorkbenchModel({ ...model, capabilities: ['text', 'image', 'edit'] }, '蓝色圆形', [], new AbortController().signal, [], [], undefined, undefined, workbenchImageSettings({ enabled: true }));
+  expect(result.action).toBe('image'); expect(result.delivery).toBe('complete'); expect(fetcher).toHaveBeenCalledOnce();
 });
 it("keeps a text model on chat and preserves its history", async () => {
   const fetcher = mockResult({ ok: true, text: "回答", elapsedMs: 50 });

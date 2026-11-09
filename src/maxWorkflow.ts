@@ -2,7 +2,8 @@ import { projectFolders } from "./projectResources";
 import { buildProjectContext } from "./projectMemory";
 import { isActiveItem } from "./lifecycle";
 import type { Asset, ModelConfig, Project, Stage } from "./types";
-import { modelIsImage, modelRequest } from "./modelApi";
+import { modelRequest } from "./modelApi";
+import { supportsModelTask } from "./modelCapabilities";
 import { generationKey, setGenerationProgress } from "./generationProgress";
 import { prepareModelImages } from "./modelReferences";
 import { requestFolderAgent, type FolderMemory } from "./folderAgent";
@@ -293,16 +294,16 @@ export async function runMaxWorkflow(
       m.status !== "demo" && !!m.baseUrl.trim() && !!m.modelId.trim();
   const selectedText = models.find((m) => m.id === snapshot.activeChatModelId);
   const textModel =
-    selectedText && !modelIsImage(selectedText)
+    selectedText && supportsModelTask(selectedText, "chat") && supportsModelTask(selectedText, "vision")
       ? selectedText
       : models.find(
           (m) =>
-            valid(m) && !modelIsImage(m) && m.capabilities.includes("vision"),
+            valid(m) && supportsModelTask(m, "chat") && supportsModelTask(m, "vision"),
         );
   const imageId = snapshot.generationModelId || flow.imageModelId;
   const imageModel = imageId
     ? models.find((m) => m.id === imageId)
-    : models.find((m) => valid(m) && modelIsImage(m));
+    : models.find((m) => valid(m) && supportsModelTask(m, "generate") && supportsModelTask(m, "edit"));
   const context = () =>
     JSON.stringify({
       project: snapshot.name,
@@ -352,10 +353,10 @@ export async function runMaxWorkflow(
     if (
       !textModel ||
       !valid(textModel) ||
-      !textModel.capabilities.includes("vision")
+      !supportsModelTask(textModel, "chat") || !supportsModelTask(textModel, "vision")
     )
       throw new Error("请配置支持看图的文本模型，流程会保留进度。");
-    if (!imageModel || !valid(imageModel) || !modelIsImage(imageModel))
+    if (!imageModel || !valid(imageModel) || !supportsModelTask(imageModel, "generate") || !supportsModelTask(imageModel, "edit"))
       throw new Error("请配置项目的图像生成模型，流程会保留进度。");
     if (flow.jobs.some((job) => job.status === "reserved"))
       throw new Error(

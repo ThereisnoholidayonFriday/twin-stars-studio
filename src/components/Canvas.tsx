@@ -1,7 +1,7 @@
 import { angleBackReference } from "../multiAngle";
 import { visibleCanvasEdges } from '../canvasEdges';
 import { isCanvasTextFile, readCanvasTextFile } from '../canvasTextImport';
-import { canvasNodeOutputSettings, canvasReferenceTaskData, generationProgressEdges, replayCanvasResult, snapshotCanvasVisualInputs, type CanvasGenerationReplay, type CanvasGenerationSettings } from '../canvasGeneration';
+import { canvasNodeOutputSettings, canvasReferenceTaskData, generationProgressEdges, plannedCanvasImageCount, replayCanvasResult, snapshotCanvasVisualInputs, type CanvasGenerationReplay, type CanvasGenerationSettings } from '../canvasGeneration';
 import { insertInline } from './InlineInput';
 import { compileInline, displayInline } from '../inlineContent';
 import {
@@ -87,7 +87,8 @@ import {
   imageTargetLabel,
   type ImageOutputTarget,
 } from "../imageOutputCheck";
-import { formatLatency, modelIsImage, usesApilioBanana } from "../modelApi";
+import { formatLatency, usesApilioBanana } from "../modelApi";
+import { supportsModelTask } from '../modelCapabilities';
 import { saveOriginalImage, cacheProjectImage } from "../imageDownloads";
 import { isLegacyCanvasPreview } from "../canvasLegacy";
 import type { Asset, CanvasNodeData, CanvasProps } from "../types";
@@ -97,7 +98,9 @@ import "./Canvas.css";
 import "./CanvasDark.css";
 import StudioCard from "./CanvasNodeCard";
 import { NodeContext, useNodeActions } from "./CanvasNodeContext";
-import { createCanvasRenderer, canvasSnapshot } from "../canvasRendering";
+import { createCanvasRenderer, canvasSnapshot, applyCanvasDragPositions, type CanvasDragPositions } from "../canvasRendering";
+import { primeImageThumbnail } from "./useImageThumbnail";
+import CanvasThumbnail from "./CanvasThumbnail";
 import {
   captureSelection,
   pasteFragment,
@@ -478,15 +481,33 @@ function CanvasWorkspace({
   onRequestedRunHandled,
   onAssetFolders,
 }: CanvasProps) {
-  const [dragNodes, setDragNodes] = useState<StudioNode[] | null>(null);
+  const [dragPositions, setDragPositions] = useState<CanvasDragPositions>({});
   const nodeDragging = useRef(false);
-  const project = useMemo(() => dragNodes ? { ...savedProject, nodes: dragNodes } : savedProject, [savedProject, dragNodes]);
+  const viewportMoving = useRef(false);
+  const project = useMemo(() => Object.keys(dragPositions).length
+    ? { ...savedProject, nodes: applyCanvasDragPositions(savedProject.nodes, dragPositions) }
+    : savedProject, [savedProject, dragPositions]);
   const visible = useProjectSessionVisibility();
   const flow = useReactFlow<StudioNode>();
   const workspaceElement = useRef<HTMLDivElement>(null);
   const setInteracting = (active: boolean) => workspaceElement.current?.classList.toggle("is-interacting", active);
   const projectRef = useRef(project);
   projectRef.current = project;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  useEffect(() => {
+    const flushEdits = () => {
+      if (!nodeDragging.current && !viewportMoving.current) return;
+      const patch = {
+        ...(nodeDragging.current ? { nodes: projectRef.current.nodes } : {}),
+        ...(viewportMoving.current ? { viewport: flow.getViewport() } : {}),
+      };
+      projectRef.current = { ...projectRef.current, ...patch };
+      onChangeRef.current(patch);
+    };
+    window.addEventListener("studio:flush-canvas-edits", flushEdits);
+    return () => window.removeEventListener("studio:flush-canvas-edits", flushEdits);
+  }, [flow]);
   const fileInput = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectionBeforeClickRef = useRef<{
@@ -527,8 +548,21 @@ function CanvasWorkspace({
     Math.round((project.viewport?.zoom || 1) * 100),
   );
   const [runBusy, setRunBusy] = useState(false);
+  const [pendingImports, setPendingImports] = useState(0);
+  const importLifetime = useRef({ active: true });
+  useEffect(() => {
+    const lifetime = { active: true };
+    importLifetime.current = lifetime;
+    return () => { lifetime.active = false; };
+  }, []);
+  async function trackImport<T>(task: (isCurrent: () => boolean) => Promise<T>) {
+    const lifetime = importLifetime.current;
+    setPendingImports(count => count + 1);
+    try { return await task(() => lifetime.active); }
+    finally { if (lifetime.active) setPendingImports(count => count - 1); }
+  }
   const [generationCards, setGenerationCards] = useState<StudioNode[]>([]);
-  useProjectActivity(project.id, runBusy);
+  useProjectActivity(project.id, runBusy || pendingImports > 0);
   const [savingImages, setSavingImages] = useState<string[]>([]);
   const activeRun = useRef<CanvasRun | null>(null);
   const [runStates, setRunStates] = useState<
@@ -599,7 +633,6 @@ function CanvasWorkspace({
     if (!open) setNodeSidebarOpen(false);
     if (open) {
       setInspectorOpen(false);
-      setAssistantOpen(false);
     }
   }, [sidebarSelectionKey]);
   const history = useCallback(() => {
@@ -828,21 +861,22 @@ function CanvasWorkspace({
     setToolMenu(false);
     return node.id;
   };
-  const importImages = async (files: FileList | File[], targetId?: string, role?: string) => {
+  const importImages = (files: FileList | File[], targetId?: string, role?: string, dropPoint?: { x: number; y: number }) => trackImport(async isCurrent => {
     const imageFiles = Array.from(files).filter((f) =>
       f.type.startsWith("image/"),
     );
     if (!imageFiles.length) {
       onNotify("请导入 JPG、PNG、WebP 或其他浏览器支持的图片。");
-      return;
+      return 0;
     }
     const importProjectId = projectRef.current.id;
-    let position = flow.screenToFlowPosition({
+    let position = dropPoint || flow.screenToFlowPosition({
       x: window.innerWidth * 0.35,
       y: window.innerHeight * 0.36,
     });
     const imported: Asset[] = [];
     for (const file of imageFiles) {
+      if (!isCurrent()) return 0;
       if (file.size > 25 * 1024 * 1024) {
         onNotify(`${file.name} 超过 25 MB，请压缩后导入。`);
         continue;
@@ -857,15 +891,29 @@ function CanvasWorkspace({
         const size = await new Promise<{ width: number; height: number }>(
           (resolve, reject) => {
             const image = new window.Image();
-            image.onload = () =>
-              resolve({
+            const source = URL.createObjectURL(file);
+            const release = () => {
+              image.onload = image.onerror = null;
+              image.removeAttribute('src');
+              URL.revokeObjectURL(source);
+            };
+            image.decoding = 'async';
+            image.onload = () => {
+              const size = {
                 width: image.naturalWidth,
                 height: image.naturalHeight,
-              });
-            image.onerror = reject;
-            image.src = url;
+              };
+              release();
+              resolve(size);
+            };
+            image.onerror = () => { release(); reject(new Error('无法读取图片尺寸')); };
+            image.src = source;
           },
         );
+        if (!isCurrent()) return 0;
+        // Reuse the uploaded bytes for the display preview, rather than decoding
+        // the persisted base64 string a second time on the UI thread.
+        void primeImageThumbnail(url, size, file);
         imported.push({
           id: uid(),
           name: file.name,
@@ -880,28 +928,30 @@ function CanvasWorkspace({
         onNotify(`无法读取 ${file.name}，请尝试 PNG 或 JPG。`);
       }
     }
+    if (!isCurrent()) return 0;
     const p = projectRef.current;
     if (p.id !== importProjectId) {
       onNotify("项目已切换，本次导入未加入其他项目。");
-      return;
+      return 0;
     }
+    if (!imported.length) return 0;
     const target = targetId
       ? p.nodes.find((n) => n.id === targetId)
       : undefined;
     if (targetId && !target) {
       onNotify("目标节点已移除，请重新导入。");
-      return;
+      return 0;
     }
     if (target) {
       const point = nodeWorldPosition(target, p.nodes);
-      position = { x: point.x - 340, y: point.y };
+      position = { x: point.x - 480, y: point.y };
     }
     history();
-    const nodes: StudioNode[] = imported.map((asset, i) => ({
+    let nodes: StudioNode[] = imported.map((asset, i) => ({
       id: uid(),
       type: "studio",
       selected: i === 0,
-      position: { x: position.x + i * 290, y: position.y },
+      position: { x: position.x + i * 452, y: position.y },
       data: {
         kind: "image",
         label: asset.name,
@@ -922,6 +972,9 @@ function CanvasWorkspace({
         data: { ...target.data, ...nodes[0].data },
         selected: true,
       };
+    nodes = fillImage
+      ? [nodes[0], ...placeOutputNodes(nodes.slice(1), [...p.nodes.filter(node => node.id !== target!.id), nodes[0]])]
+      : placeOutputNodes(nodes, p.nodes);
     const edges =
       target && !fillImage
         ? [
@@ -966,7 +1019,8 @@ function CanvasWorkspace({
       ]);
     if (imported.length)
       onNotify(`已导入 ${imported.length} 张图片，原图保存在当前项目。`);
-  };
+    return imported.length;
+  });
   const editNode = useCallback(
     (id: string) => {
       const p = projectRef.current;
@@ -988,18 +1042,20 @@ function CanvasWorkspace({
     },
     [onEdit],
   );
-  const importCanvasFiles = async (files: FileList | File[], point?: { x: number; y: number }, targetId?: string) => {
+  const importCanvasFiles = (files: FileList | File[], point?: { x: number; y: number }, targetId?: string) => trackImport(async isCurrent => {
     const list = Array.from(files);
     const images = list.filter(file => file.type.startsWith('image/'));
     const texts = list.filter(isCanvasTextFile);
     const projectId = projectRef.current.id;
-    if (images.length) await importImages(images, targetId);
-    if (projectRef.current.id !== projectId) return;
     const imported: CanvasNodeData[] = [];
     for (const file of texts) {
+      if (!isCurrent()) return;
       try { imported.push(await readCanvasTextFile(file)); }
       catch (error) { onNotify(error instanceof Error ? error.message : `无法读取 ${file.name}。`); }
     }
+    if (!isCurrent() || projectRef.current.id !== projectId) return;
+    const importedImages = images.length ? await importImages(images, targetId, undefined, point) : 0;
+    if (!isCurrent()) return;
     const p = projectRef.current;
     if (p.id !== projectId) { onNotify('项目已切换，本次文本未加入其他项目。'); return; }
     if (!imported.length) {
@@ -1007,18 +1063,20 @@ function CanvasWorkspace({
       return;
     }
     const target = p.nodes.find(node => node.id === targetId);
+    if (targetId && !target) { onNotify('目标节点已移除，请重新导入。'); return; }
     const targetPoint = target ? nodeWorldPosition(target, p.nodes) : undefined;
     const position = point || (targetPoint ? { x: targetPoint.x - 380, y: targetPoint.y } : flow.screenToFlowPosition({ x: window.innerWidth * 0.45, y: window.innerHeight * 0.35 }));
-    const nodes: StudioNode[] = imported.map((data, index) => ({ id: uid(), type: 'studio', data, selected: !target, position: { x: position.x + index * 380, y: position.y } }));
+    const nodes: StudioNode[] = placeOutputNodes(imported.map((data, index) => ({ id: uid(), type: 'studio', data, selected: !target, position: { x: position.x + index * 380, y: position.y } })), p.nodes);
     const connected = target && acceptsCanvasSource(nodes[0].data, target.data);
     const edges = connected ? [...p.edges, ...nodes.map(node => ({ id: uid(), source: node.id, sourceHandle: outputHandle('text'), target: target.id, type: 'default' }))] : p.edges;
-    history();
+    // One mixed image/text drop is one undoable user action.
+    if (!importedImages) history();
     const patch = { nodes: invalidateResults([...p.nodes.map(node => ({ ...node, selected: node.id === target?.id })), ...nodes], edges, target ? [target.id] : [], false), edges };
     projectRef.current = { ...p, ...patch };
     onChange(patch);
     setSelectedId(target?.id || nodes[0].id);
     onNotify(`已导入 ${nodes.length} 份文本${connected ? '并连接到当前节点' : '，可连接到生成图片节点'}。`);
-  };
+  });
   const getInputs = (node: StudioNode) => {
     const p = projectRef.current;
     const directSources = resolveOperationSources(p.nodes, p.edges, node.id);
@@ -1462,7 +1520,7 @@ function CanvasWorkspace({
         model.imageAdapter === "evolink-gpt" && resolution === "4K"
           ? 8294400
           : undefined,
-      count: count * (operationId === 'migrate' ? Math.max(1, input.resolved.ports.target.length) : operationId === 'replicate' ? Math.max(1, input.resolved.ports.reference.length) : 1),
+      count: plannedCanvasImageCount(operationId, count, input.roleImages),
       resolution:
         resolution === "1K" || resolution === "4K"
           ? resolution
@@ -1752,17 +1810,18 @@ function CanvasWorkspace({
     if (!node || run.cancelled || projectRef.current.id !== run.projectId)
       return false;
     setRunStates((states) => ({ ...states, [id]: "running" }));
-    const imageRun = isImageOperation(run.replay?.operation || inferOperation(node.data));
-    const count = Math.max(
-      1,
-      Math.min(4, Number(run.replay?.count || node.data.count || node.data.params?.count || 1)),
+    const operation = run.replay?.operation || inferOperation(node.data);
+    const imageRun = isImageOperation(operation);
+    const input = getInputs(node);
+    const count = plannedCanvasImageCount(operation,
+      Number(run.replay?.count || node.data.count || node.data.params?.count || 1),
+      run.replay?.references ?? input.roleImages,
     );
     const keys = Array.from({ length: imageRun ? count : 0 }, (_, index) =>
       generationKey("canvas", run.projectId, id, String(index)),
     );
     if (imageRun) {
       const p = projectRef.current;
-      const input = getInputs(node);
       const size = run.replay?.size || resolveOperationSize({
         ...canvasNodeOutputSettings(node.data),
         ratio: node.data.ratio,
@@ -1925,8 +1984,7 @@ function CanvasWorkspace({
           model.status === "demo" ||
           !model.baseUrl ||
           !model.modelId ||
-          !model.capabilities.includes("vision") ||
-          modelIsImage(model)
+          !supportsModelTask(model, 'vision')
         )
           continue;
         const sourceKey = JSON.stringify([
@@ -2676,7 +2734,19 @@ function CanvasWorkspace({
       // React Flow can emit selection and measurement batches before React renders.
       // Keep subsequent batches based on the latest controlled graph.
       projectRef.current = { ...p, nodes };
-      if (nodeDragging.current) setDragNodes(nodes); else onChange({ nodes });
+      if (nodeDragging.current) {
+        const positions = changes.filter(change => change.type === "position");
+        if (positions.length) setDragPositions(previous => {
+          const next = { ...previous };
+          for (const change of positions) {
+            const node = nodes.find(node => node.id === change.id);
+            if (node) next[node.id] = { position: node.position, dragging: node.dragging };
+          }
+          return next;
+        });
+        // Measurements and selection changes still belong to the canonical graph.
+        if (changes.some(change => change.type !== "position")) onChange({ nodes });
+      } else onChange({ nodes });
       return;
     }
     history();
@@ -3502,7 +3572,7 @@ function CanvasWorkspace({
                     >
                       <span>
                         {node.data.url ? (
-                          <img src={node.data.url} alt="" />
+                          <CanvasThumbnail src={node.data.url} sourceWidth={node.data.width} sourceHeight={node.data.height} alt="" />
                         ) : node.data.kind === "group" ? (
                           <Group size={16} />
                         ) : (
@@ -3608,7 +3678,7 @@ function CanvasWorkspace({
                 setToolMenu(false);
                 setNodeMenu({ x: event.clientX, y: event.clientY });
               }}
-              onNodeDragStop={(_, node) => { nodeDragging.current = false; setInteracting(false); onChange({ nodes: projectRef.current.nodes }); attachToGroup(node); setDragNodes(null); }}
+              onNodeDragStop={(_, node) => { nodeDragging.current = false; setInteracting(false); onChange({ nodes: projectRef.current.nodes }); attachToGroup(node); setDragPositions({}); }}
               onNodeClick={(event, n) => {
                 if (
                   (event.target as HTMLElement).closest(
@@ -3677,8 +3747,9 @@ function CanvasWorkspace({
                   });
                 }
               }}
-              onMoveStart={() => setInteracting(true)}
+              onMoveStart={() => { viewportMoving.current = true; setInteracting(true); }}
               onMoveEnd={(_, viewport) => {
+                viewportMoving.current = false;
                 setInteracting(false);
                 setZoom(Math.round(viewport.zoom * 100));
                 onChange({ viewport });
@@ -4153,9 +4224,11 @@ function CanvasWorkspace({
                   <>
                     {selectedData?.url && (
                       <div className="canvas-inspector-section">
-                        <img
+                        <CanvasThumbnail
                           className="canvas-inspector-preview"
                           src={selectedData.url}
+                          sourceWidth={selectedData.width}
+                          sourceHeight={selectedData.height}
                           alt={selectedData.label}
                         />
                         <div className="canvas-inline-actions">
@@ -4209,8 +4282,10 @@ function CanvasWorkspace({
                                 )
                               }
                             >
-                              <img
+                              <CanvasThumbnail
                                 src={input.data.url}
+                                sourceWidth={input.data.width}
+                                sourceHeight={input.data.height}
                                 alt={input.data.label}
                               />
                               <span>
@@ -4540,7 +4615,7 @@ function CanvasWorkspace({
                       )
                     }
                   >
-                    <img src={node.data.url} alt={node.data.label} />
+                    <CanvasThumbnail src={node.data.url} sourceWidth={node.data.width} sourceHeight={node.data.height} alt={node.data.label} />
                     <span>{node.data.label}</span>
                     {referenceSelection.includes(node.id) && (
                       <Check size={15} />

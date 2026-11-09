@@ -43,6 +43,31 @@ it('moves classified documents into brand materials while retaining manual docum
   expect(project.brandDocuments?.[0].content).toBe(extracted.content);
   expect(project.assets[0].version).toBe(1);
 });
+it('reclassifies an unchanged original without extracting or storing a duplicate', async () => {
+  await importProjectFolders(() => project, update);
+  const documentId = project.documents[0].id, assetId = project.assets[0].id;
+  project = { ...project, linkedFolders: [{ ...folder, category: '品牌规范' }] };
+  const result = await importProjectFolders(() => project, update);
+  expect(result.report).toMatchObject({ unchanged: 1, files: 0, images: 0 });
+  expect(project.documents).toHaveLength(0);
+  expect(project.brandDocuments?.[0]).toMatchObject({ id: documentId, storageKey: 'saved-original', content: extracted.content });
+  expect(project.assets).toHaveLength(1); expect(project.assets[0].id).toBe(assetId);
+  expect(saveLocalFile).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(studioCall).mock.calls.filter(([action]) => action === 'materials.extract')).toHaveLength(1);
+});
+it('restores a missing embedded image while reusing the stored original and existing image IDs', async () => {
+  const multiFile = { ...file, images: 2 };
+  const multiExtracted = { ...extracted, file: multiFile, images: [...extracted.images, { ...extracted.images[0], name: '第二图', imageIndex: 1 }] };
+  vi.mocked(studioCall).mockImplementation(async action => action === 'materials.scanForProject' ? { status: 'ready', files: [multiFile], warnings: [] } : multiExtracted);
+  await importProjectFolders(() => project, update);
+  const documentId = project.documents[0].id, firstImageId = project.assets[0].id;
+  project = { ...project, assets: project.assets.slice(0, 1) };
+  await importProjectFolders(() => project, update);
+  expect(project.documents).toHaveLength(1); expect(project.documents[0]).toMatchObject({ id: documentId, storageKey: 'saved-original' });
+  expect(project.assets).toHaveLength(2); expect(project.assets[0].id).toBe(firstImageId);
+  expect(project.assets.map(asset => asset.folderSource?.imageIndex)).toEqual([0, 1]);
+  expect(saveLocalFile).toHaveBeenCalledTimes(1);
+});
 it('preserves edited derivatives and does not restore user-deleted originals', async () => {
   await importProjectFolders(() => project, update);
   const original = project.assets[0];
@@ -74,4 +99,52 @@ it('does not attach results after the folder is unlinked during extraction', asy
   const result = await importProjectFolders(() => project, update);
   expect(project.assets).toHaveLength(0); expect(project.documents).toHaveLength(0);
   expect(result.report.failed).toBe(1);
+});
+it('resumes an interrupted 1/19 import from the saved manifest without rescanning or re-extracting saved files', async () => {
+  await importProjectFolders(() => project, update);
+  const documentId = project.documents[0].id, assetId = project.assets[0].id;
+  const files = [file, ...Array.from({ length: 18 }, (_, index) => ({ ...file, id: `remaining-${index}`, relativePath: `remaining-${index}.txt` }))];
+  vi.mocked(studioCall).mockClear(); vi.mocked(saveLocalFile).mockClear();
+  vi.mocked(studioCall).mockImplementation(async (action, input: any) => {
+    if (action === 'materials.status') return { status: 'ready', files, warnings: [] };
+    if (action === 'materials.extract') return { ...extracted, file: files.find(item => item.id === input.fileId)! };
+    throw new Error(`Unexpected scan: ${action}`);
+  });
+  const result = await importProjectFolders(() => project, update, undefined, undefined, { cachedOnly: true });
+  expect(result.report).toMatchObject({ files: 18, unchanged: 1, images: 18, failed: 0 });
+  expect(project.documents).toHaveLength(19); expect(project.assets).toHaveLength(19);
+  expect(project.documents[0].id).toBe(documentId); expect(project.assets[0].id).toBe(assetId);
+  expect(vi.mocked(studioCall).mock.calls.filter(([action]) => action === 'materials.status')).toHaveLength(1);
+  expect(vi.mocked(studioCall).mock.calls.filter(([action]) => action === 'materials.scanForProject')).toHaveLength(0);
+  expect(vi.mocked(studioCall).mock.calls.filter(([action]) => action === 'materials.extract')).toHaveLength(18);
+  expect(saveLocalFile).toHaveBeenCalledTimes(18);
+  vi.mocked(studioCall).mockClear(); vi.mocked(saveLocalFile).mockClear();
+  expect((await importProjectFolders(() => project, update, undefined, undefined, { cachedOnly: true })).report).toMatchObject({ files: 0, unchanged: 19, failed: 0 });
+  expect(vi.mocked(studioCall).mock.calls.map(([action]) => action)).toEqual(['materials.status']);
+  expect(saveLocalFile).not.toHaveBeenCalled();
+});
+it('waits for a preparing manifest, then imports only once it is ready', async () => {
+  vi.mocked(studioCall).mockResolvedValueOnce({ status: 'parsing', files: [], warnings: [] });
+  const waiting = await importProjectFolders(() => project, update, undefined, undefined, { cachedOnly: true });
+  expect(waiting.report).toMatchObject({ files: 0, failed: 0, pending: 1 });
+  expect(vi.mocked(studioCall).mock.calls.map(([action]) => action)).toEqual(['materials.status']);
+  vi.mocked(studioCall).mockResolvedValueOnce({ status: 'ready', files: [file], warnings: [] });
+  expect((await importProjectFolders(() => project, update, undefined, undefined, { cachedOnly: true })).report.files).toBe(1);
+  expect(project.documents).toHaveLength(1); expect(project.assets).toHaveLength(1);
+  expect(vi.mocked(studioCall).mock.calls.filter(([action]) => action === 'materials.scanForProject')).toHaveLength(0);
+});
+it('keeps saved materials when their manifest is unavailable without silently rescanning', async () => {
+  await importProjectFolders(() => project, update);
+  const saved = project;
+  vi.mocked(studioCall).mockClear().mockResolvedValueOnce(null);
+  const result = await importProjectFolders(() => project, update, undefined, undefined, { cachedOnly: true });
+  expect(result.report).toMatchObject({ files: 0, failed: 0 });
+  expect(project).toBe(saved);
+  expect(vi.mocked(studioCall).mock.calls.map(([action]) => action)).toEqual(['materials.status']);
+});
+it('prepares a never-imported folder once when no manifest exists', async () => {
+  vi.mocked(studioCall).mockResolvedValueOnce(null);
+  const result = await importProjectFolders(() => project, update, undefined, undefined, { cachedOnly: true });
+  expect(result.report.files).toBe(1);
+  expect(vi.mocked(studioCall).mock.calls.map(([action]) => action)).toEqual(['materials.status', 'materials.scanForProject', 'materials.extract']);
 });

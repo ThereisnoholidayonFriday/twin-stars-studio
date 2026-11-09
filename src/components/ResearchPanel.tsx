@@ -1,6 +1,6 @@
 import { isActiveItem } from "../lifecycle";
 import { useRef } from "react";
-import { Plus, X } from "lucide-react";
+import { ArrowRight, Plus, X } from "lucide-react";
 import type { WorkbenchProps } from "../types";
 import LocalFiles from "./LocalFiles";
 import { importImage, uid, now } from "../utils";
@@ -8,7 +8,10 @@ export default function ResearchPanel({
   project,
   onChange,
   onNotify,
-}: Pick<WorkbenchProps, "project" | "onChange" | "onNotify">) {
+  onContinue,
+}: Pick<WorkbenchProps, "project" | "onChange" | "onNotify"> & {
+  onContinue: () => void;
+}) {
   const latest = useRef(project);
   latest.current = project;
   const links = project.competitorLinks ?? [];
@@ -25,9 +28,12 @@ export default function ResearchPanel({
       <header className="ds-heading">
         <h2>研究与参考</h2>
       </header>
+      <p className="ds-subtle">
+        竞品链接与参考资料均为选填，可直接继续。后续流程仍会按项目要求开展必要研究。
+      </p>
       <div className="ds-research-card">
         <header>
-          <h3>竞品店铺</h3>
+          <h3>竞品店铺（选填）</h3>
           <button
             className="button secondary"
             onClick={() => onChange({ competitorLinks: [...links, ""] })}
@@ -94,7 +100,7 @@ export default function ResearchPanel({
         documents={project.researchDocuments ?? []}
         sourcePath={project.researchPath}
         scopeKey={`${project.id}:research`}
-        title="参考图与资料"
+        title="参考图与资料（选填）"
         description="添加参考网页、上传参考图，或选择本机参考文件夹。"
         compact
         onPathChange={(researchPath) => onChange({ researchPath })}
@@ -124,7 +130,7 @@ export default function ResearchPanel({
       >
         <div className="ds-reference-links">
           <header>
-            <span>参考网页链接</span>
+            <span>参考网页链接（选填）</span>
             <button
               className="button secondary"
               onClick={() =>
@@ -210,6 +216,13 @@ export default function ResearchPanel({
               <figcaption>{asset.name}</figcaption>
             </figure>
           ))}
+      </div>
+      <div className="wb-bottom-action">
+        <span>填写内容随项目自动保存，也可以稍后补充。</span>
+        <button type="button" className="button primary" onClick={onContinue}>
+          继续到视觉方向
+          <ArrowRight size={15} />
+        </button>
       </div>
     </section>
   );

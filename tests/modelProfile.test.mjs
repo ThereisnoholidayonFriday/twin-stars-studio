@@ -48,12 +48,15 @@ it("preserves legacy explicit protocols and adapters", () => {
   };
   expect(resolveModelProfile(original)).toBe(original);
 });
-it("automatically enables edit routing without requiring capability checkboxes", () => {
+it("never derives declared capabilities or category from a model name", () => {
   const next = resolveModelProfile(
     config("https://api.xunkecloud.cn", "nano-banana-2.1"),
   );
-  expect(next.category).toBe("image");
-  expect(next.capabilities).toEqual(["image", "edit"]);
+  expect(next.category).toBe("reasoning");
+  expect(next.capabilities).toBeUndefined();
+  const declared = ["text", "vision", "image", "edit", "mask"];
+  expect(resolveModelProfile(config("https://api.xunkecloud.cn", "nano-banana-2.1", { capabilities: declared })).capabilities).toBe(declared);
+  expect(resolveModelProfile(config("https://api.xunkecloud.cn", "gpt-image-1", { capabilities: [] })).capabilities).toEqual([]);
 });
 it("honors exact model ID and native full endpoint in actual requests", () => {
   const apilio = buildModelRequest({

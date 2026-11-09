@@ -38,6 +38,8 @@ import UpdateSettings from "./UpdateSettings";
 import SkillHub from "./SkillHub";
 import { ModelTestResult } from "./ModelConnection";
 import ModelSetupFields from "./ModelSetupFields";
+import { capabilityLabels, CapabilityStatus } from "./ModelCapabilityChecks";
+import { modelCapabilities, type ModelCapability } from "../modelCapabilities";
 import { resolveModelProfile } from "../../server/modelProfile.mjs";
 import {
   removeSavedModelKey,
@@ -84,13 +86,6 @@ const sections = [
     caption: "持续进化的工作空间",
   },
 ] as const;
-const capabilities = [
-  { id: "text", label: "文本推理" },
-  { id: "vision", label: "图片理解" },
-  { id: "image", label: "图片生成" },
-  { id: "edit", label: "图片编辑" },
-  { id: "mask", label: "局部重绘" },
-];
 const colors = [
   "#667d70",
   "#9b7557",
@@ -100,26 +95,15 @@ const colors = [
   "#a58b47",
 ];
 const uid = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
-type ModelCategory = "reasoning" | "image";
-function modelCategory(model: ModelConfig): ModelCategory {
-  return (
-    model.category ??
-    (model.capabilities.some((capability) =>
-      ["image", "edit", "mask"].includes(capability),
-    )
-      ? "image"
-      : "reasoning")
-  );
-}
-const blankModel = (category: ModelCategory): ModelConfig => ({
+const blankModel = (): ModelConfig => ({
   id: uid("model"),
   name: "",
   provider: "自定义兼容接口",
   baseUrl: "",
   modelId: "",
-  category,
+  category: "reasoning",
   connectionMode: "auto",
-  capabilities: category === "image" ? ["image"] : ["text"],
+  capabilities: ["text"],
   status: "unverified",
   concurrency: 1,
 });
@@ -272,6 +256,7 @@ export default function Settings({
   }, [updatesRequest]);
   const [feedback, setFeedback] = useState("");
   const [modelSearch, setModelSearch] = useState("");
+  const [capabilityFilter, setCapabilityFilter] = useState<ModelCapability | 'all'>('all');
   const [modelDraft, setModelDraft] = useState<ModelConfig | null>(null);
   const [personaDraft, setPersonaDraft] = useState<Persona | null>(null);
   const [connectorDraft, setConnectorDraft] = useState<Connector | null>(null);
@@ -292,8 +277,7 @@ export default function Settings({
     }));
     setModelDraft({
       ...model,
-      category: modelCategory(model),
-      capabilities: [...model.capabilities],
+      capabilities: [...modelCapabilities(model)],
     });
   }
   const [teamName, setTeamName] = useState(state.teamName);
@@ -312,7 +296,6 @@ export default function Settings({
     if (!modelDraft) return;
     const draft = resolveModelProfile({
       ...modelDraft,
-      category: modelCategory(modelDraft),
       name: modelDraft.name.trim() || modelDraft.modelId.trim(),
       modelId: modelDraft.modelId.trim(),
       baseUrl: modelDraft.baseUrl.trim(),
@@ -322,6 +305,7 @@ export default function Settings({
       tell("请填写接口地址和模型 ID。");
       return;
     }
+    if (!modelCapabilities(draft).length) { tell('请至少选择一项模型能力。'); return; }
     try {
       const url = new URL(draft.baseUrl);
       if (
@@ -555,20 +539,22 @@ export default function Settings({
                   placeholder="搜索名称、模型 ID 或服务商"
                 />
               </label>
-              {(["reasoning", "image"] as const).map((category) => {
+              <div className="settings-capability-filters" role="group" aria-label="按能力筛选模型">
+                <button aria-pressed={capabilityFilter === 'all'} onClick={() => setCapabilityFilter('all')}>全部能力</button>
+                {capabilityLabels.map(({ id, label }) => <button key={id} aria-pressed={capabilityFilter === id} onClick={() => setCapabilityFilter(id)}>{label}</button>)}
+              </div>
+              {(() => {
                 const models = state.models.filter(
                   (model) =>
-                    modelCategory(model) === category &&
+                    (capabilityFilter === 'all' || modelCapabilities(model).includes(capabilityFilter)) &&
                     `${model.name} ${model.modelId} ${model.provider}`
                       .toLowerCase()
                       .includes(modelSearch.toLowerCase()),
                 );
-                const title =
-                  category === "reasoning" ? "推理模型" : "图像模型";
+                const title = "已配置模型";
                 return (
                   <section
                     className="settings-model-group"
-                    key={category}
                     aria-label={title}
                   >
                     <div className="settings-section-heading">
@@ -580,17 +566,15 @@ export default function Settings({
                           </span>
                         </h2>
                         <p>
-                          {category === "reasoning"
-                            ? "文本推理、图片理解与项目协作"
-                            : "图片生成、图片编辑与局部重绘"}
+                          同一模型可拥有多项能力，按当前任务调用。
                         </p>
                       </div>
                       <button
                         className="primary settings-action"
-                        onClick={() => setModelDraft(blankModel(category))}
+                        onClick={() => setModelDraft(blankModel())}
                       >
                         <Plus size={15} />
-                        添加{title}
+                        添加模型
                       </button>
                     </div>
                     <div className="settings-model-list">
@@ -600,11 +584,7 @@ export default function Settings({
                             <div
                               className={`settings-model-symbol settings-symbol-${index % 4}`}
                             >
-                              {category === "reasoning" ? (
-                                <Cpu size={23} />
-                              ) : (
-                                <ImagePlus size={23} />
-                              )}
+                              <Cpu size={23} />
                             </div>
                             <div className="settings-model-title">
                               <h3>
@@ -612,11 +592,11 @@ export default function Settings({
                                 <span className="settings-state-badge">
                                   {testFor(model)
                                     ? testFor(model)!.ok
-                                      ? "测试成功"
-                                      : "测试失败"
+                                      ? "连接成功"
+                                      : "连接失败"
                                     : model.status === "demo"
                                       ? "演示配置"
-                                      : "未验证"}
+                                      : "未测试连接"}
                                 </span>
                               </h3>
                               <p>
@@ -656,14 +636,15 @@ export default function Settings({
                           </div>
                           <div className="settings-model-bottom">
                             <div className="settings-chips">
-                              {model.capabilities.map((capability) => (
+                              {modelCapabilities(model).map((capability) => (
                                 <span
                                   className="settings-chip"
                                   key={capability}
                                 >
-                                  {capabilities.find(
+                                  {capabilityLabels.find(
                                     (item) => item.id === capability,
                                   )?.label ?? capability}
+                                  <CapabilityStatus model={model} capability={capability} />
                                 </span>
                               ))}
                             </div>
@@ -702,7 +683,7 @@ export default function Settings({
                     )}
                   </section>
                 );
-              })}
+              })()}
               <div className="settings-footnote">
                 <LockKeyhole size={15} />
                 <p>
@@ -981,9 +962,7 @@ export default function Settings({
           title={
             state.models.some((model) => model.id === modelDraft.id)
               ? "编辑模型服务"
-              : modelCategory(modelDraft) === "reasoning"
-                ? "添加推理模型"
-                : "添加图像模型"
+              : "添加模型"
           }
           subtitle="连接你的模型，随时在工作台和画布调用。"
           onClose={() => setModelDraft(null)}
@@ -995,12 +974,13 @@ export default function Settings({
                 token={draftToken}
                 localKeys={localKeys}
                 onChange={(next) => setModelDraft(resolveModelProfile(next))}
-                onToken={(value) =>
+                onToken={(value) => {
+                  setModelDraft(current => current ? { ...current, capabilityVerification: undefined } : current);
                   setSessionKeys((previous) => ({
                     ...previous,
                     [modelDraft.id]: value,
-                  }))
-                }
+                  }));
+                }}
                 onResult={(model, token, result) => {
                   rememberModelTest(model, token, result);
                   refreshModelTests((value) => value + 1);
@@ -1020,6 +1000,8 @@ export default function Settings({
                         ...previous,
                         [modelDraft.id]: "",
                       }));
+                      setModelDraft(current => current ? { ...current, capabilityVerification: undefined } : current);
+                      onChange({ models: state.models.map(model => model.id === modelDraft.id ? { ...model, capabilityVerification: undefined } : model) });
                       tell("密钥已清除。");
                     } catch (error) {
                       tell(

@@ -7,8 +7,9 @@ import sharp from 'sharp';
 import { createFolderReader } from '../desktop/folder-reader.cjs';
 import { createMaterialService } from '../desktop/material-service.cjs';
 import { parseMaterial } from '../desktop/local-materials.cjs';
+import { hash } from '../desktop/service-storage.cjs';
 const roots = [];
-async function fixture() { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-material-v2-')); roots.push(root); const input = path.join(root, 'input'); await fs.mkdir(input); const folder = createFolderReader(root); const linked = await folder.grant(input); return { root, input, linked, service: createMaterialService(root, folder) }; }
+async function fixture() { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-material-v2-')); roots.push(root); const input = path.join(root, 'input'); await fs.mkdir(input); const folder = createFolderReader(root); const linked = await folder.grant(input); return { root, input, linked, folder, service: createMaterialService(root, folder) }; }
 afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }); });
 it('reads the final part of long files, preserves unsupported coverage, and invalidates changed caches', async () => {
   const { input, linked, service } = await fixture();
@@ -25,8 +26,11 @@ it('reads the final part of long files, preserves unsupported coverage, and inva
   expect(first.coverage.find(f => f.file === 'unknown.bin').warnings).toContain('暂不支持此格式');
   const count = calls.length; await service.analyze(linked.id, 'reader', analyze); expect(calls.length).toBe(count);
   await fs.writeFile(path.join(input, 'long.txt'), 'CHANGED-FACT');
-  const changed = await service.analyze(linked.id, 'reader', analyze);
+  const changedProgress = [];
+  const changed = await service.analyze(linked.id, 'reader', analyze, undefined, (_label, value) => changedProgress.push(value));
   expect(changed.notes[0].note).toBe('CHANGED-FACT'); expect(calls.length).toBe(count + 1);
+  expect(changedProgress[0]).toMatchObject({ completed: 0, total: 1, completedFiles: 0 });
+  expect(changedProgress.at(-1)).toMatchObject({ completed: 1, total: 1, completedFiles: 1 });
   const stat=await fs.stat(path.join(input,'long.txt'));
   await fs.writeFile(path.join(input,'long.txt'),'UPDATED-FACT');
   await fs.utimes(path.join(input,'long.txt'),stat.atime,stat.mtime);
@@ -55,4 +59,107 @@ it('stops between fragments and resumes completed observations without repeating
   await expect(service.analyze(linked.id, 'reader', async f => { count++; abort.abort(); return f.text; }, abort.signal)).rejects.toThrow();
   expect(count).toBe(1);
   await service.analyze(linked.id, 'reader', async f => { count++; return f.text; }); expect(count).toBe(3);
+});
+it('resumes failed and unattempted observations after a service failure without repeating completed calls', async () => {
+  const { root, input, linked, folder, service } = await fixture();
+  await fs.writeFile(path.join(input, 'training.txt'), 'x'.repeat(42 * 12000));
+  let calls = 0;
+  const first = await service.analyze(linked.id, 'reader', async fragment => {
+    if (++calls === 41) throw Object.assign(new Error('HTTP 524 · 网关超时'), { httpStatus: 524, category: 'provider_timeout' });
+    return fragment.locator;
+  });
+  expect(calls).toBe(41);
+  expect(first.coverage[0]).toMatchObject({ total: 42, analyzed: 40, readError: true, failedFragments: [{ index: 41, locator: 'training.txt 字符 480001–492000', message: 'HTTP 524 · 网关超时' }, { index: 42, deferred: true }] });
+  expect(first.notes).toHaveLength(40);
+  const restored = createMaterialService(root, folder);
+  const retried = [];
+  const result = await restored.analyze(linked.id, 'reader', async fragment => { retried.push(fragment.locator); return fragment.locator; });
+  expect(retried).toEqual(['training.txt 字符 480001–492000', 'training.txt 字符 492001–504000']);
+  expect(result.coverage[0]).toMatchObject({ analyzed: 42, total: 42, readError: false, failedFragments: [] });
+  expect(result.complete).toBe(true);
+  expect(result.notes).toHaveLength(42);
+});
+it('restores all current cached progress before retrying missing first fragments and preserves later cached notes after a failure', async () => {
+  const { root, input, linked, folder, service } = await fixture();
+  for (let index = 0; index < 17; index++) await fs.writeFile(path.join(input, `${String(index).padStart(2, '0')}-complete.txt`), 'x'.repeat(index === 16 ? 12001 : 1));
+  await fs.writeFile(path.join(input, '17-slides.txt'), 'x'.repeat(42 * 12000));
+  await fs.writeFile(path.join(input, '18-sheet.txt'), 'x'.repeat(80 * 12000));
+  await service.analyze(linked.id, 'reader', async item => item.locator);
+  const state = await service.status(linked.id);
+  const pending = state.files.filter(file => /^(17|18)-/.test(file.relativePath));
+  const notePath = path.join(root, 'material-tasks', linked.id, 'notes-' + hash('reader') + '.json');
+  const notes = JSON.parse(await fs.readFile(notePath, 'utf8'));
+  for (const file of pending) delete notes[`${file.version}:0`];
+  await fs.writeFile(notePath, JSON.stringify(notes));
+  const restored = createMaterialService(root, folder), calls = [], progress = [];
+  const failed = await restored.analyze(linked.id, 'reader', async item => {
+    calls.push(item.locator);
+    throw Object.assign(new Error('网关超时'), { providerResult: { httpStatus: 524, errorCategory: 'provider_timeout' } });
+  }, undefined, (label, value) => progress.push({ label, ...value }));
+  expect(progress[0]).toMatchObject({ completed: 138, total: 140, completedFiles: 17, totalFiles: 19, cached: true });
+  expect(progress.every(item => item.completed === 138 && item.completedFiles === 17)).toBe(true);
+  expect(progress.find(item => item.file === '17-slides.txt' && item.fragment === 1).label).toContain('补读');
+  expect(progress.find(item => item.file === '18-sheet.txt' && item.fragment === 1).label).toContain('待补读');
+  expect(progress.filter(item => item.cached).every(item => item.label.includes('复用'))).toBe(true);
+  expect(calls).toEqual(['17-slides.txt 字符 1–12000']);
+  expect(failed.notes).toHaveLength(138);
+  expect(failed.coverage[17]).toMatchObject({ total: 42, analyzed: 41, readError: true, failedFragments: [{ index: 1, locator: '17-slides.txt 字符 1–12000' }] });
+  expect(failed.coverage[18]).toMatchObject({ total: 80, analyzed: 79, readError: true, failedFragments: [{ index: 1, locator: '18-sheet.txt 字符 1–12000', deferred: true }] });
+  expect(failed.complete).toBe(false);
+  const resumedProgress = [], resumedCalls = [];
+  const complete = await restored.analyze(linked.id, 'reader', async item => { resumedCalls.push(item.locator); return item.locator; }, undefined, (_label, value) => resumedProgress.push(value));
+  expect(resumedCalls).toEqual(['17-slides.txt 字符 1–12000', '18-sheet.txt 字符 1–12000']);
+  expect(resumedProgress[0]).toMatchObject({ completed: 138, completedFiles: 17 });
+  expect(resumedProgress.at(-1)).toMatchObject({ completed: 140, completedFiles: 19 });
+  expect(resumedProgress.every((item, index) => !index || item.completed >= resumedProgress[index - 1].completed)).toBe(true);
+  expect(complete.complete).toBe(true);
+  // Old version notes remain on disk but are excluded from current progress.
+  await fs.writeFile(path.join(input, '00-complete.txt'), 'changed'.repeat(2000));
+  const changedProgress = [];
+  await restored.analyze(linked.id, 'reader', async item => item.locator, undefined, (_label, value) => changedProgress.push(value));
+  expect(changedProgress[0]).toMatchObject({ completed: 139, total: 141, completedFiles: 18 });
+  expect(changedProgress.at(-1)).toMatchObject({ completed: 141, total: 141, completedFiles: 19 });
+});
+it.each([
+  { category: 'authentication' }, { httpStatus: 403 }, { category: 'quota' }, { httpStatus: 429 },
+  { category: 'rate_limit' }, { httpStatus: 503 }, { providerResult: { category: 'quota' } }, {},
+])('stops new analysis requests after a service failure %j', async detail => {
+  const { input, linked, service } = await fixture();
+  await fs.writeFile(path.join(input, 'parts.txt'), 'x'.repeat(25000));
+  let calls = 0;
+  const result = await service.analyze(linked.id, 'reader', async () => { calls++; throw Object.assign(new Error('Service unavailable'), detail); });
+  expect(calls).toBe(1);
+  expect(result.coverage[0]).toMatchObject({ total: 3, analyzed: 0, readError: true, failedFragments: [{ index: 1 }, { index: 2, deferred: true }, { index: 3, deferred: true }] });
+});
+it('continues other fragments after an explicit content error without counting a failed file as complete', async () => {
+  const { input, linked, service } = await fixture();
+  await fs.writeFile(path.join(input, 'parts.txt'), 'x'.repeat(25000));
+  let calls = 0; const progress = [];
+  const result = await service.analyze(linked.id, 'reader', async item => {
+    if (++calls === 1) throw Object.assign(new Error('Fragment too large'), { httpStatus: 400, category: 'context_limit' });
+    return item.locator;
+  }, undefined, (_label, value) => progress.push(value));
+  expect(calls).toBe(3);
+  expect(result.notes).toHaveLength(2);
+  expect(progress.at(-1)).toMatchObject({ completed: 2, total: 3, completedFiles: 0 });
+  expect(result.coverage[0]).toMatchObject({ analyzed: 2, total: 3, readError: true, failedFragments: [{ index: 1 }] });
+});
+it.each([{ message: 'STUDIO_PAUSED' }, { code: 'PAUSED' }, { name: 'AbortError' }])('propagates pause instead of converting it into incomplete coverage %j', async detail => {
+  const { input, linked, service } = await fixture();
+  await fs.writeFile(path.join(input, 'parts.txt'), 'x'.repeat(25000));
+  let calls = 0;
+  await expect(service.analyze(linked.id, 'reader', async () => { calls++; throw Object.assign(new Error('Stopped'), detail); })).rejects.toMatchObject(detail);
+  expect(calls).toBe(1);
+});
+it('treats unreadable supported files as blockers even when their fragment count is zero', async () => {
+  const { input, linked, service } = await fixture();
+  const large = await fs.open(path.join(input, 'too-large.xlsx'), 'w');
+  try { await large.truncate(257 * 1024 * 1024); } finally { await large.close(); }
+  await fs.writeFile(path.join(input, 'empty.txt'), '');
+  const result = await service.analyze(linked.id, 'reader', async () => { throw new Error('No model call should be made'); });
+  expect(result.notes).toHaveLength(0);
+  expect(result.complete).toBe(false);
+  expect(result.coverage).toHaveLength(2);
+  for (const row of result.coverage) expect(row).toMatchObject({ analyzed: 0, total: 0, readError: true });
+  expect(result.coverage.find(row => row.file === 'too-large.xlsx').warnings.join()).toContain('256');
 });

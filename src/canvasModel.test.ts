@@ -3,6 +3,7 @@ import { makeProject } from "./data";
 import {
   canvasModelPrompt,
   requestCanvasModel,
+  selectCanvasModel,
   type CanvasModelInput,
 } from "./canvasModel";
 // @ts-expect-error The Electron bridge is a JavaScript module tested at its wire boundary.
@@ -187,7 +188,6 @@ it.each([
   { ...input, references: [] },
   { ...input, references: Array(41).fill(input.references[0]) },
   { ...input, model: { ...input.model, status: "demo" as const } },
-  { ...input, model: { ...input.model, category: "image" as const } },
   { ...input, model: { ...input.model, capabilities: ["text"] } },
   { ...input, operation: "repair" as const },
 ])(
@@ -201,6 +201,16 @@ it.each([
     expect(fetcher).not.toHaveBeenCalled();
   },
 );
+it("routes the same multi-capability member by the requested operation", async () => {
+  const multi = { ...imageInput.model, capabilities: ["text", "vision", "image", "edit", "mask"] };
+  expect(selectCanvasModel([multi], "prompt-reverse")).toBe(multi);
+  expect(selectCanvasModel([multi], "generate")).toBe(multi);
+  const fetcher = mock({ ok: true, text: "实际识图结果" }, { ok: true, images: [png] });
+  expect((await requestCanvasModel({ ...input, model: multi }, signal())).ok).toBe(true);
+  expect((await requestCanvasModel({ ...imageInput, model: multi, count: 1 }, signal())).ok).toBe(true);
+  expect(body(fetcher, 0).action).toBe("chat");
+  expect(body(fetcher, 1).action).toBe("image");
+});
 it.each([
   { ok: false, error: "HTTP 401 invalid key" },
   { ok: true, text: "   " },
@@ -252,6 +262,28 @@ it("requests each image separately, sends source bytes and size, and keeps disti
   expect(wire.options.body.get("image").size).toBeGreaterThan(20);
   const generation = buildModelRequest({ ...request, images: [] });
   expect(JSON.parse(generation.options.body).size).toBe("1536x1024");
+});
+it("reports a distinct progress index for each image across multiple template targets", async () => {
+  const fetcher = mock(...['a1', 'a2', 'b1', 'b2'].map(url => ({ ok: true, images: [url] })));
+  const progress: { index: number; stage: string }[] = [];
+  const result = await requestCanvasModel({
+    ...imageInput,
+    operation: 'replicate',
+    references: [
+      { url: png, name: 'template-a', role: 'reference' },
+      { url: png, name: 'template-b', role: 'reference' },
+      { url: png, name: 'product', role: 'product' },
+    ],
+  }, signal(), (index, value) => progress.push({ index, stage: value.stage }));
+  expect(result).toMatchObject({ ok: true, images: ['a1', 'a2', 'b1', 'b2'] });
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(progress.filter(value => value.stage === 'preparing').map(value => value.index)).toEqual([0, 1, 2, 3]);
+  expect(progress.filter(value => value.stage === 'receiving').map(value => value.index)).toEqual([0, 1, 2, 3]);
+  expect(body(fetcher, 0).prompt).toContain('template-a');
+  expect(body(fetcher, 0).prompt).not.toContain('template-b');
+  expect(body(fetcher, 2).prompt).toContain('template-b');
+  expect(body(fetcher, 2).prompt).not.toContain('template-a');
+  expect(body(fetcher, 2).images).toHaveLength(2);
 });
 it("retains a completed image but reports an incomplete batch when the next request fails", async () => {
   const fetcher = mock(

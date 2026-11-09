@@ -295,19 +295,20 @@ if (process.argv.includes("--studio-smoke")) {
         (await waitFor(".wb-attachment-menu > summary")).click();
         initialCanvas = root.textContent.includes("无限画布");
         const folderButton = await waitFor(
-          'button[aria-label="关联本地文件夹"]',
+          'button[aria-label="选用项目素材"]',
         );
         await new Promise((resolve) => setTimeout(resolve, 250));
         (
-          document.querySelector('button[aria-label="关联本地文件夹"]') ||
+          document.querySelector('button[aria-label="选用项目素材"]') ||
           folderButton
         ).click();
-        // The attachment entry now opens the shared project resource dialog.
-        // Add the folder there, then reopen from the member toolbar to verify
-        // that both entry points show the same persisted project links.
-        (await waitFor(".resource-dialog .resource-primary")).click();
-        await waitFor(".resource-folder");
-        document.querySelector('[aria-label="关闭项目资料"]').click();
+        // Link through the material browser, then verify the same project link
+        // from the management entry. Images are never auto-selected.
+        (await waitFor('.project-materials-toolbar button[aria-label="关联文件夹"]')).click();
+        await waitFor('.project-materials-meta details');
+        const readyUntil = Date.now() + 10000;
+        while (document.querySelector('[aria-label="关闭项目素材"]')?.disabled && Date.now() < readyUntil) await new Promise(resolve => setTimeout(resolve, 50));
+        document.querySelector('[aria-label="关闭项目素材"]').click();
         (await waitFor(".project-members .project-resources-button")).click();
         await waitFor(".resource-folder");
         folderLinkUiPassed =

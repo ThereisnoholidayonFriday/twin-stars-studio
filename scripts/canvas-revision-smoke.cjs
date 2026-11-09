@@ -100,12 +100,12 @@ app.whenReady().then(async () => {
   await waitFor(`!!document.querySelector('.wb-composer')`);
   await evaluate(`void(window.studioDesktop={folder:{choose:async()=>({ok:true,folder:{id:'folder-b',name:'品牌参考',path:'D:/验收/品牌参考',scope:'canvas-qa'}}),manage:async(id,input)=>({ok:true,state:'ready',total:19,failed:0}),tool:async()=>({ok:true,files:[]})}})`);
   await click('.wb-attachment-menu summary');
-  await click('button[aria-label="关联本地文件夹"]');
-  await waitFor(`!!document.querySelector('dialog.resource-dialog[open]')`);
-  assert(await evaluate(`document.querySelector('.resource-dialog').textContent.includes('BRBCJ22')`));
-  await button('关联文件夹', '.resource-dialog');
-  await waitFor(`document.querySelectorAll('.resource-folder').length===2`);
-  await click('[aria-label="关闭项目资料"]');
+  await click('button[aria-label="选用项目素材"]');
+  await waitFor(`!!document.querySelector('dialog.project-materials-dialog[open]')`);
+  assert(await evaluate(`document.querySelector('.project-materials-dialog').textContent.includes('BRBCJ22')`));
+  await button('关联文件夹', '.project-materials-dialog');
+  await waitFor(`document.querySelectorAll('.project-materials-meta details p').length===2 && !document.querySelector('[aria-label="关闭项目素材"]').disabled`);
+  await click('[aria-label="关闭项目素材"]');
   await click('.project-members .project-resources-button');
   await waitFor(`document.querySelectorAll('.resource-folder').length===2`);
   assert.equal((await saved()).projects[0].linkedFolders.length, 2);

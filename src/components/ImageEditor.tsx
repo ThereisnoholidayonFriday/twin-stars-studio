@@ -45,7 +45,7 @@ import {
 import type { AngleSettings, Asset, EditorLayer, EditorProps } from "../types";
 import type { PixelData } from "ag-psd";
 import { requestCanvasModel, selectCanvasModel } from "../canvasModel";
-import { modelIsImage } from "../modelApi";
+import { supportsModelTask } from '../modelCapabilities';
 import { angleBackReference } from "../multiAngle";
 import { loadPixels, pixelCanvas } from "../canvasPixels";
 import { runLocalImageOperation } from "../localImageOperations";
@@ -684,8 +684,7 @@ export default function ImageEditor({
         const planner = models.find(
           (candidate) =>
             candidate.status !== "demo" &&
-            !modelIsImage(candidate) &&
-            candidate.capabilities.includes("vision") &&
+            supportsModelTask(candidate, 'vision') &&
             candidate.baseUrl &&
             candidate.modelId,
         );
@@ -1334,9 +1333,8 @@ export default function ImageEditor({
                       {models
                         .filter(
                           (model) =>
-                            modelIsImage(model) &&
                             model.status !== "demo" &&
-                            model.capabilities.includes("edit"),
+                            supportsModelTask(model, 'edit'),
                         )
                         .map((model) => (
                           <option key={model.id} value={model.id}>

@@ -3,6 +3,7 @@ import {
   collectDirectoryFiles,
   isReadableText,
   normalizeRelativePath,
+  localFileLimit,
   type LocalDirectoryHandle,
 } from "./localLibrary";
 const file = (name: string, content = "test") => ({
@@ -23,6 +24,13 @@ const folder = (name: string, entries: unknown[]): LocalDirectoryHandle => ({
   },
 });
 describe("local directory intake", () => {
+  it('allows image-heavy Office files while retaining limits for other formats', async () => {
+    const entry = (name: string, size: number) => ({ kind: 'file', name, getFile: async () => ({ name, size }) });
+    const result = await collectDirectoryFiles(folder('资料', [entry('图需.xlsx', 87 * 1024 * 1024), entry('培训.pptx', 60 * 1024 * 1024), entry('过大.xlsx', localFileLimit('过大.xlsx') + 1), entry('普通.txt', 51 * 1024 * 1024)]));
+    expect(result.files.map(({ file }) => file.name)).toEqual(['图需.xlsx', '培训.pptx']);
+    expect(result.warnings.join()).toContain('过大.xlsx 超过 256 MB');
+    expect(result.warnings.join()).toContain('普通.txt 超过 50 MB');
+  });
   it("reads real file objects recursively with their relative paths", async () => {
     const result = await collectDirectoryFiles(
       folder("商品", [file("说明.txt"), folder("照片", [file("主图.png")])]),

@@ -126,6 +126,8 @@ export function buildModelRequest(input) {
     !["models", "test", "chat", "image"].includes(input.action)
   )
     fail("不支持的模型操作");
+  if (input.mask !== undefined && input.action !== "image")
+    fail("蒙版仅用于图片编辑任务。");
   const config = input.config || {},
     protocol = config.protocol || "openai";
   if (input.aspectRatio !== undefined && input.aspectRatio !== "auto")
@@ -217,6 +219,15 @@ export function buildModelRequest(input) {
       fail("图片分辨率档位无效");
     const limit = maxTokens;
     const references = parseImages(input.images);
+    let mask;
+    if (input.mask !== undefined) {
+      if (!image || !references.length) fail("蒙版编辑需要原始图片和图片编辑任务。");
+      if (protocol !== "openai" || isEvolinkImage(input) || isApilioBanana(input) || isYishangImage(input))
+        fail("当前接口尚未接入原生蒙版编辑，不能验证 mask 能力。请选择支持该接口的 OpenAI 兼容图片编辑服务。");
+      const parsed = parseImages([...(input.images || []), input.mask]);
+      mask = parsed[parsed.length - 1];
+      if (mask.mime !== "image/png") fail("原生蒙版必须是 PNG 图片，透明区域为编辑区域。");
+    }
     if (!image && references.length) fail("对话图片应附在用户消息中");
     const messageImages = new Map(
       (messages || []).map((m) => [m, parseImages(m.images)]),
@@ -355,6 +366,7 @@ export function buildModelRequest(input) {
             new Blob([image.bytes], { type: image.mime }),
             `reference-${index + 1}.${image.mime.split("/")[1]}`,
           );
+        if (mask) body.set("mask", new Blob([mask.bytes], { type: mask.mime }), "mask.png");
         delete headers["Content-Type"];
       } else {
         url = route(base, config.imagePath, "/images/generations");

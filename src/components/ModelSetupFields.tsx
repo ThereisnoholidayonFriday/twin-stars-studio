@@ -3,6 +3,8 @@ import { Eye, EyeOff, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import type { ModelConfig } from "../types";
 import ModelConnection, { ModelProtocolFields } from "./ModelConnection";
 import type { ModelResult } from "../modelApi";
+import { modelCapabilities } from "../modelCapabilities";
+import { capabilityLabels, CapabilityChecks } from "./ModelCapabilityChecks";
 import "./ModelSetupFields.css";
 
 export default function ModelSetupFields({
@@ -24,34 +26,16 @@ export default function ModelSetupFields({
 
   return (
     <div className="api-setup">
-      <div className="api-category" role="group" aria-label="模型用途">
-        {(
-          [
-            ["reasoning", "对话与分析"],
-            ["image", "生成与编辑"],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            type="button"
-            key={value}
-            aria-pressed={model.category === value}
-            onClick={() =>
-              onChange({
-                ...model,
-                category: value,
-                connectionMode: "auto",
-                capabilities: value === "image" ? ["image"] : ["text"],
-                ...(value === "image" &&
-                ["anthropic", "responses"].includes(model.protocol || "")
-                  ? { protocol: "openai" }
-                  : {}),
-              })
-            }
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <fieldset className="api-capabilities">
+        <legend>模型能力 <span>可多选</span></legend>
+        <p>按服务商说明选择能力，同一模型可同时用于对话、看图、生成和编辑。</p>
+        <div>{capabilityLabels.map(({ id, label }) => <label key={id}>
+          <input type="checkbox" checked={modelCapabilities(model).includes(id)} disabled={modelCapabilities(model).length === 1 && modelCapabilities(model).includes(id)} onChange={event => {
+            const capabilities = event.target.checked ? [...modelCapabilities(model), id] : modelCapabilities(model).filter(value => value !== id);
+            onChange({ ...model, capabilities, category: capabilities.includes('text') ? 'reasoning' : capabilities.some(value => ['image', 'edit', 'mask'].includes(value)) ? 'image' : 'reasoning' });
+          }} />{label}
+        </label>)}</div>
+      </fieldset>
       <section className="api-fields" aria-label="连接信息">
         <label>
           接口地址 <span>Base URL</span>
@@ -66,7 +50,7 @@ export default function ModelSetupFields({
               onChange({
                 ...model,
                 baseUrl: e.target.value,
-                connectionMode: "auto",
+                capabilityVerification: undefined,
                 chatPath: "",
                 modelsPath: "",
                 imagePath: "",
@@ -109,7 +93,6 @@ export default function ModelSetupFields({
                 onChange({
                   ...model,
                   modelId: e.target.value,
-                  connectionMode: "auto",
                 })
               }
             />
@@ -146,6 +129,7 @@ export default function ModelSetupFields({
         onChange={onChange}
         onResult={onResult}
       />
+      <CapabilityChecks model={model} token={token} onChange={onChange} />
     </div>
   );
 }

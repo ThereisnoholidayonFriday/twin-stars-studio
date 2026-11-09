@@ -81,7 +81,7 @@ it("sends all visual pages to a vision model in bounded groups", async () => {
   }));
   const result = await summarizeBrandDocuments(
     [document],
-    { ...model, capabilities: ["chat", "vision"] },
+    { ...model, category: "image", capabilities: ["text", "vision", "image", "edit"] },
     new AbortController().signal,
     vi.fn(),
     async () => ({ content: "", images, warnings: [] }),

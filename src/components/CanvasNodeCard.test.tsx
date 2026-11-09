@@ -32,6 +32,14 @@ it("only exposes image actions when the canvas image is selected", () => {
   expect(render({})).not.toContain('image-result-actions');
   expect(render({}, true)).toContain('image-result-actions');
 });
+it("lets React Flow drag the image surface while keeping action buttons independent", () => {
+  const html = render({}, true);
+  expect(html).toContain('class="image-result-preview canvas-node-drag-surface"');
+  expect(html).toMatch(/<div[^>]*class="image-result-preview canvas-node-drag-surface"[^>]*role="button"[^>]*tabindex="0"/);
+  expect(html).not.toContain('class="image-result-preview nodrag');
+  expect(html).toContain('class="image-result-actions nodrag nopan"');
+  expect(html).toContain('draggable="false"');
+});
 it("keeps previous image results visible while new generations are running", () => {
   for (const data of [{producerRunning:true},{stale:true}]) {
     const html=render(data); expect(html).toContain('data:image/png;base64,AA==');

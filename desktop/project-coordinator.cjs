@@ -1,9 +1,9 @@
+const { supportsModelTask } = require('../server/modelCapabilities.mjs');
 const roles = { analysisModelId: '推理与策划', visionModelId: '产品与资料识别', imageModelId: '图片生成与修正', reviewModelId: '独立终检' };
 function usable(model, role) {
   if (!model || model.status === 'demo' || !model.baseUrl?.trim() || !model.modelId?.trim()) return false;
-  const image = model.category === 'image' || model.capabilities?.includes('image');
-  if (role === 'imageModelId') return image && model.capabilities?.includes('edit');
-  return !image && (role === 'analysisModelId' || model.capabilities?.includes('vision'));
+  if (role === 'imageModelId') return supportsModelTask(model, 'generate') && supportsModelTask(model, 'edit');
+  return supportsModelTask(model, role === 'analysisModelId' ? 'chat' : 'vision');
 }
 function assignCoordinator(project, models, defaults = {}) {
   const ids = project.participantModelIds ?? [project.activeChatModelId, project.generationModelId, ...(project.nodes || []).map(n => n.data?.modelId)].filter(Boolean);

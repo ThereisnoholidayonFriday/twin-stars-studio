@@ -21,7 +21,7 @@ import {
 
 } from "lucide-react";
 import type { ModelConfig, Project } from "../types";
-import { modelIsImage } from "../modelApi";
+import { supportsModelTask } from '../modelCapabilities';
 import {
   canvasChatMessages,
   captureCanvasChat,
@@ -57,10 +57,10 @@ type Props = {
 export default function CanvasAssistantPanel(props: Props) {
   const { project, models, selectedIds } = props;
   const textModels = models.filter(
-    (m) => !modelIsImage(m) && m.status !== "demo" && m.baseUrl.trim(),
+    (m) => supportsModelTask(m, 'chat') && m.status !== "demo" && m.baseUrl.trim(),
   );
   const imageModels = models.filter(
-    (m) => modelIsImage(m) && m.status !== "demo" && m.baseUrl.trim(),
+    (m) => supportsModelTask(m, 'generate') && m.status !== "demo" && m.baseUrl.trim(),
   );
 
   const [question, setQuestion] = useState(() => (project.composerDraft || []).map(encodePart).join(""));

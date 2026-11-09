@@ -339,8 +339,8 @@ export default function LocalFiles({
         </div>
       )}
       <p className="lf-storage-note">
-        原文件保存在当前浏览器的本机资料库，不上传云端。单文件 ≤ 50 MB，每次 ≤
-        250 份 / 200 MB；清理站点数据会移除本地副本。
+        原文件保存在当前浏览器的本机资料库，不上传云端。Excel / Word / PPT（xlsx、docx、pptx）单文件 ≤ 256 MB，其他文件 ≤ 50 MB；每次 ≤
+        250 份 / 512 MB；清理站点数据会移除本地副本。
       </p>
       {preview && (
         <div className="lf-preview-backdrop" onClick={() => setPreview(null)}>

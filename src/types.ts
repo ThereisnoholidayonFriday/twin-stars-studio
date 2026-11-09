@@ -278,6 +278,16 @@ export type DesignSet = {
   sampleAssetId?: string;
   styleConfirmed: boolean;
 };
+export type ModelCapability = "text" | "vision" | "image" | "edit" | "mask";
+export type ModelCapabilityVerification = {
+  /** Service/model/transport identity at the time of the explicit capability test. */
+  identity: string;
+  checks: Partial<Record<ModelCapability, {
+    status: "verified" | "failed";
+    checkedAt: string;
+    message?: string;
+  }>>;
+};
 export type ModelConfig = {
   connectionMode?: "auto" | "manual";
   imageAdapter?:
@@ -297,6 +307,8 @@ export type ModelConfig = {
   baseUrl: string;
   modelId: string;
   capabilities: string[];
+  /** Declared capabilities are independent of these explicit test results. */
+  capabilityVerification?: ModelCapabilityVerification;
   status: "demo" | "unverified";
   concurrency: number;
 };

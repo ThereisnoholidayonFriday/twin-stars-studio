@@ -3,13 +3,13 @@ import {
   Check,
   ChevronDown,
   Cpu,
-  ImagePlus,
   Search,
   Settings2,
   X,
 } from "lucide-react";
 import type { ModelConfig, Persona } from "../types";
-import { modelIsImage } from "../modelApi";
+import { modelCapabilities } from '../modelCapabilities';
+import { capabilityLabels } from './ModelCapabilityChecks';
 import { useProjectSessionVisibility } from "../projectActivity";
 import "./ModelQuickPicker.css";
 
@@ -74,7 +74,7 @@ export default function ModelQuickPicker({
   }, [open]);
   const rows = models.filter(
     (m) =>
-      (category === "all" || (category === "image") === modelIsImage(m)) &&
+      (category === "all" || modelCapabilities(m).some(capability => capability === category)) &&
       `${m.name} ${m.modelId} ${m.provider}`
         .toLowerCase()
         .includes(query.toLowerCase()),
@@ -130,11 +130,10 @@ export default function ModelQuickPicker({
               placeholder="搜索名称或模型 ID"
             />
           </div>
-          <div className="model-quick-tabs" role="group" aria-label="模型类型">
+          <div className="model-quick-tabs" role="group" aria-label="模型能力">
             {[
               ["all", "全部"],
-              ["text", "对话"],
-              ["image", "图片"],
+              ...capabilityLabels.map(item => [item.id, item.label]),
             ].map(([value, label]) => (
               <button
                 type="button"
@@ -161,11 +160,7 @@ export default function ModelQuickPicker({
                   close();
                 }}
               >
-                {modelIsImage(model) ? (
-                  <ImagePlus size={17} />
-                ) : (
-                  <Cpu size={17} />
-                )}
+                <Cpu size={17} />
                 <span>
                   <strong>{model.name}</strong>
                   <small>

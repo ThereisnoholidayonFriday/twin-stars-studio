@@ -21,10 +21,13 @@
   background: #eff0f4;
   color: #767983;
 }
-.wb-image-controls .wb-image-toggle[aria-checked="true"] {
+.wb-image-controls .wb-image-toggle[aria-pressed="true"] {
   background: #eaf3ff;
   color: #0066cc;
 }
+.wb-task-selector { display: inline-flex; gap: 2px; padding: 3px; border-radius: 11px; background: #eff0f4; }
+.wb-task-selector .wb-image-toggle { min-height: 29px; border-radius: 8px; background: transparent; }
+.wb-task-selector .wb-image-toggle[aria-pressed="true"] { background: white; box-shadow: 0 1px 3px #16243b14; }
 .wb-image-switch {
   width: 23px;
   height: 14px;

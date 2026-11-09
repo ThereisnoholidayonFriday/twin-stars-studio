@@ -18,6 +18,9 @@ import {
 } from "./lifecycle";
 import { maxSourceAssets, newMaxWorkflow } from "./maxWorkflow";
 import { recoverState, validateImportedProject } from "./utils";
+import { addCanvas, canvasProject, normalizeProject } from "./projectCanvases";
+import { addConversation, conversationProject } from "./projectConversations";
+import { encodePart } from "./inlineContent";
 
 function fixture() {
   const first = {
@@ -153,6 +156,70 @@ describe("project lifecycle", () => {
   });
 });
 describe("asset lifecycle", () => {
+  it.each([undefined, "archivedAt", "deletedAt"] as const)(
+    "protects shared images referenced only by another retained child (%s)",
+    (status) => {
+      let p = fixture().projects[0];
+      p = { ...p, nodes: [], messages: [], tasks: [], designSets: [] };
+      p = addCanvas(normalizeProject(p), "child", "子画布") as typeof p;
+      const id = p.assets[0].id;
+      p.assets = p.assets.map(a => a.id === id ? { ...a, deletedAt: new Date().toISOString() } : a);
+      p.canvases![1].nodes = [{ id: "child-image", position: { x: 0, y: 0 }, data: { kind: "image", label: "保留引用", assetId: id } }];
+      if (status) p.canvases![1][status] = new Date().toISOString();
+      expect(() => changeAssetLifecycle(canvasProject(p, p.canvases![0].id), id, "purge")).toThrow("画布节点");
+      p.canvases![1].nodes = [];
+      p = addConversation(p, "child-chat", "子对话") as typeof p;
+      p.conversations![0].messages = [{ id: "child-message", role: "user", text: "保留引用", time: "now", assetIds: [id] }];
+      if (status) p.conversations![0][status] = new Date().toISOString();
+      expect(() => changeAssetLifecycle(p, id, "purge")).toThrow("聊天记录");
+      p.conversations = [];
+      expect(changeAssetLifecycle(p, id, "purge").assets).toHaveLength(1);
+    },
+  );
+  it("keeps canonical root history protected when managing assets from a child session", () => {
+    let p = fixture().projects[0];
+    const id = p.assets[0].id;
+    p = { ...p, nodes: [], tasks: [], designSets: [], messages: [{ id: "root-message", role: "user", text: "image", time: "now", assetIds: [id] }] };
+    p.assets = p.assets.map(a => a.id === id ? { ...a, deletedAt: new Date().toISOString() } : a);
+    p = addConversation(p, "child-chat", "子对话") as typeof p;
+    expect(() => changeAssetLifecycle(conversationProject(p, "child-chat"), id, "purge")).toThrow("聊天记录");
+  });
+  it("protects image mentions in canvas history, prompts and unsent child drafts", () => {
+    let p = fixture().projects[0];
+    p = { ...p, nodes: [], messages: [], tasks: [], designSets: [] };
+    p = addCanvas(normalizeProject(p), "child", "子画布") as typeof p;
+    const id = p.assets[0].id;
+    const part = { type: "image" as const, id, label: "引用图片" };
+    p.assets = p.assets.map(a => a.id === id ? { ...a, deletedAt: new Date().toISOString() } : a);
+    p.canvases![1].canvasChat = [{ id: "canvas-message", role: "user", content: "image", time: "now", inlineParts: [part] }];
+    expect(() => changeAssetLifecycle(p, id, "purge")).toThrow("聊天记录");
+    p.canvases![1].canvasChat = [];
+    p.canvases![1].nodes = [{ id: "prompt", position: { x: 0, y: 0 }, data: { kind: "generate", label: "生图", prompt: encodePart(part) } }];
+    expect(() => changeAssetLifecycle(p, id, "purge")).toThrow("画布节点");
+    p.canvases![1].nodes = [];
+    p.canvases![1].composerDraft = [part];
+    expect(() => changeAssetLifecycle(p, id, "purge")).toThrow("输入草稿");
+    p.canvases![1].composerDraft = [];
+    expect(changeAssetLifecycle(p, id, "purge").assets).toHaveLength(1);
+  });
+  it.each(["generationSettings", "inputAssetIds"] as const)("protects retained result %s after its reference node is removed", (key) => {
+    let p = fixture().projects[0];
+    const id = p.assets[0].id;
+    p = { ...p, nodes: [], messages: [], tasks: [], designSets: [] };
+    p.assets = p.assets.map(a => a.id === id ? { ...a, deletedAt: new Date().toISOString() } : a);
+    p = addCanvas(normalizeProject(p), "child", "子画布") as typeof p;
+    p.canvases![1].nodes = [{ id: "historical-result", position: { x: 0, y: 0 }, data: { kind: "result", label: "历史结果", [key]: key === "inputAssetIds" ? [id] : { references: [null, { nodeId: "removed-node", role: "reference", assetId: id }] } } }];
+    expect(() => changeAssetLifecycle(p, id, "purge")).toThrow("画布节点");
+    p.canvases![1].nodes = [];
+    expect(changeAssetLifecycle(p, id, "purge").assets).toHaveLength(1);
+  });
+  it("safely ignores malformed optional result reference metadata", () => {
+    let p = fixture().projects[0];
+    const id = p.assets[0].id;
+    p = { ...p, nodes: [{ id: "result", position: { x: 0, y: 0 }, data: { kind: "result", label: "legacy", generationSettings: { references: "invalid" }, inputAssetIds: 42 } }], messages: [], tasks: [], designSets: [] };
+    p.assets = p.assets.map(a => a.id === id ? { ...a, deletedAt: new Date().toISOString() } : a);
+    expect(changeAssetLifecycle(p, id, "purge").assets).toHaveLength(1);
+  });
   it("hides archived/trashed assets from new choices and automatic source selection, preserving references", () => {
     let p = fixture().projects[0];
     p.assets = p.assets.map((a) => ({ ...a, origin: "import" as const }));

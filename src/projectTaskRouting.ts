@@ -226,6 +226,7 @@ export async function routeProjectTask(
         vision: "看图分析",
         generate: "图片生成",
         edit: "参考图编辑",
+        mask: "局部图片编辑",
       }[task];
       throw new TaskRoutingIssue(
         `${requested.length ? "指定成员" : "项目成员"}缺少${kind}能力，请在「项目成员」中添加或调整对应成员。`,

@@ -20,6 +20,14 @@ async function verifyTree(directory) {
 }
 await verifyTree('desktop');
 await verifyTree('dist');
+// Server modules run from the installed archive, not the Vite bundle.
+// Verify the new shared capability module as well as all packaged adapters.
+const serverFiles = asar.listPackage(archive).map(file => file.replace(/\\/g, '/').replace(/^\//, '')).filter(file => /^server\/.*\.mjs$/.test(file));
+assert(serverFiles.includes('server/modelCapabilities.mjs'), 'Missing packaged model capabilities');
+for (const file of serverFiles) {
+  assert.equal(Buffer.compare(asar.extractFile(archive, file), await fs.readFile(file)), 0, `Stale packaged server file: ${file}`);
+  checked++;
+}
 const manifest = JSON.parse(await fs.readFile('resources/skills-manifest.json', 'utf8'));
 const installed = JSON.parse(await fs.readFile(path.join(root, 'resources', 'studio-resources', 'skills-manifest.json'), 'utf8'));
 assert.deepEqual(installed, manifest);

@@ -53,7 +53,9 @@ function createAgentRpc(send, methods = {}) {
       if (typeof fn !== 'function') throw new Error('未注册的 Agent 方法');
       reply = { value: await fn(...args) };
     } catch (error) {
-      reply = { error: Object.fromEntries(['message', 'code', 'taskId', 'outputTruncated', 'partialText', 'providerResult'].filter(k => error[k] !== undefined).map(k => [k, error[k]])) };
+      // Keep model recovery metadata across both calls and callbacks without
+      // serializing arbitrary error properties (configuration, credentials, stack).
+      reply = { error: Object.fromEntries(['message', 'code', 'taskId', 'outputTruncated', 'partialText', 'parts', 'httpStatus', 'status', 'category', 'errorCategory', 'providerResult'].filter(k => error[k] !== undefined).map(k => [k, error[k]])) };
     }
     if (!closed) { try { send({ type: 'reply', requestId: message.requestId, ...reply }); } catch { /* exit handler rejects callers */ } }
   }

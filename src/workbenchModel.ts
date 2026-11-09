@@ -1,7 +1,6 @@
 import { prepareModelImages } from "./modelReferences";
 import { cacheProjectImage } from "./imageDownloads";
 import {
-  modelIsImage,
   modelRequest,
   type ChatInput,
   type ModelResult,
@@ -16,10 +15,13 @@ import { materialContext } from "./materialContext";
 import { buildProjectContext, imageReferenceContext } from "./projectMemory";
 import type { Project } from "./types";
 import type { GenerationProgress } from "./generationProgress";
+import { supportsModelTask } from './modelCapabilities';
+import { memberTaskIssue, type MemberTask } from './projectMembers';
 
 // The same routing drives both the composer hint and the actual request.
-export function workbenchModelAction(model: ModelConfig): "image" | "chat" {
-  return modelIsImage(model) ? "image" : "chat";
+export function workbenchModelAction(model: ModelConfig, task?: MemberTask): "image" | "chat" {
+  if (task) return task === 'generate' || task === 'edit' || task === 'mask' ? 'image' : 'chat';
+  return supportsModelTask(model, 'chat') || supportsModelTask(model, 'vision') ? 'chat' : 'image';
 }
 
 export async function requestWorkbenchModel(
@@ -33,11 +35,17 @@ export async function requestWorkbenchModel(
   onImageProgress?: (progress: GenerationProgress) => void,
   generation?: WorkbenchImageSettings,
   project?: Project,
+  task?: MemberTask,
 ) {
-  const action = workbenchModelAction(model);
+  const requestedTask = task || (generation?.enabled ? references.length ? 'edit' : 'generate' : undefined);
+  const action = workbenchModelAction(model, requestedTask);
   const started = performance.now();
   const observations: string[] = [];
   try {
+    signal.throwIfAborted();
+    if (requestedTask === 'mask') throw new Error('局部重绘需要明确蒙版，请在图片编辑器中绘制选区后执行。');
+    const issue = memberTaskIssue(model, requestedTask || (action === 'image' ? references.length ? 'edit' : 'generate' : references.length ? 'vision' : 'chat'));
+    if (issue) throw new Error(issue);
     const context = materialContext(documents);
     const projectContext = project
       ? buildProjectContext(project, prompt, action)

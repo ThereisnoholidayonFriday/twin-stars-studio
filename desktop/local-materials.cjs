@@ -1,11 +1,12 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { unzipSync, strFromU8 } = require("fflate");
+const { strFromU8 } = require("fflate");
 const { XMLParser } = require("fast-xml-parser");
 const sharp = require("sharp");
 const { extra, parseExtra, officePreview } = require('./material-formats.cjs');
-const MAX_FILE = 50 * 1024 * 1024;
+const { fileSizeIssue, assertMaterialSize } = require('./material-limits.cjs');
+const { officeArchive } = require('./office-archive.cjs');
 const IMAGE = /\.(png|jpe?g|webp|tiff?|bmp|gif)$/i;
 const OFFICE = /\.(xlsx|pptx|docx)$/i;
 const TEXT = /\.(txt|md|csv|json|ya?ml)$/i;
@@ -34,25 +35,6 @@ function texts(value, target) {
       ? array(item).map(plain)
       : array(item).flatMap((child) => texts(child, target)),
   );
-}
-function officeEntries(bytes) {
-  let total = 0;
-  return unzipSync(bytes, {
-    filter(entry) {
-      if (
-        !/^(xl|ppt|word)\//.test(entry.name) ||
-        !(
-          /\.(xml|rels)$/.test(entry.name) ||
-          /\/media\/[^/]+\.(png|jpe?g|webp|tiff?|bmp|gif)$/i.test(entry.name)
-        )
-      )
-        return false;
-      total += entry.originalSize;
-      if (entry.originalSize > MAX_FILE || total > 150 * 1024 * 1024)
-        throw new Error("Office 解压内容过大，请拆分文件后导入。");
-      return true;
-    },
-  });
 }
 function parseXml(bytes) {
   const source = strFromU8(bytes || new Uint8Array());
@@ -321,6 +303,7 @@ async function imagePreview(bytes, name, size = 2048) {
   };
 }
 async function parseMaterial(bytes, name, options = {}) {
+  assertMaterialSize(name, bytes.length);
   const warnings = [],
     images = [];
   let content = "";
@@ -347,28 +330,31 @@ async function parseMaterial(bytes, name, options = {}) {
         : bytes.toString("utf8");
   } else if (FONT.test(name)) content = fontText(bytes, name);
   else if (OFFICE.test(name)) {
-    const entries = officeEntries(bytes);
+    const archive = officeArchive(bytes), entries = archive.xml;
     content = officeText(entries, path.extname(name).toLowerCase());
     const locations = mediaLocations(entries);
-    const media = Object.keys(entries).filter((key) => /\/media\//.test(key));
-    for (const entry of media.slice(0, options.lazyImages ? 2000 : media.length)) {
+    const media = archive.media;
+    for (const entry of media) {
+      // Archive validation errors must stop the read; only unsupported image
+      // decoding is a warning. Inflate a single image instead of every media
+      // part at once, and yield between images for the desktop event loop.
+      const imageBytes = archive.read(entry);
       try {
         const label = `${name} / ${entry}${locations.has(entry) ? `（${[...new Set(locations.get(entry))].join("；")}）` : ""}`;
         images.push(
           options.lazyImages
             ? {
                 name: label,
-                bytes: Buffer.from(entries[entry]),
+                bytes: imageBytes,
                 location: [...new Set(locations.get(entry) || [])].join("；"),
               }
-            : await imagePreview(Buffer.from(entries[entry]), label),
+            : await imagePreview(imageBytes, label),
         );
       } catch {
         warnings.push(`${entry} 内嵌图片无法解码。`);
       }
+      await new Promise(resolve => setImmediate(resolve));
     }
-    const limit = options.lazyImages ? 2000 : media.length;
-    if (media.length > limit) warnings.push(`仅提取前 ${limit} 张内嵌图片。`);
     content +=
       "\n[读取说明：已提取正文/单元格缓存值及可解码的内嵌图片；未渲染版式、图表、形状或重新计算公式。内嵌图片名称中的定位信息表示其锚点或页面；没有定位信息时不能推断其与某单元格/页面的对应关系。]";
     if (options.renderOffice && !options.lazyImages) {
@@ -415,10 +401,10 @@ function createMaterialLibrary() {
             name: entry.name,
             relativePath,
             size: stat.size,
-            supported: supported(entry.name) && stat.size <= MAX_FILE,
+            supported: supported(entry.name) && !fileSizeIssue(entry.name, stat.size),
             reason:
-              stat.size > MAX_FILE
-                ? "超过 50 MB"
+              fileSizeIssue(entry.name, stat.size)
+                ? fileSizeIssue(entry.name, stat.size)
                 : supported(entry.name)
                   ? ""
                   : "暂不支持解析",
@@ -449,8 +435,8 @@ function createMaterialLibrary() {
     let bytes;
     try {
       const stat = await handle.stat();
-      if (!stat.isFile() || stat.size > MAX_FILE)
-        throw new Error("文件过大或已经改变。");
+      if (!stat.isFile()) throw new Error("文件已经改变。");
+      assertMaterialSize(file.name, stat.size);
       bytes = Buffer.alloc(stat.size);
       let offset = 0;
       while (offset < bytes.length) {
@@ -478,6 +464,7 @@ module.exports = {
   supported,
   createMaterialLibrary,
   parseMaterial,
+  textLocations,
   officeText,
   imagePreview,
 };

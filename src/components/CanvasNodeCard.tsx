@@ -1,4 +1,5 @@
 import ImageResultCard from './ImageResultCard';
+import CanvasThumbnail from './CanvasThumbnail';
 import InlineInput from './InlineInput';
 import { displayInline } from '../inlineContent';
 import { memo, useContext, useRef, useState } from "react";
@@ -81,6 +82,8 @@ function CanvasNodeCard({
     url: string;
     label: string;
     assetId?: string;
+    width?: number;
+    height?: number;
   }[];
   const portIds = JSON.parse(String(data.inputPortIds || '{}')) as Record<string, string[]>;
   const maskSource = refs.find(r => (portIds[operation.id === 'migrate' ? 'target' : 'source'] || []).includes(r.id)) || refs[0];
@@ -153,7 +156,7 @@ function CanvasNodeCard({
           position={Position.Left}
           title="IN · 拖到空白添加上游"
         />
-        {data.url ? <ImageResultCard url={data.url} name={data.label} canvasPreview={typeof window !== "undefined"} aspectRatio={(data.width || 1024) / (data.height || 1024)}
+        {data.url ? <ImageResultCard url={data.url} name={data.label} canvasPreview sourceSize={data.width && data.height ? { width: data.width, height: data.height } : undefined} aspectRatio={(data.width || 1024) / (data.height || 1024)}
           onPreview={() => actions.configure?.(id)} onRegenerate={() => actions.regenerate?.(id)}
           onReference={() => actions.reference?.(id)} onCanvas={() => actions.focus?.(id)} busy={actions.busy} showActions={selected}/>
           : data.unavailable ? <div className="sn-empty-picture">图片已归档或移至回收站</div> : <button className="sn-empty-picture nodrag" aria-label="导入节点图片" onClick={() => input.current?.click()}><ImagePlus size={32}/><span>上传图片</span></button>}
@@ -175,7 +178,7 @@ function CanvasNodeCard({
     {!prompt && operation.inputs.map((role, i) => <Handle key={role.key} id={inputHandle(role.key)} type="target" position={Position.Left} style={{ top: "50%", opacity: 0, pointerEvents: "none" }} title={`${role.label} · 可连接上游${role.kind === 'text' ? '，也可在下方直接输入' : ''}`}/>)}
     {prompt ? <InlineInput className="sn-prompt sn-text-only nodrag nowheel" aria-label={`${data.label}内容`} placeholder="输入文字或提示词…" value={data.prompt || ''} onChange={e => patch({ prompt: e.target.value })}/> :
       <div className="sn-content-preview" onDoubleClick={() => actions.configure?.(id)}>
-        {refs.length ? <div className="sn-preview-images">{refs.slice(0, 4).map(ref => <img key={ref.id} src={ref.url} alt={ref.label} loading="lazy" decoding="async"/>)}</div> : <OperationIcon size={42}/>}
+        {refs.length ? <div className="sn-preview-images">{refs.slice(0, 4).map(ref => <CanvasThumbnail key={ref.id} src={ref.url} sourceWidth={ref.width} sourceHeight={ref.height} alt={ref.label}/>)}</div> : <OperationIcon size={42}/>}
         {data.prompt ? <p>{displayInline(data.prompt)}</p> : <small>{operation.output === 'text' ? '选择后输入分析要求' : '选择后描述画面或添加参考图'}</small>}
       </div>}
     {runState === 'running' && <div className="sn-execution-message" role="status"><LoaderCircle size={16} aria-label="正在处理"/></div>}

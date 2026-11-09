@@ -184,7 +184,6 @@ export default function ModelConnection({
                 if (e.target.value)
                   onChange({
                     ...model,
-                    connectionMode: "auto",
                     modelId: e.target.value,
                     name: model.name || e.target.value,
                   });
@@ -231,6 +230,16 @@ export function ModelProtocolFields({
   };
   return (
     <>
+      <label>
+        接口协议
+        <select aria-label="接口协议" value={model.connectionMode === 'auto' ? 'auto' : protocol} onChange={event => onChange({ ...model, connectionMode: event.target.value === 'auto' ? 'auto' : 'manual', ...(event.target.value === 'auto' ? {} : { protocol: event.target.value as ModelConfig['protocol'] }), capabilityVerification: undefined })}>
+          <option value="auto">按接口地址自动选择</option>
+          <option value="openai">OpenAI 兼容 · Chat Completions</option>
+          <option value="responses">OpenAI · Responses</option>
+          <option value="anthropic">Claude · Messages</option>
+          <option value="gemini">Gemini · 原生接口</option>
+        </select>
+      </label>
       <label>
         模型列表路径
         <input

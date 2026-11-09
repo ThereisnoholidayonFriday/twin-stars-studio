@@ -1,5 +1,7 @@
 import type { Asset, Project, StudioState } from "./types";
 import { projectHasLocalActivity } from "./projectActivity";
+import { canonicalHistory } from "./projectHistory";
+import { compileInline, type InlinePart } from "./inlineContent";
 
 export type ItemStatus = "active" | "archived" | "deleted";
 export type LifecycleAction = "archive" | "trash" | "restore" | "purge";
@@ -113,14 +115,37 @@ export function changeProjectLifecycle(
 
 export function assetReferences(project: Project, id: string): string[] {
   const refs: string[] = [];
+  // Session views replace their root nodes/messages. Include the canonical
+  // history and every restorable child before allowing a shared asset purge.
+  const history = canonicalHistory(project);
+  const canvases = (history.canvases || []).filter(canvas => !canvas.purgedAt);
+  const conversations = (history.conversations || []).filter(chat => !chat.purgedAt);
+  const imageMention = (parts?: InlinePart[]) => parts?.some(part => part.type === "image" && part.id === id);
+  const promptMention = (prompt?: string) => !!prompt?.includes("\uFFF9") && compileInline(prompt).images.includes(id);
+  const savedGenerationReference = (settings: unknown) => {
+    if (!settings || typeof settings !== "object" || !("references" in settings) || !Array.isArray(settings.references)) return false;
+    return settings.references.some(reference => reference && typeof reference === "object" && "assetId" in reference && reference.assetId === id);
+  };
   if (
-    project.nodes.some(
-      (n) => n.data.assetId === id || n.data.primaryReferenceId === id,
-    )
+    [project.nodes, history.nodes, ...canvases.map(canvas => canvas.nodes)].some(nodes => nodes.some(
+      (n) => n.data.assetId === id || n.data.primaryReferenceId === id || promptMention(n.data.prompt) ||
+        (Array.isArray(n.data.inputAssetIds) && n.data.inputAssetIds.includes(id)) || savedGenerationReference(n.data.generationSettings),
+    ))
   )
     refs.push("画布节点");
-  if (project.messages.some((m) => m.assetIds?.includes(id)))
+  if (
+    [project.messages, history.messages, ...conversations.map(chat => chat.messages)].some(messages =>
+      messages.some(message => message.assetIds?.includes(id) || imageMention(message.inlineParts))) ||
+    [project.canvasChat, history.canvasChat, ...canvases.map(canvas => canvas.canvasChat)].some(messages =>
+      messages?.some(message => imageMention(message.inlineParts)))
+  )
     refs.push("聊天记录");
+  if (
+    [project.composerDraft, history.composerDraft, ...canvases.map(canvas => canvas.composerDraft), ...conversations.map(chat => chat.composerDraft)].some(imageMention) ||
+    [project.canvasDraft, history.canvasDraft, ...canvases.map(canvas => canvas.canvasDraft)].some(draft =>
+      draft?.value.primaryReferenceId === id || promptMention(draft?.value.prompt))
+  )
+    refs.push("输入草稿");
   if (
     project.assets.some(
       (a) =>

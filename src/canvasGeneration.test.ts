@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { Node } from '@xyflow/react';
 import type { CanvasNodeData } from './types';
-import { canvasNodeOutputSettings, canvasReferenceTaskData, generationProgressEdges, replayCanvasResult, snapshotCanvasVisualInputs } from './canvasGeneration';
+import { canvasNodeOutputSettings, canvasReferenceTaskData, generationProgressEdges, plannedCanvasImageCount, replayCanvasResult, snapshotCanvasVisualInputs } from './canvasGeneration';
 import { resolveOperationSize } from './canvasOperations';
 
 const producer: Node<CanvasNodeData> = { id: 'generate', position: { x: 0, y: 0 }, data: { kind: 'generate', label: '图片生成', operation: 'generate', width: 1774, height: 887, resolution: '2K', modelId: 'new-model', prompt: 'new draft' } };
 describe('canvas result regeneration', () => {
+  it('counts every target in migration and replication without treating product or mask images as extra targets', () => {
+    const references = [{ role: 'product' }, { role: 'product' }, { role: 'target' }, { role: 'target' }, { role: 'reference' }, { role: 'reference' }, { role: 'reference' }, { role: 'mask' }];
+    expect(plannedCanvasImageCount('migrate', 3, references)).toBe(6);
+    expect(plannedCanvasImageCount('replicate', 2, references)).toBe(6);
+    expect(plannedCanvasImageCount('generate', 4, references)).toBe(4);
+    expect(plannedCanvasImageCount('migrate', 1, [])).toBe(1);
+    for (const invalid of [0, -1, 1.5, 5, Infinity, NaN]) expect(plannedCanvasImageCount('generate', invalid, references)).toBe(0);
+  });
   it('reuses actual selected-result pixels and original settings despite later producer edits', () => {
     const result: CanvasNodeData = { kind: 'result', label: '结果', width: 1958, height: 803, generationPrompt: '原始提示词', generationSettings: { operation: 'generate', modelId: 'original-model', resolution: '4K', language: 'English', params: { quality: 'high' }, count: 2, references: [{ nodeId: 'ref', assetId: 'asset', role: 'reference' }] } };
     const replay = replayCanvasResult(producer, result);

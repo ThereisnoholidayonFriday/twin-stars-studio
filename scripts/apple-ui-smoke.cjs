@@ -166,13 +166,12 @@ app
     await textButton("返回对话", "document", true);
     assert.equal((await state()).projects[0].messages[0].deletedAt, undefined);
     await click('summary[aria-label="添加附件"]');
-    await textButton("从项目图片选择");
-    assert(await evaluate(`!!document.querySelector('.wb-reference-picker')`));
+    await textButton("选用项目素材");
+    assert(await evaluate(`!!document.querySelector('dialog.project-materials-dialog[open]')`));
     checks.push(
       "气泡身份、悬停操作、编辑、已暂停任务时删除恢复、附件菜单、单行输入框",
     );
-    await click('summary[aria-label="添加附件"]');
-    await textButton("从项目图片选择");
+    await click('[aria-label="关闭项目素材"]');
     window.setSize(2560, 1440);
     await delay(300);
     await screenshot("workbench-wide");

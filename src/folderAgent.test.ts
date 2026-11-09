@@ -25,6 +25,14 @@ afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
 });
+it('accepts a multi-capability image-category model for folder conversation', async () => {
+  vi.stubGlobal('window', { studioDesktop: {} });
+  vi.mocked(modelRequest).mockResolvedValue(reply('{"answer":"可继续对话"}'));
+  const result = await requestFolderAgent({ ...model, category: 'image', capabilities: ['text', 'vision', 'image', 'edit'] }, undefined, '你好', new AbortController().signal);
+  expect(result.delivery).toBe('complete');
+  expect(result.text).toContain('可继续对话');
+  expect(modelRequest).toHaveBeenCalledOnce();
+});
 it("uses the shared project context and fresh history instead of replaying stale model-specific conversation", async () => {
   vi.stubGlobal("window", { studioDesktop: {} });
   vi.mocked(modelRequest).mockResolvedValue(reply('{"answer":"按新要求继续"}'));

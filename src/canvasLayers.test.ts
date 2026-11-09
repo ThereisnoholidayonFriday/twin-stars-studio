@@ -6,7 +6,6 @@ import type { ModelConfig } from "./types";
 const modelRequest = vi.hoisted(() => vi.fn());
 vi.mock("./modelApi", () => ({
   modelRequest,
-  modelIsImage: (model: ModelConfig) => model.category === "image",
 }));
 vi.mock("./modelReferences", () => ({
   prepareModelImages: async (images: { url: string }[]) =>
@@ -81,7 +80,7 @@ describe("semantic layer pixels", () => {
       const layers = await separateCanvasLayers(
         { url: original, name: "synthetic" },
         model,
-        planner,
+        { ...planner, category: "image", capabilities: ["text", "vision", "image", "edit"] },
         { layerMode: "semantic" },
         new AbortController().signal,
       );

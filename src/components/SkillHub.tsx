@@ -3,6 +3,7 @@ import { Fragment, useEffect, useState } from "react";
 import type { ModelConfig, Project } from "../types";
 import { studioCall } from "../studioServices";
 import { resolveProjectMode } from "../projectMode";
+import { supportsModelTask } from '../modelCapabilities';
 import "./Skills.css";
 export default function SkillHub({
   models,
@@ -98,7 +99,7 @@ export default function SkillHub({
     }
   }
   const textModels = models.filter(
-    (m) => m.category !== "image" && !m.capabilities.includes("image"),
+    (m) => supportsModelTask(m, 'chat'),
   );
   return (
     <div className="skill-hub skill-hub-settings">
@@ -361,8 +362,7 @@ export default function SkillHub({
                   "生成模型 API",
                   models.filter(
                     (m) =>
-                      m.category === "image" ||
-                      m.capabilities.includes("image"),
+                      supportsModelTask(m, 'generate'),
                   ),
                 ],
               ] as const

@@ -1,4 +1,5 @@
 import InlineInput, { insertInline } from './InlineInput';
+import CanvasThumbnail from './CanvasThumbnail';
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
@@ -283,7 +284,7 @@ export default function CanvasComposer({
               const images = refs.filter(asset => referenceRoles?.[role.key]?.includes(asset.id));
               return <section key={role.key} className="cc-detail-reference-row">
                 <div><strong>{role.key === "product" ? "产品图" : "参考图"}</strong><small>{images.length} / {role.maxItems || 20}</small></div>
-                <div className="cc-detail-reference-images">{images.map(asset => <div key={asset.id}><img src={asset.url} alt={asset.name} />{onRemoveReference && <button title={`移除 ${asset.name}`} aria-label={`移除 ${asset.name}`} onClick={() => onRemoveReference(asset)}><X size={11}/></button>}</div>)}</div>
+                <div className="cc-detail-reference-images">{images.map(asset => <div key={asset.id}><CanvasThumbnail src={asset.url} sourceWidth={asset.width} sourceHeight={asset.height} alt={asset.name} />{onRemoveReference && <button title={`移除 ${asset.name}`} aria-label={`移除 ${asset.name}`} onClick={() => onRemoveReference(asset)}><X size={11}/></button>}</div>)}</div>
                 <button className="cc-add-reference" title={`上传${role.label}`} aria-label={`上传${role.label}`} disabled={busy || images.length >= (role.maxItems || 20)} onClick={() => openImages(role.key)}><Plus size={16}/></button>
                 <button className="cc-detail-canvas-reference" onClick={() => onChooseReferences?.(role.key)}>画布选择</button>
               </section>;
@@ -305,7 +306,7 @@ export default function CanvasComposer({
                       aria-pressed={primary?.id === asset.id}
                       onClick={() => insertInline(promptInput.current, { type: 'image', id: asset.id, label: asset.name, url: asset.url, version: String(asset.version) }, prompt => onChange({ prompt }))}
                     >
-                      <img src={asset.url} alt={asset.name} />
+                      <CanvasThumbnail src={asset.url} sourceWidth={asset.width} sourceHeight={asset.height} alt={asset.name} />
                       {primary?.id === asset.id && <span>主参考</span>}
                     </button>
                     {onRemoveReference && (

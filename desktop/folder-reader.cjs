@@ -3,6 +3,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { watch } = require("node:fs");
 const { parseMaterial, imagePreview } = require("./local-materials.cjs");
+const { assertMaterialSize } = require("./material-limits.cjs");
 const { createDocumentReader } = require("./document-reader.cjs");
 const { createSemanticIndex } = require("./semantic-index.cjs");
 const TEXT = /\.(txt|md|csv|json|ya?ml|xlsx|docx|pptx|otf|ttf|pdf)$/i;
@@ -104,10 +105,7 @@ function createFolderReader(profile) {
     const { target } = await resolve(id, relative, scope),
       stat = await fs.stat(target);
     if (!stat.isFile()) throw new Error("该路径不是文件，请先列出目录。");
-    if (stat.size > 50 * 1024 * 1024)
-      throw new Error(
-        "此文件超过单文件解析 50 MB 上限，请选择其导出的文本或图片版本。",
-      );
+    assertMaterialSize(target, stat.size);
     const version = fingerprint(stat),
       key = id + "|" + target + "|" + version;
     let data = cache.get(key);
@@ -622,8 +620,8 @@ function createFolderReader(profile) {
         )
           throw new Error("文件在读取时发生变化，请重新读取。");
       };
-      if (!stat.isFile() || stat.size > 50 * 1024 * 1024)
-        throw new Error("只支持 50 MB 以内的文件。");
+      if (!stat.isFile()) throw new Error("该路径不是文件。");
+      assertMaterialSize(target, stat.size);
       if (/\.pdf$/i.test(relative)) {
         const result = await documents.page(await fs.readFile(target), {
           id,

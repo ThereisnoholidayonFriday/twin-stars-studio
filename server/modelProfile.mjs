@@ -36,17 +36,9 @@ export function resolveModelProfile(config) {
       : "standard";
   return {
     ...config,
-    category: image ? "image" : config.category || "reasoning",
     protocol,
     imageAdapter,
     provider: url.hostname,
     concurrency: config.concurrency || 1,
-    capabilities: image
-      ? [
-          "image",
-          "edit",
-          ...(/gpt-image/i.test(config.modelId) ? ["mask"] : []),
-        ]
-      : ["text", "vision"],
   };
 }

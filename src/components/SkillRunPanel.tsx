@@ -8,11 +8,15 @@ import RunActivity from './RunActivity';
 import WorkflowSteps from './WorkflowSteps';
 import RunDeliverables from './RunDeliverables';
 import RunUsage from './RunUsage';
+import MaterialReadingRecovery from './MaterialReadingRecovery';
+import { materialRecoveryView, readingExecutionState } from '../materialRecoveryView';
 export default function SkillRunPanel({ project, models, onChange, onRunChange }: { project: Project; models: ModelConfig[]; onChange: (patch: Partial<Project>) => void; onRunChange?: (run: any) => void }) {
   const [run, setRun] = useState<any>(), [error, setError] = useState(''), [busy, setBusy] = useState(false), [pictures, setPictures] = useState<Record<string, string>>({});
   const [operation, setOperation] = useState(''), [request, setRequest] = useState(''), [assetScope, setAssetScope] = useState(''), [extra, setExtra] = useState(1);
   const latest = useRef(project); latest.current = project;
   const [receivedAt, setReceivedAt] = useState(0);
+  const [pendingAction, setPendingAction] = useState('');
+  const performing = useRef(false);
   useEffect(() => { if (run) onRunChange?.(run); }, [run, onRunChange]);
   useEffect(() => {
     if (!run?.inputFolders?.length) return;
@@ -46,16 +50,20 @@ export default function SkillRunPanel({ project, models, onChange, onRunChange }
       ...(run.status === 'complete' ? { stage: 'complete' as const } : project.stage === 'complete' ? { stage: 'review' as const } : {}),
     });
   }, [run?.updatedAt, project.assets.length]);
-  async function perform(action: string, payload: any = {}) { setBusy(true); setError(''); try { if (action === 'runs.refresh') { payload.project = await prepareSkillProject(await extractMaxProject(payload.project, '', onChange, undefined, () => latest.current)); if (run?.managed) action = 'coordinator.refresh'; } setRun(await studioCall(action, { id: project.skillRunId, ...payload })); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); } }
+  async function perform(action: string, payload: any = {}) { if (performing.current) return false; performing.current = true; setBusy(true); setPendingAction(action); setError(''); try { if (action === 'runs.refresh') { payload.project = await prepareSkillProject(await extractMaxProject(payload.project, '', onChange, undefined, () => latest.current)); if (run?.managed) action = 'coordinator.refresh'; } setRun(await studioCall(action, { id: project.skillRunId, ...payload })); return true; } catch (e) { setError((e as Error).message); return false; } finally { performing.current = false; setBusy(false); setPendingAction(''); } }
   const wait = run?.waiting;
-  return <section className="skill-run" aria-label="项目总管执行进度"><div className="skill-heading"><div><b>项目总管 · Max 制作流程</b><small>{run?.skillVersion}</small></div><span className="skill-badge">{coordinatorStatus[run?.status] || '等待任务'}</span></div>
+  const unread = materialRecoveryView(run?.coverage).unread;
+  const readingRecovery = ['blocked', 'paused'].includes(run?.status) && unread.length > 0;
+  const pausing = run?.status === 'paused' && run.workerActive;
+  return <section className="skill-run" aria-label="项目总管执行进度"><div className="skill-heading"><div><b>项目总管 · Max 制作流程</b><small>{run?.skillVersion}</small></div><span className="skill-badge">{pausing || pendingAction === 'runs.pause' ? '暂停中' : pendingAction === 'runs.resume' ? '恢复中' : coordinatorStatus[run?.status] || '等待任务'}</span></div>
     <p role="status">{run?.label || '选择资料文件夹并发送项目任务，自动启动完整 Max 流程。'}</p>
     <RunActivity run={run} receivedAt={receivedAt} />
+    {run && <MaterialReadingRecovery run={run} pendingAction={pendingAction} />}
     <WorkflowSteps run={run} busy={busy} perform={perform} />
     {run?.coordinator && <><p>当前任务：{run.coordinator.goal}</p><div className="coordinator-current-roles">{run.coordinator.roles.map((role: any) => <span key={role.key}>{role.label} · {role.name}</span>)}</div><div className="coordinator-overview"><div><small>真实参考图</small><strong>{run.coordinator.productReferences} 张</strong></div><div><small>图需 / 准确文案</small><strong>{run.requirements ? `${run.coordinator.requirements} / ${run.coordinator.exactCopies} 项` : '尚在整理资料'}</strong></div><div><small>已选范围 · 独立终检通过</small><strong>{run.coordinator.selectedAssets ? `${run.coordinator.reviewedAssets} / ${run.coordinator.selectedAssets} 张` : '尚未进入批量制作'}</strong><small>{run.coordinator.setReviewPassed ? '整套检查已通过' : '整套检查待完成'}</small></div></div></>}
     {(error || run?.error) && <p role="alert" className="skill-error">{error || run.error}</p>}
     {run?.queuePosition > 0 && <p role="status">等待执行 · 排队第 {run.queuePosition} 位 · 同时最多处理 {run.maxConcurrentRuns} 个项目。可以暂停排队，已保存的进度会保留。</p>}
-    {run && <div className="skill-actions"><button className="button secondary" disabled={busy || ['cancelled', 'complete', 'delivered_unreviewed'].includes(run.status)} onClick={() => perform(['running', 'queued'].includes(run.status) ? 'runs.pause' : 'runs.resume')}>{['running', 'queued'].includes(run.status) ? '暂停新增调用' : run.inFlight ? '查询原请求并恢复' : '继续已保存进度'}</button><button className="button secondary" disabled={busy} onClick={() => perform('runs.open')}>打开项目文件</button>{!['running', 'queued'].includes(run.status) && <button className="button secondary" disabled={busy || !!run.inFlight} onClick={() => perform('runs.refresh', { project, models })}>重新读取更新资料与配置</button>}<small>已记录 {run.attempts} 次生成预占</small></div>}
+    {run && <div className="skill-actions"><button className="button secondary" disabled={busy || pausing || ['cancelled', 'complete', 'delivered_unreviewed'].includes(run.status)} onClick={() => perform(['running', 'queued'].includes(run.status) ? 'runs.pause' : 'runs.resume')}>{pendingAction === 'runs.pause' || pausing ? '正在暂停，等待当前请求结束' : pendingAction === 'runs.resume' ? '正在恢复已保存进度…' : ['running', 'queued'].includes(run.status) ? `${run.status === 'queued' ? '排队中' : '执行中'} · 暂停新增调用` : run.inFlight ? '查询原请求并恢复' : readingRecovery ? '补读未完成资料' : '继续已保存进度'}</button><button className="button secondary" disabled={busy} onClick={() => perform('runs.open')}>打开项目文件</button>{!['running', 'queued'].includes(run.status) && <button className="button secondary" disabled={busy || !!run.inFlight || !!run.workerActive} onClick={() => perform('runs.refresh', { project, models })}>重新读取更新资料与配置</button>}<small>{readingExecutionState(run, pendingAction)} · 已记录 {run.attempts} 次生成预占</small></div>}
     <CoordinatorQuestions project={project} models={models} run={run} onRun={setRun} />
     {run?.outline && <details open={wait?.kind === 'outline'}><summary>三方向视觉大纲与逐图计划</summary>{run.outline.directions?.directions?.map((direction: any) => <article className="skill-direction" key={direction.direction_id}><h3>{direction.direction_id} · {direction.name || direction.title || direction.core_concept}</h3><p>{direction.core_concept}</p><dl><dt>构图</dt><dd>{direction.visual_organization}</dd><dt>摄影与表达</dt><dd>{direction.photography_or_expression}</dd><dt>套图节奏</dt><dd>{direction.set_rhythm}</dd></dl><p>{Object.values(direction.style_rules || {}).map(String).join('；')}</p></article>)}
       <div className="skill-table-wrap"><table className="skill-table"><thead><tr><th>图片</th><th>用途</th><th>尺寸</th><th>范围</th></tr></thead><tbody>{run.outline.plan?.assets?.map((asset: any) => <tr key={asset.asset_id}><td>{asset.asset_id}</td><td>{asset.purpose}</td><td>{asset.width} × {asset.height} {asset.format}</td><td>{asset.deliverable === false ? '风格预览' : '独立成品'}</td></tr>)}</tbody></table></div>
@@ -71,6 +79,6 @@ export default function SkillRunPanel({ project, models, onChange, onRunChange }
       {operation && operation !== 'export-partial' && <label className="field">明确说明<textarea value={request} onChange={e => setRequest(e.target.value)} placeholder="写明修改要求、跳过原因或已核对的服务商结果" /></label>}
       {operation && <button className="button secondary" disabled={busy || operation !== 'export-partial' && !request.trim()} onClick={() => operation === 'cancel' ? perform('runs.cancel') : perform('runs.control', { action: ['research', 'samples', 'final_review'].includes(operation) ? 'skip' : operation, value: { request, reason: request, observations: request, confirmedNoOutput: operation === 'resolve-unknown', stage: operation, assetIds: assetScope.split(',').map(s => s.trim()).filter(Boolean), pilotAssetId: assetScope.split(',')[0].trim(), count: extra } })}>确认具体操作</button>}
     </details>}
-    {run?.coverage && <details><summary>资料读取覆盖记录</summary>{run.coverage.map((row: any, i: number) => <p key={i}>{row.file}：{row.analyzed ?? 0}/{row.total ?? 0} · {row.warnings?.join('；')}</p>)}</details>}
+    {run?.coverage && <details open={readingRecovery || undefined}><summary>资料读取覆盖记录{unread.length > 0 ? ` · ${unread.length} 个文件未完成` : ''}</summary>{run.coverage.map((row: any, i: number) => <p key={i}>{row.file}：{row.total ? `已读 ${row.analyzed ?? 0}/${row.total} 个片段` : row.readError ? '尚未解析' : '无可分析片段'}{row.warnings?.length > 0 ? ` · ${row.warnings.join('；')}` : ''}</p>)}</details>}
   </section>;
 }

@@ -1,6 +1,7 @@
 import type { DocumentAsset, ModelConfig } from "./types";
 import { readLocalFile } from "./localLibrary";
-import { modelIsImage, modelRequest } from "./modelApi";
+import { modelRequest } from "./modelApi";
+import { supportsModelTask } from "./modelCapabilities";
 import { studioCall } from "./studioServices";
 
 export type BrandDocumentReadout = {
@@ -118,7 +119,7 @@ export async function summarizeBrandDocuments(
 ): Promise<BrandSummaryDraft> {
   if (!documents.length) throw new Error("请先上传品牌规范 PDF / PPT 文档。");
   if (
-    modelIsImage(model) ||
+    !supportsModelTask(model, "chat") ||
     model.status === "demo" ||
     !model.modelId.trim() ||
     !model.baseUrl.trim()
@@ -127,7 +128,7 @@ export async function summarizeBrandDocuments(
   const warnings: string[] = [];
   const parsed: DocumentAsset[] = [];
   const findings: BrandConclusions[] = [];
-  const vision = model.capabilities.includes("vision");
+  const vision = supportsModelTask(model, "vision");
   const request = async (content: string, images?: string[]) => {
     signal.throwIfAborted();
     const result = await modelRequest(model, "chat", {

@@ -19,7 +19,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { BrandProfile, ModelConfig, Project, StudioState } from "../types";
-import { modelIsImage } from "../modelApi";
+import { supportsModelTask } from "../modelCapabilities";
 import { readLocalFile } from "../localLibrary";
 import {
   summarizeBrandDocuments,
@@ -323,7 +323,7 @@ function BrandEditor({
 }) {
   const guidance = editableBrandGuidance(brand);
   const textModels = models.filter(
-    (model) => !modelIsImage(model) && model.status !== "demo",
+    (model) => supportsModelTask(model, "chat") && model.status !== "demo",
   );
   const [modelId, setModelId] = useState(
     textModels.find((model) => model.capabilities.includes("vision"))?.id ||

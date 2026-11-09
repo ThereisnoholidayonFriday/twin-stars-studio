@@ -1,6 +1,7 @@
 import { acquireModelSlot } from "./modelRequestQueue";
 import type { ModelConfig } from "./types";
 import { resolveModelProfile } from "../server/modelProfile.mjs";
+import { modelCapabilities, modelCapabilityIdentity, supportsModelTask } from "./modelCapabilities";
 import {
   parseGenerationProgress,
   type GenerationProgress,
@@ -161,27 +162,14 @@ export function clearModelKey(id: string) {
 }
 export function modelFingerprint(model: ModelConfig, token: string) {
   return JSON.stringify([
-    model.baseUrl.trim(),
-    model.connectionMode,
-    model.modelId.trim(),
-    model.protocol || "openai",
+    modelCapabilityIdentity(model),
     model.maxOutputTokens ?? 8192,
-    model.modelsPath,
-    model.chatPath,
-    model.imagePath,
-    model.imageEditPath,
-    model.imageAdapter,
     token.trim(),
-    modelIsImage(model),
-    [...model.capabilities].sort(),
+    modelCapabilities(model),
   ]);
 }
 export function modelIsImage(model: ModelConfig) {
-  return (
-    model.category === "image" ||
-    (!model.category &&
-      model.capabilities.some((c) => ["image", "edit", "mask"].includes(c)))
-  );
+  return supportsModelTask(model, "generate") || supportsModelTask(model, "edit");
 }
 export function usesApilioBanana(model: ModelConfig) {
   if (model.imageAdapter === "apilio-banana") return true;
@@ -209,6 +197,8 @@ export async function modelRequest(
     imageResolution?: "1K" | "2K" | "4K";
     aspectRatio?: "auto";
     images?: string[];
+    /** Native PNG alpha mask: transparent pixels are edited. Separate from reference images. */
+    mask?: string;
     signal?: AbortSignal;
     onProgress?: (progress: GenerationProgress) => void;
   } = {},
@@ -217,6 +207,15 @@ export async function modelRequest(
   const start = performance.now();
   let release: (() => void) | undefined;
   try {
+    const task = action === "image"
+      ? options.mask ? "mask" : options.images?.length ? "edit" : "generate"
+      : action === "chat" || action === "test"
+        ? options.messages?.some(message => message.images?.length) ? "vision" : "chat"
+        : undefined;
+    if (task && !supportsModelTask(model, task))
+      throw new Error(`所选模型未声明本次任务所需能力（${task}），请在模型设置中确认能力。`);
+    if (options.mask && (action !== "image" || !options.images?.length))
+      throw new Error("蒙版编辑需要原始图片和图片编辑任务。");
     if (options.token === undefined) await restoreModelKeys();
     if (action === "image") options.onProgress?.({ stage: "queued" });
     release = await acquireModelSlot(
@@ -248,6 +247,7 @@ export async function modelRequest(
         imageResolution: options.imageResolution,
         aspectRatio: options.aspectRatio,
         images: options.images,
+        mask: options.mask,
       }),
     });
     const payload = await readModelResponse(response, options.onProgress);

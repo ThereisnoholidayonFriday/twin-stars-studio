@@ -4,7 +4,8 @@ import { requestFolderAgent, type FolderMemory } from "./folderAgent";
 import type { Project, CanvasNodeData, ModelConfig } from "./types";
 import { buildProjectContext, projectMemory } from "./projectMemory";
 import { resolveOperationSources } from "./canvasGraph";
-import { modelIsImage, modelRequest, type ChatInput } from "./modelApi";
+import { modelRequest, type ChatInput } from "./modelApi";
+import { supportsModelTask } from "./modelCapabilities";
 import { prepareModelImages } from "./modelReferences";
 import { inferOperation } from "./canvasOperations";
 import { isLegacyCanvasPreview } from "./canvasLegacy";
@@ -131,10 +132,10 @@ export async function requestCanvasAssistant(
   onCheckpoint?: (memory: FolderMemory) => void,
   skillInstructions = "",
 ) {
-  if (modelIsImage(model) || model.status === "demo" || !model.baseUrl.trim())
+  if (!supportsModelTask(model, "chat") || model.status === "demo" || !model.baseUrl.trim() || !model.modelId.trim())
     throw new Error("请选择已配置的文本模型。");
   const refs = snapshot.nodes.filter((node) => !!node.data.url);
-  if (refs.length && !model.capabilities.includes("vision"))
+  if (refs.length && !supportsModelTask(model, "vision"))
     throw new Error("引用了图片，请选择支持看图的文本模型。");
   const images = await prepareModelImages(
     refs.map((n) => ({ url: n.data.url!, name: n.data.label })),
@@ -420,9 +421,9 @@ export function planCanvasAssistantChanges(
       throw new Error("新建图片节点参数无效。");
     if (
       !imageModel ||
-      !modelIsImage(imageModel) ||
+      !supportsModelTask(imageModel, value.referenceIds.length ? "edit" : "generate") ||
       imageModel.status === "demo" ||
-      !imageModel.baseUrl
+      !imageModel.baseUrl?.trim() || !imageModel.modelId?.trim()
     )
       throw new Error("请先在对话面板选择已配置的图像模型，未创建节点。");
     if (

@@ -1,5 +1,6 @@
 import type { Edge, Node } from "@xyflow/react";
 import type { CanvasNodeData } from "./types";
+import type { CanvasGenerationSettings } from "./canvasGeneration";
 
 type CanvasNode = Node<CanvasNodeData>;
 export type GraphFragment = { nodes: CanvasNode[]; edges: Edge[] };
@@ -98,6 +99,13 @@ export function pasteFragment(
   makeId: () => string = () => crypto.randomUUID(),
 ): GraphFragment {
   const ids = new Map(fragment.nodes.map((node) => [node.id, makeId()]));
+  const remapReference = (id: string) => ids.get(id) || id;
+  const remapParams = (params: Record<string, unknown> | undefined) => {
+    if (!params) return;
+    // Legacy role bindings accept either an asset ID or a canvas node ID.
+    for (const [key, value] of Object.entries(params))
+      if (key.endsWith('AssetId') && typeof value === 'string') params[key] = remapReference(value);
+  };
   const remaining = [...fragment.nodes],
     nodes: CanvasNode[] = [];
   // React Flow requires parents before their children.
@@ -109,6 +117,15 @@ export function pasteFragment(
     );
     const node = remaining.splice(Math.max(0, index), 1)[0];
     const parentId = node.parentId ? ids.get(node.parentId) : undefined;
+    const data = structuredClone(node.data);
+    if (typeof data.selectionMaskSourceId === 'string') data.selectionMaskSourceId = remapReference(data.selectionMaskSourceId);
+    remapParams(data.params);
+    const settings = data.generationSettings as CanvasGenerationSettings | undefined;
+    if (settings) {
+      if (Array.isArray(settings.references)) settings.references = settings.references.map(reference => ({ ...reference, nodeId: remapReference(reference.nodeId) }));
+      if (settings.visualInputs?.selectionMaskSourceId) settings.visualInputs.selectionMaskSourceId = remapReference(settings.visualInputs.selectionMaskSourceId);
+      remapParams(settings.params);
+    }
     nodes.push({
       ...structuredClone(node),
       id: ids.get(node.id)!,
@@ -119,7 +136,7 @@ export function pasteFragment(
       selected: !parentId,
       dragging: false,
       data: {
-        ...structuredClone(node.data),
+        ...data,
         sidebarSourceId: node.data.sidebarSourceId
           ? ids.get(node.data.sidebarSourceId)
           : undefined,
@@ -171,7 +188,9 @@ export function placeOutputNodes(
       Number(node.measured?.height) ||
       (picture
         ? Math.min(620, (420 * (node.data.height || 1024)) / (node.data.width || 1024)) + 50
-        : 260);
+        // Long imported text reaches InlineInput's 380px maximum, plus heading
+        // and card chrome. Reserve that space until React Flow measures it.
+        : node.data.kind === 'prompt' ? 480 : 260);
     return { ...point, width, height };
   };
   const occupied = existing

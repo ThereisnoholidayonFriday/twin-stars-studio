@@ -97,10 +97,11 @@ export async function modelServiceError(response, input) {
     else if (/\bmodel\b|模型/.test(detail))
       message =
         "服务商拒绝当前模型，请检查实际模型 ID、接口协议与该账户的模型权限";
-  } else if (status === 408 || status === 504) {
+  } else if (status === 408 || status === 504 || status === 524) {
     category = "provider_timeout";
-    message =
-      "服务商或网关超时，软件未主动设置调用时限；请核对服务商任务记录后再重试";
+    message = status === 524
+      ? "服务商网关等待模型响应超时，软件未主动设置调用时限；请核对服务商任务记录后再重试"
+      : "服务商或网关超时，软件未主动设置调用时限；请核对服务商任务记录后再重试";
   } else {
     category = "provider";
     message = "模型服务暂时不可用，请核对服务商记录后再重试";

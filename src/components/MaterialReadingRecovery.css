@@ -1,0 +1,14 @@
+.material-recovery { margin: 16px 0; padding: 15px 16px; border: 1px solid #e2d5b7; border-radius: 12px; background: #fffdf7; font-size: 12px; }
+.material-recovery > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #483c23; }
+.material-recovery header > span { padding: 3px 8px; border-radius: 6px; background: #f4ead4; white-space: nowrap; font-size: 11px; }
+.material-recovery header > span[data-state="执行中"], .material-recovery header > span[data-state="正在恢复"] { color: #075ea9; background: #e9f3ff; }
+.material-recovery .material-recovery-counts { margin: 10px 0; color: #564b36; }
+.material-recovery-files { display: grid; gap: 8px; }
+.material-recovery-files article { background: #fff; border: 1px solid #ece4d2; border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.material-recovery-files article > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.material-recovery-files strong { overflow-wrap: anywhere; }
+.material-recovery-files article span { color: #75674e; font-size: 11px; white-space: nowrap; }
+.material-recovery-files article p { margin: 5px 0 0; color: #923f2d; white-space: pre-wrap; overflow-wrap: anywhere; }
+.material-recovery .material-recovery-advice { margin: 10px 0 0; }
+.material-recovery .material-recovery-saved { margin: 10px 0 0; color: #386249; }
+.material-recovery > p[role="status"] { margin: 8px 0 0; }

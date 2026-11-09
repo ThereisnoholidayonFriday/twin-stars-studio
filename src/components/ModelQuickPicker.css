@@ -210,3 +210,4 @@
   cursor: pointer;
   padding: 4px 0;
 }
+.model-quick-tabs { flex-wrap: wrap; }

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import CanvasThumbnail from './CanvasThumbnail';
 import type { Node } from "@xyflow/react";
 import {
   X,
@@ -226,8 +227,10 @@ export default function CanvasNodeSidebar(props: Props) {
                   : props.onFocus(image.id)
               }
             >
-              <img
+              <CanvasThumbnail
                 src={image.data.url}
+                sourceWidth={image.data.width}
+                sourceHeight={image.data.height}
                 alt=""
                 loading="lazy"
                 decoding="async"
@@ -308,7 +311,7 @@ export default function CanvasNodeSidebar(props: Props) {
             {picture && (
               <div className="cns-summary">
                 {node.data.url ? (
-                  <img src={node.data.url} alt={node.data.label} />
+                  <CanvasThumbnail src={node.data.url} sourceWidth={node.data.width} sourceHeight={node.data.height} alt={node.data.label} />
                 ) : (
                   <Image size={28} />
                 )}

@@ -52,12 +52,17 @@
   color: #0674ed;
 }
 .project-members-menu {
-  position: absolute;
-  top: 32px;
+  position: fixed;
+  inset: auto;
+  top: 0;
   left: 0;
-  width: 290px;
-  max-height: 390px;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(290px, calc(100vw - 16px));
+  max-height: min(390px, calc(100dvh - 16px));
+  visibility: hidden;
   overflow: auto;
+  overscroll-behavior: contain;
   background: #fff;
   border: 1px solid #e4e7ed;
   border-radius: 14px;
@@ -85,6 +90,9 @@
 }
 .project-members-menu label span {
   display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 3px;
 }
 .project-members-menu label strong {
@@ -110,3 +118,4 @@
 .wb-composer-header:empty {
   display: none;
 }
+.project-members-filter { width: calc(100% - 20px); margin: 0 10px 10px; border: 1px solid var(--line, #e0e4ea); background: transparent; color: inherit; border-radius: 7px; padding: 7px; font: inherit; }

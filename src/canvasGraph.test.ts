@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Edge, Node } from "@xyflow/react";
 import type { CanvasNodeData } from "./types";
+import type { CanvasGenerationSettings } from "./canvasGeneration";
 import {
   alignNodes,
   captureSelection,
@@ -49,6 +50,18 @@ describe("canvas graph editing", () => {
     expect(placed[1].position.y).toBeGreaterThan(placed[0].position.y + 134);
     expect(existing.position).toEqual({ x: 400, y: 100 });
     expect(placed.map((output) => output.position.x)).toEqual([400, 400]);
+  });
+  it("reserves unmeasured long text height for existing cards and newly imported batches", () => {
+    const text = { ...node('text'), data: { kind: 'prompt' as const, label: '长文本', prompt: '一行内容\n'.repeat(100) } };
+    const image = { ...node('image', 0, 350), data: { kind: 'image' as const, label: '图片', width: 100, height: 100 } };
+    expect(placeOutputNodes([image], [text])[0].position.y).toBeGreaterThanOrEqual(480 + 48);
+    const existing = { ...image, position: { x: 0, y: 400 } };
+    expect(placeOutputNodes([text], [existing])[0].position.y).toBeGreaterThanOrEqual(400 + 470 + 48);
+    const batch = placeOutputNodes([text, { ...text, id: 'text-2', position: { x: 0, y: 300 } }], []);
+    expect(batch[1].position.y).toBeGreaterThanOrEqual(batch[0].position.y + 480 + 48);
+    expect(text.position).toEqual({ x: 0, y: 0 });
+    // Once the actual card is measured, short text need not reserve a full page.
+    expect(placeOutputNodes([image], [{ ...text, measured: { width: 340, height: 210 } }])[0].position).toEqual(image.position);
   });
   it("places processing results below a function with a downstream consumer", () => {
     const source = {
@@ -121,6 +134,30 @@ describe("canvas graph editing", () => {
     expect(copy.parentId).toBeUndefined();
     expect(copy.hidden).toBe(false);
     expect(copy.position).toEqual({ x: 170, y: 280 });
+  });
+  it("remaps copied replay inputs and masks while preserving asset identities and external history", () => {
+    const source = node('source'), op = node('op'), result = node('result');
+    op.data.selectionMaskSourceId = source.id;
+    op.data.selectionMask = 'data:mask';
+    op.data.params = { sourceAssetId: source.id, targetAssetId: 'asset-outside', intensity: 80 };
+    const settings: CanvasGenerationSettings = {
+      operation: 'repair', count: 1, params: { sourceAssetId: source.id },
+      references: [{ nodeId: source.id, assetId: 'source-asset', role: 'source' }, { nodeId: 'external', assetId: 'external-asset', role: 'reference' }],
+      visualInputs: { selectionMaskSourceId: source.id, selectionMask: 'data:mask' },
+    };
+    result.data.generationSettings = settings;
+    const pasted = pasteFragment({ nodes: [source, op, result], edges: [edge('source', 'op'), edge('op', 'result')] }, undefined, ids());
+    const copySource = pasted.nodes[0], copyOp = pasted.nodes[1], copySettings = pasted.nodes[2].data.generationSettings as CanvasGenerationSettings;
+    expect(copyOp.data.selectionMaskSourceId).toBe(copySource.id);
+    expect(copyOp.data.selectionMask).toBe('data:mask');
+    expect(copyOp.data.params).toEqual({ sourceAssetId: copySource.id, targetAssetId: 'asset-outside', intensity: 80 });
+    expect(copySettings.references).toEqual([{ nodeId: copySource.id, assetId: 'source-asset', role: 'source' }, { nodeId: 'external', assetId: 'external-asset', role: 'reference' }]);
+    expect(copySettings.visualInputs).toEqual({ selectionMaskSourceId: copySource.id, selectionMask: 'data:mask' });
+    expect(copySettings.params.sourceAssetId).toBe(copySource.id);
+    expect(settings.references?.[0].nodeId).toBe(source.id);
+    expect(op.data.selectionMaskSourceId).toBe(source.id);
+    // A copied task without its mask source must still reject replacing that source.
+    expect(pasteFragment({ nodes: [op], edges: [] }, undefined, ids()).nodes[0].data.selectionMaskSourceId).toBe(source.id);
   });
   it("lays out dependencies left to right and keeps group contents stable", () => {
     const a = node("a", 500, 40),

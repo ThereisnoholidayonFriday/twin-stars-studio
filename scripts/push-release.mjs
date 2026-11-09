@@ -13,7 +13,7 @@ if (git('status', '--porcelain'))
 if (!/^(https:\/\/github\.com\/|git@github\.com:)ThereisnoholidayonFriday\/twin-stars-studio(?:\.git)?$/.test(git('remote', 'get-url', '--push', 'origin')))
   throw new Error('origin 必须指向 Twin Stars Studio 源码仓库。');
 const response = await fetch(`https://api.github.com/repos/${releaseRepository}/releases/latest`, {
-  headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(30000),
+  headers: { Accept: 'application/vnd.github+json', ...(process.env.GH_TOKEN ? { Authorization: `Bearer ${process.env.GH_TOKEN}` } : {}) }, signal: AbortSignal.timeout(30000),
 });
 if (response.ok) assertNewerVersion(version, (await response.json()).tag_name);
 else if (response.status !== 404) throw new Error(`检查线上版本失败：HTTP ${response.status}`);

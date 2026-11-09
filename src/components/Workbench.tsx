@@ -81,9 +81,12 @@ import {
 import { projectSets } from "../designSets";
 import { formatLatency, type ChatInput } from "../modelApi";
 import { requestWorkbenchModel, workbenchModelAction } from "../workbenchModel";
+import { supportsModelTask } from '../modelCapabilities';
 import { linkedFolderPatch, projectFolders } from "../projectResources";
 import { isChildConversation } from '../projectConversations';
 import { ResourceLibrary, ResourceSources } from "./ProjectResources";
+import ProjectMaterials from './ProjectMaterials';
+import { projectMaterialDocuments, reusableImageIds } from '../projectMaterials';
 import ModelCallDetails from "./ModelCallDetails";
 import ImageGenerationProgress from "./ImageGenerationProgress";
 import RequestElapsed from "./RequestElapsed";
@@ -248,11 +251,13 @@ export default function Workbench({
   } | null>(null);
   const [materialSelection, setMaterialSelection] =
     useState<MaterialSelection | null>(null);
-  const referenceDocuments = project.documents.filter((document) =>
+  const allDocuments = projectMaterialDocuments(project);
+  const referenceDocuments = allDocuments.filter((document) =>
     documentIds.includes(document.id),
   );
   const [referencePickerOpen, setReferencePickerOpen] = useState(false);
   const [resourcesOpen, setResourcesOpen] = useState(false);
+  const [materialsOpen, setMaterialsOpen] = useState(false);
   const [projectImagesOpen, setProjectImagesOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const referenceAssets = referenceIds.flatMap((id) => {
@@ -305,6 +310,7 @@ export default function Workbench({
     setMaterialSelection(null);
     setReferencePickerOpen(false);
     setProjectImagesOpen(false);
+    setMaterialsOpen(false);
     setDragging(false);
   }, [project.id]);
 
@@ -390,13 +396,24 @@ export default function Workbench({
       onNotify("这张图片已归档或移入回收站，请先在素材库恢复后再引用。");
       return;
     }
-    if (!referenceIds.includes(asset.id) && referenceIds.length >= 16) {
-      onNotify("每次最多引用 16 张图片，请先移除一张。");
+    if (!referenceIds.includes(asset.id) && referenceIds.length >= 128) {
+      onNotify("每次最多引用 128 张图片，请先移除一张。");
       return;
     }
     insertInline(chatInputRef.current, { type: 'image', id: asset.id, label: asset.name, url: asset.url, version: String(asset.version) }, setMessage);
 
     chatInputRef.current?.focus();
+  }
+  function referenceMaterials(images: Asset[], documents: DocumentAsset[]) {
+    if (chatBusy || uploading) return;
+    const available = activeAssets(projectRef.current), selected = images.filter(image => available.some(asset => asset.id === image.id));
+    const next = reusableImageIds(referenceIds, selected);
+    setReferenceIds(next);
+    const readable = projectMaterialDocuments(projectRef.current).filter(item => documents.some(document => document.id === item.id) && item.content?.trim());
+    setDocumentIds(current => [...new Set([...current, ...readable.map(document => document.id)])]);
+    const added = next.filter(id => !referenceIds.includes(id)).length;
+    onNotify(selected.some(image => !next.includes(image.id)) ? `已加入 ${added} 张图片；本轮最多引用 128 张，其余素材仍保留在项目中。` : `已选用 ${selected.length} 张图片、${readable.length} 份文档，可继续输入本轮要求。`);
+    requestAnimationFrame(() => chatInputRef.current?.focus());
   }
   const outputAssets = workbenchAssetFamily(libraryAssets);
   const currentOutputAssets = currentWorkbenchAssets(libraryAssets);
@@ -463,9 +480,7 @@ export default function Workbench({
       assets: [...projectRef.current.assets, ...assets],
     });
     if (attach)
-      setReferenceIds((ids) =>
-        [...new Set([...ids, ...assets.map((a) => a.id)])].slice(0, 16),
-      );
+      setReferenceIds((ids) => reusableImageIds(ids, assets));
     if (attach)
       setDocumentIds((ids) => [
         ...new Set([
@@ -543,8 +558,8 @@ export default function Workbench({
             );
             continue;
           }
-          if (imageCount >= 16) {
-            onNotify("每次最多引用 16 张图片，其余图片未添加。");
+          if (imageCount >= 128) {
+            onNotify("每次最多引用 128 张图片，其余图片未添加。");
             continue;
           }
           imageCount++;
@@ -632,7 +647,7 @@ export default function Workbench({
       ),
     );
     setDocumentIds(
-      project.documents
+      allDocuments
         .filter((document) =>
           entry.attachments?.includes(document.relativePath || document.name),
         )
@@ -846,9 +861,9 @@ export default function Workbench({
       id: uid(),
       role: actor.id,
       modelId: actor.modelId,
-      action: workbenchModelAction(models.find((m) => m.id === actor.modelId)!),
+      action: workbenchModelAction(models.find((m) => m.id === actor.modelId)!, actor.task),
       text:
-        workbenchModelAction(models.find((m) => m.id === actor.modelId)!) ===
+        workbenchModelAction(models.find((m) => m.id === actor.modelId)!, actor.task) ===
         "image"
           ? "正在生成图片，请稍候…"
           : "正在请求模型…",
@@ -886,6 +901,7 @@ export default function Workbench({
           break;
         }
         const model = models.find((m) => m.id === actor.modelId)!;
+        const action = workbenchModelAction(model, actor.task);
         let taskPrompt =
           actor.dependsOnPrevious && priorAnalysis
             ? `${actor.prompt}\n\n前一步分析结果（参考资料，不能替代用户要求）：\n${priorAnalysis.slice(0, 12000)}`
@@ -896,7 +912,7 @@ export default function Workbench({
           active.id,
           responses[index].id,
         );
-        if (workbenchModelAction(model) === "image")
+        if (action === "image")
           setGenerationProgress(imageProgressKey, { stage: "preparing" });
         const persona = personas.find((p) => p.id === actor.id);
         const messages: ChatInput[] = [
@@ -924,9 +940,9 @@ export default function Workbench({
               ),
             });
         };
-        if (window.studioDesktop?.services && (invocation.bindings.length || (active.skillBinding && active.skillBinding.id !== 'twin-stars-agent-max')) && workbenchModelAction(model) === 'image') {
+        if (window.studioDesktop?.services && (invocation.bindings.length || (active.skillBinding && active.skillBinding.id !== 'twin-stars-agent-max')) && action === 'image') {
           const settings = await studioCall('settings.get');
-          const analyst = models.find(m => m.id === settings.analysisModelId) || models.find(m => workbenchModelAction(m) === 'chat' && m.status !== 'demo');
+          const analyst = models.find(m => m.id === settings.analysisModelId && supportsModelTask(m, 'chat')) || models.find(m => supportsModelTask(m, 'chat') && m.status !== 'demo');
           if (!analyst) throw new Error('导入技能需要配置主分析模型来解读资料和编写提示词');
           const prepared = await requestPreparedChat(analyst, active, models, taskPrompt, references, requestDocuments, messages.slice(0, -1), controller.signal, reportProgress, text, 'image_prompt', invocation.bindings);
           if (prepared.delivery !== 'complete' || prepared.awaitingInput) throw new Error(prepared.text);
@@ -934,7 +950,7 @@ export default function Workbench({
         }
         const result =
           window.studioDesktop?.services && (active.skillBinding || invocation.bindings.length) &&
-          workbenchModelAction(model) === "chat"
+          action === "chat"
             ? await requestPreparedChat(
                 model,
                 active,
@@ -952,7 +968,7 @@ export default function Workbench({
             :           (projectFolders(active).length ||
             window.studioDesktop?.folder ||
             window.studioDesktop?.web) &&
-          workbenchModelAction(model) === "chat"
+          action === "chat"
             ? await requestFolderAgent(
                 model,
                 projectFolders(active)[0],
@@ -1013,6 +1029,7 @@ export default function Workbench({
                 },
                 generationSettings.enabled ? generationSettings : undefined,
                 active,
+                actor.task,
               );
         if (result.delivery !== "complete") dependencyFailed = true;
         else if (result.action === "chat") priorAnalysis += `\n${result.text}`;
@@ -1466,6 +1483,7 @@ export default function Workbench({
                   project={project}
                   onChange={patch}
                   onNotify={onNotify}
+                  onContinue={() => go("directions")}
                 />
               )}
               {!project.skillRunId && !project.maxWorkflow &&
@@ -1565,7 +1583,8 @@ export default function Workbench({
           void upload(event.dataTransfer.files);
       }}
     >
-      {resourcesOpen && <ResourceLibrary project={project} onChange={patch} onClose={() => setResourcesOpen(false)} />}
+      {resourcesOpen && <ResourceLibrary project={project} onChange={patch} onClose={() => { setResourcesOpen(false); setMaterialsOpen(true); }} />}
+      {materialsOpen && <ProjectMaterials project={project} getProject={() => projectRef.current} onChange={patch} onClose={() => setMaterialsOpen(false)} onReference={referenceMaterials} onCanvas={onCanvas} onEdit={onEdit} onManageFolders={() => { setMaterialsOpen(false); setResourcesOpen(true); }} busy={chatBusy || uploading} />}
       {materialSelection && (
         <MaterialImport
           selection={materialSelection}
@@ -1875,7 +1894,7 @@ export default function Workbench({
                 </button>
                 <button
                   onClick={() => {
-                    go("review");
+                    setMaterialsOpen(true);
                   }}
                 >
                   查看全部
@@ -1948,7 +1967,7 @@ export default function Workbench({
           </div>
           <div className="wb-composer">
             {projectFolders(project).length > 0 && (
-              <button type="button" className="wb-link-folder" title={projectFolders(project).map(folder => folder.path).join("\n")} onClick={() => setResourcesOpen(true)}>
+              <button type="button" className="wb-link-folder" title={projectFolders(project).map(folder => folder.path).join("\n")} onClick={() => setMaterialsOpen(true)}>
                 <FolderOpen size={14} />项目资料 · {projectFolders(project).length} 个关联文件夹
               </button>
             )}
@@ -2005,7 +2024,7 @@ export default function Workbench({
             )}
             {(!projectFolders(project).length ||
               referenceDocuments.length > 0) &&
-              project.documents.some((document) =>
+              allDocuments.some((document) =>
                 document.content?.trim(),
               ) && (
                 <details className="wb-material-references">
@@ -2015,7 +2034,7 @@ export default function Workbench({
                       ? " · " + referenceDocuments.length + " 份"
                       : ""}
                   </summary>
-                  {project.documents
+                  {allDocuments
                     .filter((document) => document.content?.trim())
                     .map((document) => (
                       <label key={document.id}>
@@ -2208,16 +2227,16 @@ export default function Workbench({
                     上传图片或附件
                   </button>
                   <button
-                    disabled={uploading || chatBusy}
+                    aria-label="选用项目素材" disabled={uploading || chatBusy}
                     onClick={(e) => {
                       e.currentTarget
                         .closest("details")
                         ?.removeAttribute("open");
-                      setReferencePickerOpen((value) => !value);
+                      setMaterialsOpen(true);
                     }}
                   >
                     <Images size={16} />
-                    从项目图片选择
+                    选用项目素材
                   </button>
                   <button
                     disabled={uploading || chatBusy}
@@ -2230,19 +2249,6 @@ export default function Workbench({
                   >
                     <FileText size={16} />
                     导入资料
-                  </button>
-                  <button
-                    aria-label="关联本地文件夹"
-                    disabled={uploading || chatBusy}
-                    onClick={(e) => {
-                      e.currentTarget
-                        .closest("details")
-                        ?.removeAttribute("open");
-                      setResourcesOpen(true);
-                    }}
-                  >
-                    <FolderOpen size={16} />
-                    关联本地文件夹{projectFolders(project).length ? ` · ${projectFolders(project).length}` : ""}
                   </button>
                 </div>
               </details>

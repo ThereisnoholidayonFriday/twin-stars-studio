@@ -1,4 +1,5 @@
 /** Preview dimensions only; original image bytes are never modified. */
+export type ThumbnailSourceSize = { width: number; height: number };
 export function thumbnailDimensions(width: number, height: number, maxEdge = 1280) {
   if (![width, height, maxEdge].every(value => Number.isFinite(value) && value > 0))
     throw new Error('Invalid image dimensions');
@@ -45,25 +46,51 @@ export function imageDataUrlToBlob(source: string): Blob {
 
 /** Returns a display-only object URL, or the original URL for an already small
  * image. The caller owns a returned object URL that differs from the source. */
-export async function createImageThumbnail(source: string): Promise<string> {
+export async function createImageThumbnail(source: string, sourceSize?: ThumbnailSourceSize, sourceBlob?: Blob): Promise<string> {
   let temporaryUrl: string | undefined;
   let bitmap: ImageBitmap | undefined;
-  const image = new Image();
-  image.decoding = 'async';
+  let image: HTMLImageElement | undefined;
   try {
-    if (source.startsWith('data:')) {
-      temporaryUrl = URL.createObjectURL(imageDataUrlToBlob(source));
-    } else if (!source.startsWith('blob:')) {
+    let size: ThumbnailSourceSize | undefined;
+    if (sourceSize && [sourceSize.width, sourceSize.height].every(value => Number.isFinite(value) && value > 0)) {
+      size = thumbnailDimensions(sourceSize.width, sourceSize.height);
+      if (size.width === sourceSize.width && size.height === sourceSize.height) return source;
+    }
+    let blob = sourceBlob;
+    if (!blob && source.startsWith('data:')) {
+      blob = imageDataUrlToBlob(source);
+    } else if (!blob && !source.startsWith('blob:')) {
       const response = await fetch(source, { signal: AbortSignal.timeout(30000) });
       if (!response.ok) throw new Error('Image preview unavailable');
-      temporaryUrl = URL.createObjectURL(await response.blob());
+      blob = await response.blob();
     }
-    // blob: URLs are decoded by the image element under img-src, never fetch.
-    image.src = temporaryUrl || source;
-    await image.decode();
-    const size = thumbnailDimensions(image.naturalWidth, image.naturalHeight);
-    if (size.width === image.naturalWidth && size.height === image.naturalHeight) return source;
-    bitmap = await createImageBitmap(image, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'high' });
+    if (size) {
+      // The importer already read these dimensions. Decode compressed bytes
+      // directly into a bounded bitmap instead of creating another full-size
+      // HTML image and retaining both decoded copies through preview encoding.
+      if (blob) {
+        try {
+          bitmap = await createImageBitmap(blob, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'high' });
+        } catch {
+          // Some image formats are supported by <img> but not ImageBitmap.
+        }
+      }
+    }
+    if (!bitmap) {
+      image = new Image();
+      image.decoding = 'async';
+      if (blob) temporaryUrl = URL.createObjectURL(blob);
+      // blob: URLs are decoded under img-src, never fetched (desktop CSP).
+      image.src = temporaryUrl || source;
+      await image.decode();
+      size = thumbnailDimensions(image.naturalWidth, image.naturalHeight);
+      if (size.width === image.naturalWidth && size.height === image.naturalHeight) return source;
+      bitmap = await createImageBitmap(image, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'high' });
+      // The resized bitmap owns its pixels, so release the original before encoding.
+      image.removeAttribute('src');
+      image = undefined;
+    }
+    if (!size) throw new Error('Image preview size unavailable');
     const canvas = new OffscreenCanvas(size.width, size.height);
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Image preview canvas unavailable');
@@ -71,7 +98,7 @@ export async function createImageThumbnail(source: string): Promise<string> {
     return URL.createObjectURL(await canvas.convertToBlob({ type: 'image/webp', quality: 0.9 }));
   } finally {
     bitmap?.close();
-    image.removeAttribute('src');
+    image?.removeAttribute('src');
     if (temporaryUrl) URL.revokeObjectURL(temporaryUrl);
   }
 }

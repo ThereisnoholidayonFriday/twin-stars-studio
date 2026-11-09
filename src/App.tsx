@@ -1,4 +1,5 @@
 import { ensureBrandLibrary } from './brandLibrary';
+import { flushSync } from 'react-dom';
 import { activeConversationId, rootConversationId, conversationProject, patchConversation, addConversation } from './projectConversations';
 import { ProjectConversationContext } from './components/ProjectConversations';
 import { mergeSharedPatch } from './projectSharedPatch';
@@ -197,6 +198,12 @@ function Studio() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const flushWorkspace = useCallback(() => {
+    // Dragging stays local for smooth rendering, but explicit saves must include it.
+    flushSync(() => window.dispatchEvent(new Event("studio:flush-canvas-edits")));
+    const current = stateRef.current;
+    return current ? saveWorkspace(current) : Promise.reject(new Error("项目尚未加载"));
+  }, []);
   const navigationHistory = useRef<Array<{ view: View; projectId: string; mode: ProjectMode }>>([]);
   const previousLocation = useRef<{ view: View; projectId: string; mode: ProjectMode } | null>(null);
   const returning = useRef(false);
@@ -233,11 +240,7 @@ function Studio() {
           reject: (reason: unknown) => void;
         }>
       ).detail;
-      if (!stateRef.current) {
-        reject(new Error("项目尚未加载"));
-        return;
-      }
-      void saveWorkspace(stateRef.current).then(resolve, reject);
+      void flushWorkspace().then(resolve, reject);
     };
     const openUpdates = () => {
       setUpdatesRequest((value) => value + 1);
@@ -251,7 +254,7 @@ function Studio() {
       window.removeEventListener("studio:flush-workspace", flush);
       window.removeEventListener("studio:open-updates", openUpdates);
     };
-  }, []);
+  }, [flushWorkspace]);
   const notify = useCallback((text: string) => {
     setToast(text);
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -408,10 +411,9 @@ function Studio() {
       if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (stateRef.current)
-          saveWorkspace(stateRef.current)
-            .then(() => notify("项目已保存到本机"))
-            .catch(() => notify("保存失败，请导出备份"));
+        flushWorkspace()
+          .then(() => notify("项目已保存到本机"))
+          .catch(() => notify("保存失败，请导出备份"));
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
@@ -428,7 +430,7 @@ function Studio() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [notify]);
+  }, [notify, flushWorkspace]);
   if (!state)
     return (
       <div className="boot">

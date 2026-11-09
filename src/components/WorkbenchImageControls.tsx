@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ImagePlus, X } from "lucide-react";
+import { ChevronDown, ImagePlus, MessageCircle, X } from "lucide-react";
 import {
   imageRatios,
   type WorkbenchImageSettings,
@@ -42,22 +42,23 @@ export default function WorkbenchImageControls({
   }, [disabled, value.enabled]);
   return (
     <div className="wb-image-controls" ref={root}>
+      <div className="wb-task-selector" role="group" aria-label="本次任务">
+      <button type="button" className="wb-image-toggle" aria-pressed={!value.enabled} disabled={disabled} onClick={() => { onChange({ ...value, enabled: false }); setOpen(false); }}><MessageCircle size={16} /><span>对话</span></button>
       <button
         type="button"
         className="wb-image-toggle"
-        role="switch"
         aria-label="生成图片"
-        aria-checked={value.enabled}
+        aria-pressed={value.enabled}
         disabled={disabled}
         onClick={() => {
-          onChange({ ...value, enabled: !value.enabled });
-          setOpen(!value.enabled);
+          onChange({ ...value, enabled: true });
+          setOpen(true);
         }}
       >
         <ImagePlus size={16} />
         <span>生成图片</span>
-        <span className="wb-image-switch" aria-hidden="true" />
       </button>
+      </div>
       {value.enabled && (
         <button
           ref={summary}

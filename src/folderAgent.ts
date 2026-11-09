@@ -1,4 +1,5 @@
-import { modelRequest, modelIsImage, type ChatInput } from "./modelApi";
+import { modelRequest, type ChatInput } from "./modelApi";
+import { supportsModelTask } from './modelCapabilities';
 import type { Asset, DocumentAsset, ModelConfig } from "./types";
 import { prepareModelImages } from "./modelReferences";
 import { materialContext } from "./materialContext";
@@ -225,7 +226,7 @@ export async function requestFolderAgent(
     folderMemory: memory,
   });
   try {
-    if (modelIsImage(model))
+    if (!supportsModelTask(model, 'chat'))
       throw new Error("读取文件夹需要文本/看图模型，请切换当前模型。");
     const bridge = window.studioDesktop?.folder;
     if (folders.length && !bridge)

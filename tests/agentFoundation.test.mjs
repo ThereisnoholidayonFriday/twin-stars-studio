@@ -97,7 +97,7 @@ async function harness({ job = {}, attempts = [], snapshotGate } = {}) {
       } else if (action !== 'bind-bundle') throw new Error('Unexpected command: ' + action);
     },
   };
-  const config = { id: 'model', modelId: 'fixture', baseUrl: 'https://example.invalid', capabilities: ['vision', 'edit', 'image'] };
+  const config = { id: 'model', modelId: 'fixture', baseUrl: 'https://example.invalid', capabilities: ['text', 'vision', 'edit', 'image'] };
   let imageCalls = 0, queryCalls = 0;
   const models = { call: async (_m, action) => { if (action === 'image') imageCalls++; return { ok: true }; }, query: async () => { queryCalls++; return { status: 'failed', taskId: 'paid-1', raw: { fixture: true } }; } };
   const initial = { id: 'r', projectId: 'p', status: 'running', createdAt: '2026-11-06', input: {}, settings: { generation_route: 'model_api', imageModelId: 'model' }, models: [config], evidence: 'retained evidence', ...job };

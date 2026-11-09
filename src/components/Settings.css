@@ -2080,3 +2080,7 @@
   font-size: 11px;
   color: var(--settings-muted, #777);
 }
+.settings-capability-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 24px; }
+.settings-capability-filters button { border: 1px solid var(--settings-line, #e0e4ea); border-radius: 8px; padding: 8px 11px; background: white; color: #69717d; font-size: 12px; }
+.settings-capability-filters button[aria-pressed="true"] { color: #0066cc; border-color: #b8d8ff; background: #eff6ff; }
+.settings-chips .settings-chip { display: inline-flex; gap: 6px; align-items: center; }

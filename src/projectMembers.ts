@@ -1,5 +1,5 @@
 import type { ModelConfig, Project } from "./types";
-import { modelIsImage } from "./modelApi";
+import { supportsModelTask, type ModelTask } from "./modelCapabilities";
 
 /** Explicit membership wins, including an empty list. Legacy projects retain only saved choices. */
 export function projectMemberIds(
@@ -28,18 +28,16 @@ export function projectMemberModels(
     models.filter((m) => m.id === id),
   );
 }
-export type MemberTask = "chat" | "vision" | "generate" | "edit";
+export type MemberTask = ModelTask;
 export function memberTaskIssue(model: ModelConfig, task: MemberTask): string {
   if (model.status === "demo" || !model.baseUrl.trim() || !model.modelId.trim())
     return "成员尚未配置接口地址和模型 ID";
-  if (task === "generate" || task === "edit") {
-    if (!modelIsImage(model)) return "需要图片生成成员";
-    if (task === "edit" && !model.capabilities.includes("edit"))
-      return "需要支持参考图编辑的成员";
-  } else {
-    if (modelIsImage(model)) return "需要文本对话成员";
-    if (task === "vision" && !model.capabilities.includes("vision"))
-      return "需要支持看图的对话成员";
-  }
+  if (!supportsModelTask(model, task)) return {
+    chat: "需要支持文本对话的成员",
+    vision: "需要支持看图的成员",
+    generate: "需要支持图片生成的成员",
+    edit: "需要支持参考图编辑的成员",
+    mask: "需要支持蒙版编辑的成员",
+  }[task];
   return "";
 }

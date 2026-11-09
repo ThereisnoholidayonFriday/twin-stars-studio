@@ -65,6 +65,43 @@ describe('local image data URLs', () => {
 });
 
 describe('desktop-compatible thumbnail generation', () => {
+  it('uses uploaded bytes directly instead of decoding a second base64 copy', async () => {
+    const env = browserImages(6000, 4000);
+    const file = new Blob(['uploaded'], { type: 'image/jpeg' });
+    // Invalid base64 deliberately verifies that the supplied File is used.
+    expect(await createImageThumbnail('data:image/jpeg;base64,not-base64!', { width: 6000, height: 4000 }, file)).toBe('blob:preview-1');
+    expect(env.fetcher).not.toHaveBeenCalled();
+    expect(env.images).toHaveLength(0);
+    expect(env.createBitmap).toHaveBeenCalledWith(file, { resizeWidth: 1280, resizeHeight: 853, resizeQuality: 'high' });
+  });
+  it('decodes known imported dimensions directly to a bounded bitmap without a full-size HTML image', async () => {
+    const env = browserImages(4096, 3072);
+    expect(await createImageThumbnail('data:image/png;base64,AA==', { width: 4096, height: 3072 })).toBe('blob:preview-1');
+    expect(env.images).toHaveLength(0);
+    expect(env.decode).not.toHaveBeenCalled();
+    expect(env.createBitmap).toHaveBeenCalledWith(expect.any(Blob), { resizeWidth: 1280, resizeHeight: 960, resizeQuality: 'high' });
+    expect(env.canvases).toMatchObject([{ width: 1280, height: 960 }]);
+    expect(env.close).toHaveBeenCalledOnce();
+    expect(env.createUrl).toHaveBeenCalledOnce();
+  });
+
+  it('falls back to HTML decoding when a format rejects direct bitmap decoding', async () => {
+    const env = browserImages(4096, 3072);
+    env.createBitmap.mockRejectedValueOnce(new Error('Unsupported bitmap source'));
+    await expect(createImageThumbnail('data:image/png;base64,AA==', { width: 4096, height: 3072 })).resolves.toBe('blob:preview-2');
+    expect(env.decode).toHaveBeenCalledOnce();
+    expect(env.createBitmap).toHaveBeenCalledTimes(2);
+    expect(env.close).toHaveBeenCalledOnce();
+  });
+
+  it('reuses a known small image without decoding or reading the bytes again', async () => {
+    const env = browserImages(80, 120);
+    expect(await createImageThumbnail('/small.png', { width: 80, height: 120 })).toBe('/small.png');
+    expect(env.fetcher).not.toHaveBeenCalled();
+    expect(env.decode).not.toHaveBeenCalled();
+    expect(env.createBitmap).not.toHaveBeenCalled();
+  });
+
   it('generates a bounded preview for an embedded long image without data: fetch', async () => {
     const env = browserImages(1200, 24000);
     const source = 'data:image/png;base64,AAH/gA==';

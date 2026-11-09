@@ -26,6 +26,27 @@ it('uses scoped callbacks, rejects unknown methods, and rejects in-flight RPC wh
   a.close(); await result; b.close(); gate.resolve();
 });
 
+it.each(['direct', 'callback'])('preserves model failure and continuation metadata through %s RPC without extra error properties', async route => {
+  const metadata = { code: 'MODEL_READ_FAILED', taskId: 'task-1', httpStatus: 524, status: 524, category: 'provider_timeout', errorCategory: 'provider_timeout', outputTruncated: true, partialText: 'saved segment', parts: 2, providerResult: { ok: false, httpStatus: 524, errorCategory: 'provider_timeout' } };
+  const failure = Object.assign(new Error('gateway timeout'), metadata, { config: { apiKey: 'synthetic-private-value' }, headers: { Authorization: 'synthetic-private-value' }, request: 'synthetic-private-value' });
+  const fail = () => { throw failure; };
+  const messages = []; let a, b;
+  const deliver = (target, message) => {
+    const serialized = JSON.parse(JSON.stringify(message)); messages.push(serialized);
+    queueMicrotask(() => target.receive(serialized));
+  };
+  a = createAgentRpc(message => deliver(b, message));
+  b = createAgentRpc(message => deliver(a, message), { fail, observe: callback => callback() });
+  try {
+    const request = route === 'direct' ? a.call('fail') : a.call('observe', [fail]);
+    await expect(request).rejects.toMatchObject({ message: 'gateway timeout', ...metadata });
+    const replies = messages.filter(message => message.error);
+    expect(replies).toHaveLength(route === 'direct' ? 1 : 2);
+    expect(JSON.stringify(replies)).not.toContain('synthetic-private-value');
+    expect(replies.every(message => !Object.hasOwn(message.error, 'stack'))).toBe(true);
+  } finally { a.close(); b.close(); }
+});
+
 it('starts a real child, replaces it only after exit, and preserves the isolated profile', async () => {
   const profile = await temporary(), children = [];
   const runner = createAgentProcess({ profile, spawn: () => { const child = fork(path.resolve('desktop/agent-worker.cjs'), [], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] }); children.push(child); return child; } });

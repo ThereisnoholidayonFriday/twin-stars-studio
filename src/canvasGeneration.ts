@@ -14,6 +14,13 @@ export type CanvasGenerationSettings = {
   visualInputs?: { angle?: AngleSettings; selectionMask?: string; selectionMaskSourceId?: string };
 };
 
+/** Count is per target, matching requestCanvasModel; a valid batch can exceed four images. */
+export function plannedCanvasImageCount(operation: OperationId, count: number, references: readonly { role?: string }[] = []) {
+  if (!Number.isInteger(count) || count < 1 || count > 4) return 0;
+  const targetRole = operation === 'migrate' ? 'target' : operation === 'replicate' ? 'reference' : undefined;
+  return count * (targetRole ? Math.max(1, references.filter(reference => reference.role === targetRole).length) : 1);
+}
+
 /** An empty object deliberately records that a run had no mask or angle input. */
 export function snapshotCanvasVisualInputs(data: CanvasNodeData): NonNullable<CanvasGenerationSettings['visualInputs']> {
   return {

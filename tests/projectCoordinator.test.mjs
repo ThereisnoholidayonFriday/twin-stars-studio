@@ -16,6 +16,12 @@ it('does not silently replace missing explicit members or run without reference-
   expect(() => assignCoordinator(project, [analyst, vision, { ...image, capabilities: ['image'] }])).toThrow('图片生成与修正');
   expect(() => assignCoordinator({ participantModelIds: [] }, [analyst, vision, image])).toThrow('推理与策划');
 });
+it('can assign every role to a declared multi-capability model without category exclusions', () => {
+  const multi = { ...image, capabilities: ['text', 'vision', 'image', 'edit', 'mask'] };
+  const result = assignCoordinator({ participantModelIds: ['i'] }, [multi]);
+  expect(result.settings).toEqual({ analysisModelId: 'i', visionModelId: 'i', imageModelId: 'i', reviewModelId: 'i' });
+  expect(() => assignCoordinator({ participantModelIds: ['a', 'i'] }, [{ ...analyst, capabilities: [] }, image])).toThrow('推理与策划');
+});
 it('reports only independent reviews of current image hashes as passing', () => {
   const job = { prompt: 'goal', models: [vision], settings: { visionModelId: 'v' }, input: {}, evidenceImages: [] };
   const snapshot = { controls: {}, state: { approvals: { production: { asset_ids: ['a'] } }, attempts: [{ attempt_id: 'new', image: { sha256: 'new' }, producer_id: 'creator' }], selected_candidates: { a: 'new' }, reviews: { a: { passed: true, reviewer_id: 'reviewer', attempt_id: 'new', image: { sha256: 'old' } } } } };

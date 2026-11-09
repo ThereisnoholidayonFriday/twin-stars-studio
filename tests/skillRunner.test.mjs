@@ -10,6 +10,22 @@ import { fixture, promptFixture, template } from './maxFixture.mjs';
 import { createDeliveryPackage } from '../desktop/delivery-package.cjs';
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-runner-'));
 afterAll(() => fs.rm(profile, { recursive: true, force: true }));
+it.each(['unparsed', 'scan-failure'])('keeps intake blocked before summary when materials have %s gaps', async kind => {
+  const controller = createMaxController(profile), runId = 'intake-gap-' + kind;
+  let modelCalls = 0;
+  const runner = createSkillRunner({ profile, controller, registry: { content: async () => ({}) }, models: { text: async () => { modelCalls++; return 'unexpected'; }, summarize: async () => { modelCalls++; return 'unexpected'; } }, materials: {
+    analyze: async () => ({ notes: [], coverage: kind === 'unparsed' ? [{ file: '图需.xlsx', total: 0, analyzed: 0, readError: true, warnings: ['读取失败'] }] : [], warnings: kind === 'scan-failure' ? ['图需.xlsx：ENOENT'] : [] }),
+    status: async () => ({ files: [] }),
+  } });
+  await runner.start({ coordinator: true, project: { id: runId, skillRunId: runId, assets: [], linkedFolders: [{ id: 'source', name: '产品资料' }] }, models: [], settings: {}, prompt: '读取项目资料' });
+  await runner.whenIdle(runId);
+  const state = await runner.get(runId);
+  expect(state.status).toBe('blocked');
+  expect(state.error).toContain('补读未完成资料');
+  expect(state.coverage[0].readError).toBe(true);
+  expect(state.evidence).toBeFalsy();
+  expect(modelCalls).toBe(0);
+});
 it('automatically advances the real control plane only after current UI confirmations, then independently reviews and exports', async () => {
   const controller = createMaxController(profile), runId = 'runner';
   const { controls, choices, png } = await fixture(controller, runId);
@@ -40,12 +56,17 @@ it('automatically advances the real control plane only after current UI confirma
         const source = roles.some(role => ['prompt_source', 'revision_ledger', 'prompt_package'].includes(role)) ? await promptFixture((await controller.effective(runId)).controls) : controls;
         if (roles[0] === 'product_master') {
           productPages++;
+          const records = JSON.parse(prompt.split('本包来源记录JSON:')[1].split('\n来源记录结束。')[0]);
+          const task = records.find(row => row.kind === 'user_request');
           if (prompt.includes('当前页：1；')) {
             const { evidence_views, ...common } = source.product_master;
-            return JSON.stringify({product_master:common,_page:{complete:false,next:'evidence_views'}});
+            const requirements = structuredClone(source.requirements);
+            requirements.requirements[0].text = '制作两张测试图';
+            requirements.requirements[0].source = { path: prompt.match(/source.path 写 (inputs\/evidence\/[^，]+)，/)[1], locator: task.id, quote: '制作两张测试图' };
+            return JSON.stringify({ product_master: common, requirements, copy_master: source.copy_master, _page: { complete: false, next: 'evidence_views' } });
           }
           expect((await controller.snapshot(runId)).controls.product_master).toBeUndefined();
-          return JSON.stringify({product_master:{evidence_views:source.product_master.evidence_views},_page:{complete:true,next:''}});
+          return JSON.stringify({ product_master: { evidence_views: source.product_master.evidence_views }, _page: { complete: true, next: '' }, _coverage: records.map(row => ({ source_id: row.id, record_ids: row.id === task.id ? ['R1'] : [], reason: row.id === task.id ? 'Recorded request' : 'Product reference observation only' })) });
         }
         return JSON.stringify(Object.fromEntries(roles.map(role => [role, source[role]])));
       }

@@ -195,7 +195,7 @@ it("sends actual selected reference images and never executes malformed replies"
   );
   vi.stubGlobal("fetch", fetcher);
   await requestCanvasAssistant(
-    model,
+    { ...model, category: "image", capabilities: ["text", "vision", "image", "edit"] },
     snapshot(),
     "看图",
     [],
