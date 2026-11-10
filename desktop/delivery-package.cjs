@@ -106,6 +106,19 @@ function createDeliveryPackage(controller, guard = async () => {}) {
       throw new Error('导出未完成：' + error.message + '。未完成副本保留在 ' + staging);
     }
   }
-  return { summary, inspect, exportTo };
+  async function image(runId, assetId, expectedVersion) {
+    if (!expectedVersion) throw new Error('下载需要当前交付版本');
+    const value = await inspect(runId, expectedVersion);
+    const asset = value.data.assets.find(a => a.asset_id === assetId);
+    if (!asset) throw new Error('图片不在当前交付范围');
+    const file = await verifiedPath(controller.root(runId), asset);
+    const bytes = await fs.readFile(file);
+    if (crypto.createHash('sha256').update(bytes).digest('hex') !== asset.sha256) throw new Error('读取期间图片已改变');
+    await inspect(runId, expectedVersion);
+    const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }[path.extname(file).toLowerCase()];
+    if (!mime) throw new Error('当前交付图片格式不支持单张下载，请导出完整交付包');
+    return { name: path.basename(file), source: `data:${mime};base64,${bytes.toString('base64')}` };
+  }
+  return { summary, inspect, exportTo, image };
 }
 module.exports = { createDeliveryPackage };

@@ -69,6 +69,7 @@ export async function requestWorkbenchModel(
         );
         const images = await prepareModelImages(batch, signal);
         const reply = await modelRequest(model, "chat", {
+          project,
           signal,
           messages: [
             {
@@ -93,6 +94,7 @@ export async function requestWorkbenchModel(
       }
       onProgress?.("图片已分批读取，正在结合文字资料汇总…");
       const reply = await modelRequest(model, "chat", {
+          project,
         signal,
         messages: [
           ...contextMessages.slice(0, -1),
@@ -144,6 +146,7 @@ export async function requestWorkbenchModel(
       if (action === "image")
         onProgress?.(`正在生成第 ${index + 1}/${requestedCount} 张图片…`);
       result = await modelRequest(model, action, {
+          project,
         ...(action === "image" ? { onProgress: onImageProgress } : {}),
         ...(action === "image"
           ? {

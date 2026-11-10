@@ -1,7 +1,8 @@
 const path = require('node:path');
 const { id } = require('./service-storage.cjs');
 const { createAgentRpc } = require('./agent-rpc.cjs');
-const RUN_METHODS = ['start', 'forProject', 'get', 'confirm', 'pause', 'cancel', 'resume', 'retrySave', 'recover', 'image', 'control', 'refreshInputs', 'sourceDelivery', 'events', 'whenIdle', 'shutdown'];
+const TASK_METHODS = ['submit', 'get', 'wait', 'list', 'control', 'recover', 'events', 'detail', 'record'];
+const RUN_METHODS = ['start', 'forProject', 'get', 'confirm', 'pause', 'cancel', 'resume', 'retrySave', 'recover', 'image', 'control', 'refreshInputs', 'sourceDelivery', 'events', 'whenIdle', 'shutdown', ...TASK_METHODS.map(name => 'task' + name[0].toUpperCase() + name.slice(1))];
 const SERVICES = { models: ['call', 'text', 'summarize', 'query'], materials: ['analyze', 'status', 'fragment', 'preflight'], registry: ['content'], web: ['tool'], lovart: ['status', 'generate', 'query'], memory: ['context'], learning: ['capture', 'context', 'assert', 'review', 'delivery'] };
 
 function createAgentProcess(options) {
@@ -19,6 +20,7 @@ function createAgentProcess(options) {
       current = slot;
       const methods = { notify: value => options.notify?.(value) };
       for (const [name, entries] of Object.entries(SERVICES)) for (const method of entries) methods[name + '.' + method] = (...args) => options[name][method](...args);
+      for (const method of ['execute', 'stop', 'controlRun', 'reconcile']) methods['operations.' + method] = (...args) => options.operations[method](...args);
       slot.rpc = createAgentRpc(message => child.postMessage ? child.postMessage(message) : child.send(message), methods);
       child.on('message', message => { if (message?.type === 'heartbeat') slot.heartbeat = Date.now(); else void slot.rpc.receive(message); });
       child.on('error', () => { /* exit is the only authority to replace a process */ });
@@ -52,4 +54,4 @@ function createAgentProcess(options) {
     },
   };
 }
-module.exports = { createAgentProcess, RUN_METHODS, SERVICES };
+module.exports = { createAgentProcess, RUN_METHODS, SERVICES, TASK_METHODS };

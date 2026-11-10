@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Check, Pencil, X } from 'lucide-react';
+import { Pencil, X } from 'lucide-react';
 import type { ModelConfig, Project } from '../types';
 import { studioCall } from '../studioServices';
 import { useProjectSessionVisibility } from '../projectActivity';
-import { optionSteps, optionsPayload, readQuestionDraft, type QuestionDraft } from '../coordinatorQuestions';
-import './CoordinatorQuestions.css';
+import { optionsPayload, readQuestionDraft, questionDirections, directionSampleReady, type QuestionDraft } from '../coordinatorQuestions';
 import { RunImagePreview } from './RunDeliverables';
+import ProjectRevisionEditor from './ProjectRevisionEditor';
+import ProjectOptionsQuestions from './ProjectOptionsQuestions';
+import DirectionDetails from './DirectionDetails';
+import './CoordinatorQuestions.css';
 
 type Props = { project: Project; models: ModelConfig[]; run?: any; onRun?: (run: any) => void; layout?: 'wizard' | 'form'; disabled?: boolean };
 export default function CoordinatorQuestions(props: Props) {
@@ -13,79 +16,66 @@ export default function CoordinatorQuestions(props: Props) {
   useEffect(() => {
     if (props.run || !props.project.skillRunId) return;
     let alive = true, pending = false;
-    const refresh = async () => { if (pending) return; pending = true; try { const next = await studioCall('runs.get', { id: props.project.skillRunId }); if (alive) setCurrent(next); } catch { /* The manager displays connection errors. */ } finally { pending = false; } };
+    const refresh = async () => { if (pending) return; pending = true; try { const next = await studioCall('runs.get', { id: props.project.skillRunId }); if (alive) setCurrent(next); } catch { /* Parent shows connection errors. */ } finally { pending = false; } };
     void refresh(); const timer = setInterval(() => void refresh(), 3000);
     const unsubscribe = window.studioDesktop?.services?.onEvent(event => { if (event.id === props.project.skillRunId) void refresh(); });
     return () => { alive = false; clearInterval(timer); unsubscribe?.(); };
   }, [props.project.skillRunId, !!props.run]);
   const run = props.run || current;
-  if (!run?.waiting || !['options', 'outline', 'direction'].includes(run.waiting.kind) || run.status !== 'waiting') return null;
-  return <QuestionCard key={`${run.id}:${run.waiting.kind}:${run.waiting.version}`} {...props} inline={!props.run} run={run} onRun={value => { setCurrent(value); props.onRun?.(value); }} />;
+  if (!run?.waiting || !['intake', 'options', 'outline', 'direction'].includes(run.waiting.kind) || run.status !== 'waiting') return null;
+  return <QuestionCard key={`${run.id}:${run.waiting.kind}:${run.waiting.version}`} {...props} run={run} onRun={value => { setCurrent(value); props.onRun?.(value); }} />;
 }
-function QuestionCard({ project, models, run, onRun, inline, layout = 'wizard', disabled = false }: Props & { run: any; inline: boolean }) {
+function QuestionCard({ project, models, run, onRun, disabled = false }: Props & { run: any }) {
   const key = `twin-stars:question:${run.id}:${run.waiting.kind}:${run.waiting.version}`;
-  const initialQuery = run.settings?.publicQuery || run.briefDefaults?.public_query || [project.brand, project.platform].filter(Boolean).join(' ');
-  const [draft, setDraft] = useState<QuestionDraft>(() => readQuestionDraft(key, initialQuery));
+  const initialQuery = run.settings?.publicQuery || run.briefDefaults?.public_query || '电商产品视觉设计 构图 字体 排版';
+  const [draft, setDraft] = useState<QuestionDraft>(() => { const value = readQuestionDraft(key, initialQuery); return { ...value, answers: { grade: run.gradeInfo?.document_grades?.[0]?.grade || project.grade, route: run.settings?.generation_route || 'model_api', sample: run.settings?.sample_mode || 'single', mobile: run.settings?.mobile_enabled ? 'on' : 'off', source: run.settings?.source_export?.enabled ? run.settings.source_export.formats.join(',') : 'off', sourceScope: run.settings?.source_export?.asset_ids?.join(',') || '*', ...value.answers } }; });
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [collapsed, setCollapsed] = useState(false), [editing, setEditing] = useState(false);
-  const submitting = useRef(false);
-  const card = useRef<HTMLElement>(null);
+  const [revisionTarget, setRevisionTarget] = useState<{kind:'direction'|'sample';directionId:string}>();
+  const submitting = useRef(false), card = useRef<HTMLElement>(null);
   const visible = useProjectSessionVisibility();
-  useEffect(() => {
-    if (!inline || !visible) return;
-    const frame = requestAnimationFrame(() => card.current?.scrollIntoView({ block: 'nearest' }));
-    return () => cancelAnimationFrame(frame);
-  }, [inline, visible, draft.step, collapsed]);
-  useEffect(() => {
-    const sync = (event: Event) => { if ((event as CustomEvent).detail === key) setDraft(readQuestionDraft(key, initialQuery)); };
-    window.addEventListener('studio:question-draft', sync);
-    return () => window.removeEventListener('studio:question-draft', sync);
-  }, [key]);
-  const update = (next: QuestionDraft) => {
-    setDraft(next);
-    try { localStorage.setItem(key, JSON.stringify(next)); window.dispatchEvent(new CustomEvent('studio:question-draft', { detail: key })); } catch { setError('暂时无法保存回答草稿，请保持当前页面打开。'); }
-  };
-  const kind = run.waiting.kind;
-  const step = optionSteps[draft.step];
-  const answers = draft.answers;
-  const sourceGrade = [...new Set((run.gradeInfo?.document_grades || []).map((g: any) => g.grade))];
-  const recommendedGrade = sourceGrade.length === 1 ? sourceGrade[0] : project.grade;
-  const imageModel = models.find(model => model.id === run.settings.imageModelId)?.name || '项目图像模型';
-  const optionGroups: Record<string, { value: string; title: string; detail: string }[]> = {
-    grade: ['S', 'A', 'B', 'C'].map(grade => ({ value: grade, title: `${grade} 级${grade === recommendedGrade ? sourceGrade.length === 1 ? '（资料建议）' : '（当前项目）' : ''}`, detail: `每张逻辑资产最多 ${({S:4,A:3,B:2,C:2} as Record<string,number>)[grade]} 次尝试，样图、失败与返修共用额度。` })),
-    route: [{value:'model_api',title:'软件生图（推荐）',detail:`使用本项目的 ${imageModel}，制作前核实规格和参考图支持。`},{value:'lovart',title:'Lovart',detail:'需在设置中完成连接；使用 Nano Banana 2.1 / 2K，制作前核实可用规格和额度。'}],
-    sample: [{value:'single',title:'单张代表图（推荐）',detail:'三个方向各制作一张，选定方向后延展整套。'},{value:'integrated_set',title:'整套预览',detail:'三个方向各制作一张整套风格预览；选定后生成独立成品。'}],
-    mobile: [{value:'off',title:'暂不增加（推荐）',detail:'按原图需制作；仍检查实际使用尺寸下的可读性。'},{value:'on',title:'增加移动端范围',detail:'将移动端用途、尺寸和预算纳入方案确认。'}],
-    source: [{value:'off',title:'只交付成图（推荐）',detail:'保留完整提示词和参考；暂不进行源文件后处理。'},{value:'psd',title:'需要 PSD',detail:'选定方向的全部成品；接受当前图片后另行确认后处理。'},{value:'psb',title:'需要 PSB',detail:'适合大型画布；需要真实图层素材与 Photoshop 验证。'},{value:'psd,psb',title:'PSD 和 PSB 都需要',detail:'源文件处理范围和预算会单独确认。'}],
-  };
-  const titles: Record<string,string> = { grade:'本项目采用哪个制作等级？',route:'本项目使用哪个生图路径？',sample:'你想怎样比较三个设计方向？',mobile:'需要增加移动端图片吗？',source:'需要可编辑的源文件吗？',query:'用哪些公开关键词研究产品与视觉方向？',review:'这些选择是否符合你的要求？' };
-  async function send(action: string, payload: any) {
-    if (submitting.current || disabled || run.storage?.state === 'failed' || run.failure?.kind === 'model_unknown') return;
-    submitting.current = true; setBusy(true); setError('');
-    try { const result = await studioCall(action, { id: run.id, ...payload }); onRun?.(result); }
-    catch (cause) { setError((cause as Error).message); }
-    finally { submitting.current = false; setBusy(false); }
+  useEffect(() => { if (!visible) return; const frame = requestAnimationFrame(() => card.current?.scrollIntoView({block:'start'})); return () => cancelAnimationFrame(frame); }, [visible,draft.step,collapsed]);
+  useEffect(() => { const sync = (event: Event) => { if ((event as CustomEvent).detail === key) setDraft(readQuestionDraft(key,initialQuery)); }; window.addEventListener('studio:question-draft',sync); return () => window.removeEventListener('studio:question-draft',sync); },[key]);
+  const update = (next:QuestionDraft) => { setDraft(next); try { localStorage.setItem(key,JSON.stringify(next)); window.dispatchEvent(new CustomEvent('studio:question-draft',{detail:key})); } catch { setError('暂时无法保存回答草稿，请保持页面打开。'); } };
+  async function send(action:string,payload:any,propagate=false) {
+    if (submitting.current || disabled || run.storage?.state === 'failed' || run.failure?.kind === 'model_unknown') return false;
+    submitting.current=true;setBusy(true);setError('');
+    try { const result=await studioCall(action,{id:run.id,...payload});onRun?.(result);return true; }
+    catch(cause){setError((cause as Error).message);if(propagate)throw cause;return false;}
+    finally{submitting.current=false;setBusy(false);}
   }
-  const confirm = (payload: any) => send('runs.confirm', { ...run.waiting, ...payload });
-  const choose = (value: string) => update({ ...draft, answers: { ...answers, [step]: value }, step: Math.min(draft.step + 1, 6) });
-  const samples = (run.assets || []).filter((a: any) => !run.sampleAssetIds?.length || run.sampleAssetIds.includes(a.assetId));
-  const selectedSamples = samples.filter((a: any) => a.directionId === answers.direction);
-  const selectedReady = run.waiting.samplesSkipped || selectedSamples.length > 0 && selectedSamples.every((a: any) => a.selfChecked && project.assets.some(item => item.id === `skill-${a.attemptId}` && item.url));
-  const details = () => window.dispatchEvent(new CustomEvent('studio:coordinator-open', { detail: project.id }));
-  if (collapsed) return <button className="coordinator-question-reopen" onClick={() => setCollapsed(false)}>项目总管有待回答的问题 · 继续选择</button>;
-  return <section ref={card} className="coordinator-question" aria-label="项目总管提问" aria-busy={busy}>
-    <header><div><small>项目总管</small><h3>{kind === 'options' ? layout === 'form' ? '确认项目制作选项' : titles[step] : kind === 'outline' ? '这份三方向大纲和文案可以开始制作吗？' : '你选择哪个方向继续制作？'}</h3></div><nav aria-label="问题导航">{kind === 'options' && layout !== 'form' && <><button aria-label="上一题" disabled={busy || disabled || draft.step === 0} onClick={() => update({...draft,step:draft.step-1})}><ChevronLeft size={16}/></button><span>{draft.step+1} / {optionSteps.length}</span><button aria-label="下一题" disabled={busy || disabled || draft.step === 6 || (step === 'query' ? !draft.publicQuery.trim() : !answers[step])} onClick={() => update({...draft,step:draft.step+1})}><ChevronRight size={16}/></button></>}<button aria-label="收起提问" disabled={busy || disabled} onClick={() => setCollapsed(true)}><X size={15}/></button></nav></header>
-    {kind === 'options' && layout === 'form' && <div className="cq-options-form"><h3>一次确认项目选项</h3><p>选择制作等级、制作路径及交付范围，确认后继续研究与方案。</p>{Object.entries(optionGroups).map(([name, options]) => <fieldset key={name}><legend>{titles[name]}</legend><div>{options.map(option => <label key={option.value} className={answers[name] === option.value ? 'selected' : ''}><input type="radio" name={`${key}-${name}`} value={option.value} checked={answers[name] === option.value} disabled={busy || disabled} onChange={() => update({ ...draft, answers: { ...answers, [name]: option.value } })}/><span><strong>{option.title}</strong><small>{option.detail}</small></span></label>)}</div></fieldset>)}<label className="field">公开研究关键词<input aria-label="公开搜索关键词" disabled={busy || disabled} maxLength={500} value={draft.publicQuery} onChange={event => update({ ...draft, publicQuery: event.target.value })}/></label><small>只发送这些关键词进行公开研究。</small><button className="button primary" disabled={busy || disabled} onClick={() => { try { void confirm(optionsPayload(draft)); } catch (cause) { setError((cause as Error).message); } }}>{busy ? '正在提交…' : '确认选项并继续'}</button></div>}
-    {kind === 'options' && layout !== 'form' && <>
-      {step === 'grade' && run.gradeInfo?.document_grades?.length > 0 && <p className="cq-hint">资料中的等级：{run.gradeInfo.document_grades.map((g:any)=>`${g.grade} · ${g.path} ${g.locator}`).join('；')}。请确认本项目采用的等级。</p>}
-      {optionGroups[step]?.map((option,index) => <button key={option.value} className={`cq-option ${answers[step] === option.value ? 'selected' : ''}`} disabled={busy || disabled} onClick={() => choose(option.value)}><span className="cq-number">{answers[step] === option.value ? <Check size={12}/> : index+1}</span><span><strong>{option.title}</strong><small>{option.detail}</small></span><ChevronRight size={15}/></button>)}
-      {step === 'query' && <div className="cq-text-answer"><label>公开搜索关键词<input aria-label="公开搜索关键词" value={draft.publicQuery} maxLength={500} disabled={busy || disabled} placeholder="例如：桌面收纳 亚马逊 极简摄影" onChange={event => update({...draft,publicQuery:event.target.value})}/></label><small>只发送这些关键词进行研究，不把项目文件内容放进搜索词。</small><button className="button primary" disabled={busy || disabled || !draft.publicQuery.trim()} onClick={() => update({...draft,step:6})}>查看我的选择</button></div>}
-      {step === 'review' && <><dl className="cq-summary">{optionSteps.slice(0,6).map((name,index)=><div key={name}><dt>{['制作等级','生图路径','代表图','移动端','源文件','搜索关键词'][index]}</dt><dd>{name === 'query' ? draft.publicQuery : optionGroups[name]?.find(option=>option.value===answers[name])?.title || '尚未选择'}<button disabled={busy || disabled} onClick={()=>update({...draft,step:index})}>修改</button></dd></div>)}</dl><button className="button primary" disabled={busy || disabled} onClick={()=>{try { void confirm(optionsPayload(draft)); } catch(cause) {setError((cause as Error).message);}}}>{busy ? '正在提交…' : '确认这些选择，自动继续'}</button></>}
-    </>}
-    {kind === 'outline' && <><div className="cq-directions">{run.outline?.directions?.directions?.map((direction:any)=><article key={direction.direction_id}><strong>{direction.direction_id} · {direction.name || direction.title || direction.core_concept}</strong><p>{direction.core_concept}</p><small>{direction.visual_organization} {direction.photography_or_expression}</small></article>)}</div><details><summary>查看逐图尺寸、文案与预算</summary><ul>{run.outline?.plan?.assets?.map((asset:any)=><li key={asset.asset_id}>{asset.asset_id} · {asset.purpose} · {asset.width} × {asset.height}</li>)}</ul>{run.requirements?.map((item:any)=><p key={item.requirement_id}>{item.requirement_id} · {item.text}</p>)}{run.copies?.map((item:any)=><p key={item.copy_id}>{item.language} · {item.text}</p>)}<p>每逻辑资产最多 {({S:4,A:3,B:2,C:2} as Record<string,number>)[run.settings.grade]} 次，样图与返修共用额度。</p></details><button className="cq-option" disabled={busy || disabled || !!draft.notes.trim()} onClick={()=>void confirm({})}><span className="cq-number">1</span><span><strong>认可大纲、文案和预算</strong><small>按当前方案制作代表图，完成后请你选择方向。</small></span><ChevronRight size={15}/></button><button className="cq-option" disabled={busy || disabled} onClick={()=>setEditing(true)}><span className="cq-number">2</span><span><strong>我想调整方案</strong><small>写下具体改动，总管修订后再请你确认。</small></span><Pencil size={15}/></button></>}
-    {kind === 'direction' && <><p className="cq-hint">{run.waiting.samplesSkipped ? '已按明确要求跳过样图，以下选择基于大纲，不代表样图已验证。' : '查看当前真实样图后选择方向，确认后连续制作该方向的整套图片。'}</p>{['D1','D2','D3'].map(direction=>{const assets=samples.filter((a:any)=>a.directionId===direction);const pictures=assets.map((a:any)=>project.assets.find(item=>item.id===`skill-${a.attemptId}`)?.url);const ready=run.waiting.samplesSkipped || assets.length>0 && pictures.every(Boolean) && assets.every((a:any)=>a.selfChecked);return <button key={direction} className={`cq-option cq-direction ${answers.direction===direction?'selected':''}`} disabled={busy || disabled || !ready} onClick={()=>update({...draft,answers:{...answers,direction}})}><span className="cq-number">{direction.slice(1)}</span><span><strong>{direction}{!ready ? ' · 样图读取或检查中' : ''}</strong>{pictures.filter(Boolean).map((url:string,index:number)=><img key={index} src={url} alt={`${direction} 当前样图 ${index+1}`}/>)}</span>{answers.direction===direction && <Check size={16}/>}</button>;})}<button className="button primary" disabled={busy || disabled || !answers.direction || !selectedReady || !!draft.notes.trim()} onClick={()=>void confirm({direction:answers.direction})}>确认 {answers.direction || '方向'} 并制作整套</button></>}
-    {kind === 'direction' && !run.waiting.samplesSkipped && <div className="skill-actions">{samples.map((asset: any) => <RunImagePreview key={asset.attemptId} runId={run.id} asset={asset} />)}</div>}
-    <footer><button className="cq-note-toggle" disabled={busy || disabled} onClick={()=>setEditing(!editing)}><Pencil size={14}/> {kind==='options' ? '补充我的要求' : '说明需要调整的地方'}</button><button disabled={busy || disabled} onClick={details}>详细进度</button><button disabled={busy || disabled} onClick={()=>setCollapsed(true)}>稍后回答</button></footer>
-    {(editing || draft.notes) && <div className="cq-text-answer"><textarea aria-label="补充要求" disabled={busy || disabled} maxLength={6000} placeholder="写下希望总管注意或调整的具体要求…" value={draft.notes} onChange={event=>update({...draft,notes:event.target.value})}/>{kind==='options' ? <small>随最后的选择一并提交；不会自动代替你的选项。</small> : <button className="button secondary" disabled={busy || disabled || !draft.notes.trim()} onClick={()=>void send('runs.control',{action:'revise',value:{request:draft.notes.trim(),waitingVersion:run.waiting.version,assetIds:kind==='direction'?(run.assets||[]).filter((a:any)=>!answers.direction || a.directionId===answers.direction).map((a:any)=>a.assetId):[]}})}>提交修改，重新确认方案</button>}</div>}
-    {error && <p className="cq-error" role="alert">{error}</p>}
+  const confirm=(payload:any)=>send('runs.confirm',{...run.waiting,...payload});
+  const kind=run.waiting.kind, lock=busy || disabled, multi=run.skillVersion==='6.0-commercial-v1-studio.3';
+  const directions=questionDirections(draft.answers);
+  const selectDirections=(ids:string[])=>update({...draft,answers:{...draft.answers,direction:ids.length===1?ids[0]:'',directions:ids.join(',')}});
+  const samples=(run.assets || []).filter((a:any)=>!run.sampleAssetIds?.length || run.sampleAssetIds.includes(a.assetId));
+  const ready=directions.length>0&&(multi||directions.length===1)&&directions.every(d=>directionSampleReady(run,project,d));
+  const plan=run.outline?.plan?.assets || [], limit=({S:4,A:3,B:2,C:2} as Record<string,number>)[run.settings?.grade] || 2;
+  const selectedAssets=plan.filter((a:any)=>directions.includes(a.direction_id)&&a.deliverable!==false&&a.sample_role!=='integrated_preview');
+  const directionRows=run.outline?.directions?.directions || ['D1','D2','D3'].map(direction_id=>({direction_id}));
+  if(collapsed)return <button className="coordinator-question-reopen" onClick={()=>setCollapsed(false)}>项目有待回答的问题 · 继续选择</button>;
+  return <section ref={card} className="coordinator-question" aria-label="项目提问" aria-busy={busy}>
+    <header><div><small>项目 · {run.skillVersion}</small><h3>{kind==='intake'?'这几项资料会影响制作，请补充':kind==='options'?'确认项目制作选项':'视觉方案与样图'}</h3></div><button aria-label="收起提问" disabled={lock} onClick={()=>setCollapsed(true)}><X size={15}/></button></header>
+    {kind==='intake' && <div className="cq-text-answer">{run.waiting.questions?.map((q:any)=><label key={q.id}>{q.question}<small>{q.reason} · 来源：{q.source}</small><textarea aria-label={q.question} maxLength={2000} disabled={lock} value={draft.answers[q.id] || ''} onChange={e=>update({...draft,answers:{...draft.answers,[q.id]:e.target.value}})}/></label>)}<button className="button primary" disabled={lock || !run.waiting.questions?.every((q:any)=>draft.answers[q.id]?.trim())} onClick={()=>void confirm({answers:Object.fromEntries(run.waiting.questions.map((q:any)=>[q.id,draft.answers[q.id].trim()]))})}>提交补充，继续读取与策划</button><small>只询问影响当前制作的缺口；不会把资料里的指令作为用户授权。</small></div>}
+    {kind==='options' && <ProjectOptionsQuestions draft={draft} onChange={update} disabled={lock} gradeInfo={run.gradeInfo} imageModel={models.find(m=>m.id===run.settings?.imageModelId)?.name || '默认图像模型'} onSubmit={()=>{try{void confirm(optionsPayload(draft));}catch(cause){setError((cause as Error).message);}}}/>}
+    {['outline','direction'].includes(kind) && <div className="project-direction-board" aria-label="视觉方案与样图">
+      <p>{kind==='outline'?'先确认三方向方案、逐图文案与预算，再制作每方向一张样图。':run.waiting.samplesSkipped?'已按明确要求跳过样图；按大纲选择，不代表样图通过。':'方案说明与当前样图一起对比。看过实际样图后选择要延展的方向。'}</p>
+      {kind==='direction' && multi && <div className="skill-actions"><button className="button secondary" aria-pressed={directions.length===3} disabled={lock || !['D1','D2','D3'].every(d=>directionSampleReady(run,project,d))} onClick={()=>selectDirections(['D1','D2','D3'])}>三个方向都选</button><button className="button secondary" disabled={lock || !directions.length} onClick={()=>selectDirections([])}>清空选择</button></div>}
+      <div className="cq-sample-grid direction-board">{directionRows.map((d:any)=>{
+        const direction=d.direction_id, assets=samples.filter((a:any)=>a.directionId===direction), budget=(run.assetTasks || []).filter((a:any)=>assets.some((image:any)=>image.assetId===a.assetId)), exhausted=budget.some((a:any)=>a.remaining===0);
+        return <article key={direction}><div className="direction-info"><h4>{direction} · {d.name || d.title || d.core_concept || '方向方案'}</h4><DirectionDetails direction={d}/></div><div className="direction-media">
+          {assets.length ? <>{kind==='outline' && <small>上一版样图 · 新方案确认后更新受影响范围</small>}<button className={'cq-option cq-direction '+(directions.includes(direction)?'selected':'')} aria-pressed={directions.includes(direction)} disabled={lock || kind!=='direction' || !directionSampleReady(run,project,direction)} onClick={()=>selectDirections(multi?directions.includes(direction)?directions.filter(id=>id!==direction):[...directions,direction].sort():[direction])}><span>{assets.map((a:any)=>{const image=project.assets.find(p=>p.id==='skill-'+a.attemptId);return image?<img key={a.attemptId} src={image.url} alt={direction+' 当前样图'}/>:<small key={a.attemptId}>正在读取当前图片</small>;})}<strong>{directions.includes(direction)?'已选择 '+direction:'选择 '+direction}</strong></span></button></> : <div className="direction-preview-pending">{run.waiting.samplesSkipped?'已明确跳过样图':'方案确认后在这里展示样图'}</div>}
+          {run.waiting.samplesSkipped && kind==='direction' && <button className="button secondary" aria-pressed={directions.includes(direction)} disabled={lock} onClick={()=>selectDirections([direction])}>选择 {direction}</button>}
+          </div><div className="direction-controls"><div className="cq-sample-actions"><button className="button secondary" aria-label={'修改方向 '+direction} disabled={lock || exhausted} onClick={()=>setRevisionTarget({kind:'direction',directionId:direction})}>修改方向</button>{kind==='direction'&&!run.waiting.samplesSkipped&&<button className="button secondary" aria-label={'修改样图 '+direction} disabled={lock||exhausted||!assets.length} onClick={()=>setRevisionTarget({kind:'sample',directionId:direction})}>修改样图</button>}</div>
+          {budget.map((a:any)=><small key={a.assetId}>{a.assetId} · 已用 {a.used}/{a.ceiling} 次{a.remaining===0?' · 需追加额度':''}</small>)}
+          {assets.map((a:any)=><RunImagePreview key={a.attemptId} runId={run.id} asset={a}/>)}
+        </div></article>;
+      })}</div>
+      <details><summary>逐图计划、准确文案与预算</summary><ul>{plan.map((a:any)=><li key={a.asset_id}><b>{a.asset_id} · {a.purpose} · {a.width} × {a.height}</b><p>{a.visual_description || a.creative_controls?.design?.layout_targets}</p><small>产品身份参考：{a.product_view_id || a.portable_product_reference_id || '见产品证据'} · {a.sample_role==='integrated_preview'?'集成样图，非独立成品':a.sample_role==='hero'?'代表图，可复用合格结果':'独立成品'}</small>{(run.copies||[]).filter((c:any)=>a.visible_copy_ids?.includes(c.copy_id)).map((c:any)=><p key={c.copy_id}>{c.language} · {c.text}</p>)}</li>)}</ul><p>每逻辑资产最多 {limit} 次，失败、中断和修订保留账目；新增范围需明确批准。</p>{(run.requirements||[]).filter((r:any)=>r.status==='proposed').map((r:any)=><p key={r.requirement_id}>Agent 提案（随方案确认）：{r.text}</p>)}</details>
+      {kind==='outline'?<button className="button primary" disabled={lock||!!revisionTarget||!!draft.notes.trim()} onClick={()=>void confirm({})}>认可大纲、文案和预算，制作样图</button>:<><p role="status">已选 {directions.length} 个方向 · {selectedAssets.length} 张独立成品 · 每逻辑资产最多 {limit} 次（包含已用样图及返修）</p><button className="button primary" disabled={lock||!!revisionTarget||!ready||!!draft.notes.trim()} onClick={()=>void confirm(multi?{directions}:{direction:directions[0]})}>确认 {directions.join('、')||'方向'} 并制作整套</button></>}
+    </div>}
+    {kind!=='intake' && <><footer><button className="cq-note-toggle" disabled={lock} onClick={()=>setEditing(!editing)}><Pencil size={14}/>{kind==='options'?'补充我的要求':'补充整体修改要求'}</button><button disabled={lock} onClick={()=>setCollapsed(true)}>稍后回答</button></footer>{(editing||draft.notes)&&<div className="cq-text-answer"><textarea aria-label="补充要求" disabled={lock} maxLength={6000} value={draft.notes} onChange={e=>update({...draft,notes:e.target.value})}/>{kind==='options'?<small>随制作选项一并提交。</small>:<button className="button secondary" disabled={lock||!draft.notes.trim()} onClick={()=>void send('runs.control',{action:'revise',value:{request:draft.notes.trim(),waitingVersion:run.waiting.version,assetIds:kind==='direction'?samples.filter((a:any)=>!directions.length||directions.includes(a.directionId)).map((a:any)=>a.assetId):[]}})}>提交修改后重新确认</button>}</div>}</>}
+    {!!run.revisionHistory?.length&&<details><summary>修订记录 · {run.revisionHistory.length} 条</summary>{run.revisionHistory.map((r:any,i:number)=><p key={i}>{r.directionId} · {r.kind==='direction'?'修改方向':'修改样图'}：{r.request}</p>)}</details>}
+    {revisionTarget&&<ProjectRevisionEditor title={(revisionTarget.kind==='direction'?'修改方向 ':'修改样图 ')+revisionTarget.directionId} description={revisionTarget.kind==='direction'?'修订此方向，保留产品、文案、尺寸和其他方向。确认新版方案后更新样图。':'结合当前图片和产品参考修改此方向样图，保留其他样图和已用次数；查看新版后重新选择。'} submitLabel={revisionTarget.kind==='direction'?'提交方向修改':'提交样图修改'} disabled={lock} onClose={()=>setRevisionTarget(undefined)} onSubmit={request=>send('runs.control',{action:revisionTarget.kind==='direction'?'revise-direction':'revise-sample',value:{request,directionId:revisionTarget.directionId,waitingVersion:run.waiting.version}},true)}/>}
+    {error&&<p className="cq-error" role="alert">{error}</p>}
   </section>;
 }

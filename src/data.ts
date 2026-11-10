@@ -65,7 +65,7 @@ export function makeProject(
           ? "ChatStars · 自由对话与生图"
           : "Infinite Canvas · 自由创作",
     category,
-    ...(!demo && category === 'set' ? { skillBinding: { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' } } : {}),
+    ...(!demo && category === 'set' ? { skillBinding: { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.3' } } : {}),
     updatedAt: now(),
     cover: demo ? "/images/chair.jpg" : "",
     platform: demo ? "天猫" : "",

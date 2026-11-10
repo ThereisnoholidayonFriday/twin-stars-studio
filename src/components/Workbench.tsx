@@ -9,12 +9,18 @@ import {
   resolveFollowupImages,
 } from "../projectMemory";
 import ProjectMembers from "./ProjectMembers";
-import CoordinatorQuestions from './CoordinatorQuestions';
+import ProjectCoordinator from './ProjectCoordinator';
+import ProjectUploadDialog from './ProjectUploadDialog';
+import ProjectFlowDemo from './ProjectFlowDemo';
+import AgentTaskTimeline from './AgentTaskTimeline';
+import ProjectRunHeader from './ProjectRunHeader';
+import { executeProjectCommand } from '../projectCommands';
 import WorkbenchImageControls from "./WorkbenchImageControls";
 import { workbenchImageSettings } from "../workbenchImageSettings";
 import { projectMemberModels } from "../projectMembers";
 import {
   routeProjectTask,
+  explicitTaskIntent,
   TaskRoutingIssue,
   type TaskStep,
 } from "../projectTaskRouting";
@@ -265,6 +271,7 @@ export default function Workbench({
   const [referencePickerOpen, setReferencePickerOpen] = useState(false);
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
+  const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   useEffect(() => {
     const open = (event: Event) => { if ((event as CustomEvent).detail?.projectId === project.id) setMaterialsOpen(true); };
     window.addEventListener('studio:project-materials-open', open);
@@ -282,6 +289,7 @@ export default function Workbench({
   const mountedRef = useRef(true);
   const messagesEnd = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const uploadRole = useRef<import("../types").MaterialRole | undefined>(undefined);
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
   const skillPicker = useSkillPicker(message, setMessage, chatInputRef);
   const resolvingSkill = useRef(false);
@@ -350,8 +358,9 @@ export default function Workbench({
 
   const go = (stage: Stage) => {
     setTab(stage);
+    requestAnimationFrame(() => document.querySelector(`#project-flow-${project.id} .project-stage-archive`)?.setAttribute("open", ""));
     window.dispatchEvent(new CustomEvent("studio:coordinator-open", { detail: { projectId: project.id, section: "workspace" } }));
-    if (!projectRef.current.maxWorkflow && !projectRef.current.skillRunId) patch({ stage });
+
   };
   useEffect(() => { patch({ composerSession }); }, [documentIds, editingMessageId]);
   useEffect(() => { if ((project.composerDraft || []).map(encodePart).join('') !== message) patch({ composerDraft: decodeParts(message) }); }, [message]);
@@ -467,6 +476,7 @@ export default function Workbench({
     docs: DocumentAsset[],
     files: File[],
     attach = false,
+    materialRole?: import("../types").MaterialRole,
   ) {
     const activeId = projectRef.current.id;
     const assets: Asset[] = [];
@@ -482,6 +492,7 @@ export default function Workbench({
           version: 1,
           status: "source",
           origin: "import",
+          materialRole,
           createdAt: now(),
         });
       } catch {
@@ -490,7 +501,7 @@ export default function Workbench({
     }
     if (!mountedRef.current || activeId !== projectRef.current.id) return;
     patch({
-      documents: [...projectRef.current.documents, ...docs],
+      documents: [...projectRef.current.documents, ...docs.map(doc => materialRole ? { ...doc, materialRole } : doc)],
       assets: [...projectRef.current.assets, ...assets],
     });
     if (attach)
@@ -583,7 +594,7 @@ export default function Workbench({
       if (!accepted.length) return;
       const result = await importLocalDocuments(accepted);
       if (!mountedRef.current || activeId !== projectRef.current.id) return;
-      await acceptDocuments(result.documents, result.files, true);
+      await acceptDocuments(result.documents, result.files, true, uploadRole.current);
       addMessage(
         "已保存 " +
           result.documents.length +
@@ -701,16 +712,18 @@ export default function Workbench({
   }
 
   async function sendMessage(replay?: { text: string; image: boolean; settings?: import("../workbenchImageSettings").WorkbenchImageSettings }) {
+    if (projectRef.current.workflowDemo) { onNotify('这是流程演示，请使用对话中的确认按钮体验；实际制作请新建项目。'); return; }
     const rawText = (replay?.text ?? message).trim();
     const requestImage = replay?.image ?? imageSettings.enabled;
     const requestDocuments = replay ? [] : referenceDocuments;
     const inline = compileInline(rawText);
     if (inline.images.some(id => !projectRef.current.assets.some(a => a.id === id && isActiveItem(a)))) { onNotify("引用图片已不可用，请移除或重新选择。"); return; }
     if (!rawText || chatAbort.current || uploading || resolvingSkill.current) return;
-    if (projectRef.current.skillRunId && (/^@项目总管(?:\s|$)/.test(rawText) || requestImage)) {
-      window.dispatchEvent(new CustomEvent('studio:coordinator-open', { detail: projectRef.current.id }));
-      onNotify('本项目已有完整制作任务，请在项目总管中查看进度、确认方案或修订具体图片。输入内容已保留。');
-      return;
+    if (projectRef.current.skillRunId) {
+      resolvingSkill.current = true;
+      try { const response = await executeProjectCommand(projectRef.current, models, rawText, patch); if (response) { patch({ messages: [...projectRef.current.messages, { id: uid(), role: 'user', text: rawText, time: now() }, { id: uid(), role: 'system', text: response, time: now() }] }); setMessage(''); return; } }
+      catch (error) { onNotify((error as Error).message); return; }
+      finally { resolvingSkill.current = false; }
     }
     const projectId = projectRef.current.id;
     let invocation: Awaited<ReturnType<typeof resolveSkillPrompt>>;
@@ -721,12 +734,12 @@ export default function Workbench({
     if (!mountedRef.current || projectRef.current.id !== projectId) return;
     const text = invocation.prompt;
     if (invocation.coordinator && isChildConversation(projectRef.current)) {
-      onNotify('请在项目主对话中调用 Max，子对话与主项目共享资料，不另建总管任务。');
+      onNotify('请在项目主对话中调用 Max，子对话与主项目共享资料，不另建项目任务。');
       return;
     }
     if (invocation.coordinator && projectRef.current.skillRunId) {
       window.dispatchEvent(new CustomEvent('studio:coordinator-open', { detail: projectRef.current.id }));
-      onNotify('项目总管已有任务，已打开当前进度。输入内容已保留。');
+      onNotify('项目已有任务，已定位当前进度。输入内容已保留。');
       return;
     }
     const folder = localFolderPath(text);
@@ -738,16 +751,17 @@ export default function Workbench({
     }
     if (
       (invocation.coordinator || projectRef.current.kind !== "chat") &&
-      (invocation.coordinator || projectRef.current.skillBinding?.id === "twin-stars-agent-max" || /^@项目总管(?:\s|$)/.test(rawText)) &&
+      (invocation.coordinator || projectRef.current.skillBinding?.id === "twin-stars-agent-max" || /^@项目(?:总管)?(?:\s|$)/.test(rawText)) &&
+      (invocation.coordinator || explicitTaskIntent(text, referenceAssets.length) !== "chat" && /制作|生成|开始|执行|套图|详情页/.test(text)) &&
       !invocation.bindings.length &&
       !projectRef.current.skillRunId
     ) {
       setChatBusy(true);
       try {
         const current = projectRef.current;
-        const prepared = invocation.coordinator ? { ...current, kind: 'decision' as const, category: 'set' as const, skillBinding: { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' } } : current;
+        const prepared = invocation.coordinator ? { ...current, kind: 'decision' as const, category: 'set' as const, skillBinding: current.skillBinding?.id === 'twin-stars-agent-max' ? current.skillBinding : { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.3' } } : current;
         if (invocation.coordinator) patch({ kind: prepared.kind, category: prepared.category, skillBinding: prepared.skillBinding });
-        const result = await startMaxProject(prepared, models, text.replace(/^@项目总管\s*/, ''), patch, onNotify, () => projectRef.current);
+        const result = await startMaxProject(prepared, models, text.replace(/^@项目(?:总管)?\s*/, ''), patch, onNotify, () => projectRef.current);
         patch({
           skillRunId: result.id,
           autoRunPaused: true,
@@ -757,7 +771,7 @@ export default function Workbench({
             {
               id: uid(),
               role: "system",
-              text: "项目总管已接手：读取资料、安排推理与生成成员，确认项目选项和方向后连续制作，并独立终检与修正。点击成员栏的「项目总管」查看进度。",
+              text: "项目已接手：读取资料、安排策划与生成，确认制作选项、三方向方案和实际样图后连续制作。进度、结论及交付会保留在本对话中。",
               time: now(),
             },
           ],
@@ -999,6 +1013,7 @@ export default function Workbench({
                     });
                 },
                 {
+                  project: active,
                   references,
                   documents: requestDocuments,
                   projectAssets: activeAssets(active),
@@ -1467,16 +1482,16 @@ export default function Workbench({
                     </span>
                     <button
                       className="button primary"
-                      onClick={() => go("research")}
+                      onClick={() => chatInputRef.current?.focus()}
                     >
-                      进入研究与洞察
+                      在对话中提交任务
                       <ArrowRight size={15} />
                     </button>
                   </div>
                 </>
               )}
               {project.skillRunId && <CoordinatorStage stage={tab} project={project}/>}
-              {tab === "research" && !project.maxWorkflow && (
+              {tab === "research" && !project.skillRunId && !project.maxWorkflow && (
                 <ResearchPanel
                   project={project}
                   onChange={patch}
@@ -1581,6 +1596,7 @@ export default function Workbench({
           void upload(event.dataTransfer.files);
       }}
     >
+      {uploadDialogOpen && <ProjectUploadDialog project={project} busy={uploading || chatBusy} onClose={() => setUploadDialogOpen(false)} onUpload={role => { uploadRole.current = role; fileRef.current?.click(); }} onFolder={() => void linkFolder()} onMaterials={() => setMaterialsOpen(true)} onAssetFolders={onAssetFolders}/>}
       {resourcesOpen && <ResourceLibrary project={project} onChange={patch} onClose={() => { setResourcesOpen(false); setMaterialsOpen(true); }} />}
       {materialsOpen && <ProjectMaterials project={project} getProject={() => projectRef.current} onChange={patch} onClose={() => setMaterialsOpen(false)} onReference={referenceMaterials} onCanvas={onCanvas} onEdit={onEdit} onCollect={onCollect} onImported={acceptDocuments} onNotify={onNotify} onManageFolders={() => { setMaterialsOpen(false); setResourcesOpen(true); }} busy={chatBusy || uploading} />}
       {materialSelection && (
@@ -1626,8 +1642,8 @@ export default function Workbench({
           </div>
         )}
         <ProjectMembers
-          coordinatorWorkspace={coordinatorWorkspace}
-          project={project}
+hideResources
+                    project={project}
           models={models}
           disabled={
             chatBusy || uploading || project.maxWorkflow?.status === "running"
@@ -1635,8 +1651,8 @@ export default function Workbench({
           onChange={patch}
           onSettings={onSettings}
         />
-        <div className="management-actions" style={{ padding: "8px 24px" }}>
-          {onAssetFolders && <button className="button secondary" onClick={onAssetFolders}><FolderOpen size={14} />关联资产文件夹{project.linkedAssetFolderIds?.length ? ` · ${project.linkedAssetFolderIds.length}` : ""}</button>}
+        {!isChildConversation(project) ? <ProjectRunHeader project={project}><button onClick={() => setUploadDialogOpen(true)}><Plus size={14}/> 上传 / 关联</button></ProjectRunHeader> : <div className="project-material-toolbar"><button className="button secondary" onClick={() => setUploadDialogOpen(true)}><Plus size={14}/> 上传 / 关联</button></div>}
+        {showDeletedMessages && <div className="management-actions" style={{ padding: "8px 24px" }}>
           {showDeletedMessages && (
             <button
               className="button secondary"
@@ -1645,17 +1661,7 @@ export default function Workbench({
               返回对话
             </button>
           )}
-          {!showDeletedMessages && (
-            <button
-              className="button secondary"
-              disabled={chatBusy || uploading || !visibleMessages.length}
-              onClick={() => void manageMessages()}
-            >
-              <Trash2 size={13} />
-              清空对话
-            </button>
-          )}
-        </div>
+        </div>}
         <div className="wb-chat-messages">
           {!project.messages.length && (
             <div className="wb-empty-chat">
@@ -1922,7 +1928,7 @@ export default function Workbench({
               )}
             </section>
           )}
-          <CoordinatorQuestions project={project} models={models} />
+          {project.workflowDemo ? <ProjectFlowDemo project={project} onChange={patch}/> : !isChildConversation(project) ? <ProjectCoordinator project={project} models={models} onChange={patch} /> : <AgentTaskTimeline project={project}/>}
           <div ref={messagesEnd} />
         </div>
         <div
@@ -2023,42 +2029,6 @@ export default function Workbench({
                 )}
               </div>
             )}
-            {(!projectFolders(project).length ||
-              referenceDocuments.length > 0) &&
-              allDocuments.some((document) =>
-                document.content?.trim(),
-              ) && (
-                <details className="wb-material-references">
-                  <summary>
-                    引用资料
-                    {referenceDocuments.length > 0
-                      ? " · " + referenceDocuments.length + " 份"
-                      : ""}
-                  </summary>
-                  {allDocuments
-                    .filter((document) => document.content?.trim())
-                    .map((document) => (
-                      <label key={document.id}>
-                        <input
-                          type="checkbox"
-                          disabled={chatBusy || uploading}
-                          checked={documentIds.includes(document.id)}
-                          onChange={(event) =>
-                            setDocumentIds((ids) =>
-                              event.target.checked
-                                ? [...ids, document.id]
-                                : ids.filter((id) => id !== document.id),
-                            )
-                          }
-                        />
-                        <span>{document.relativePath || document.name}</span>
-                        <button onClick={() => setDocumentPreview(document)}>
-                          预览
-                        </button>
-                      </label>
-                    ))}
-                </details>
-              )}
             {!!referenceAssets.length && <div className="wb-material-references">
               <button type="button" disabled={chatBusy || uploading} onClick={() => setReferenceIds([])}>清空图片引用</button> 共 {referenceAssets.length} 张
               <div className="wb-reference-thumbnails" aria-label="当前引用图片">
@@ -2221,7 +2191,7 @@ export default function Workbench({
                       e.currentTarget
                         .closest("details")
                         ?.removeAttribute("open");
-                      fileRef.current?.click();
+                      uploadRole.current = undefined; fileRef.current?.click();
                     }}
                   >
                     <Paperclip size={16} />

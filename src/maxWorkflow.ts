@@ -259,7 +259,7 @@ export async function runMaxWorkflow(
   deps: MaxDependencies,
   signal: AbortSignal,
 ) {
-  const request = deps.request ?? modelRequest,
+  const request: typeof modelRequest = deps.request ?? ((model, action, options) => modelRequest(model, action, { ...options, project: deps.getProject() })),
     images = deps.images ?? prepareModelImages;
   const snapshot = deps.getProject();
   let originalKey = maxInputKey(snapshot);

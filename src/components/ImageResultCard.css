@@ -6,6 +6,7 @@
 .image-result-actions button:hover { background:#7d8ca51c; }.image-result-actions button:focus-visible { outline:2px solid #519aff; }.image-result-actions button:disabled { opacity:.4; }
 .studio-picture .image-result-card { position:relative; overflow:visible; background:transparent; border:0; }
 .studio-picture .image-result-preview { overflow:hidden; border-radius:8px!important; }
+.studio-picture .image-result-preview img { max-height:none; }
 .studio-picture .image-result-preview:focus-visible { outline:2px solid #519aff; outline-offset:3px; }
 .studio-picture .image-result-actions { position:absolute; top:calc(100% + 6px); left:0; justify-content:flex-start; gap:4px; padding:0; background:transparent; }
 .studio-picture .image-result-actions button { color:var(--canvas-text); }

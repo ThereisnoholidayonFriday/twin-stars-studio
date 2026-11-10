@@ -13,6 +13,7 @@ export type Stage =
   | "review"
   | "complete";
 export type Asset = {
+  materialRole?: MaterialRole;
   folderSource?: FolderImportSource;
   sharedAssetId?: string;
   archivedAt?: string;
@@ -111,6 +112,7 @@ export type Requirement = {
   language?: string;
 };
 export type DocumentAsset = {
+  materialRole?: MaterialRole;
   folderSource?: FolderImportSource;
   storageKey?: string;
   relativePath?: string;
@@ -121,6 +123,7 @@ export type DocumentAsset = {
   content?: string;
   status: "attached" | "parsed" | "demo";
 };
+export type MaterialRole = 'product' | 'requirements' | 'training' | 'reference' | 'custom';
 export type FolderImportSource = {
   folderId: string;
   folderName: string;
@@ -166,6 +169,7 @@ export type CanvasNodeData = {
   [key: string]: unknown;
 };
 export type Project = {
+  workflowDemo?: import('./projectFlowDemo').ProjectFlowDemoState;
   projectSchema?: 2;
   kind?: 'chat' | 'decision' | 'canvas';
   canvases?: ProjectCanvas[];
@@ -348,6 +352,7 @@ export type Connector = {
   status: "unconfigured" | "demo" | "unverified";
 };
 export type StudioState = {
+  personalProfile?: {name:string; bio:string; avatar:string};
   brands?: BrandProfile[];
   activeBrandId?: string;
   promptLibrary?: import("./promptLibrary").PromptEntry[];
@@ -422,7 +427,9 @@ export type EditorProps = {
   onNotify: (text: string) => void;
 };
 export type SettingsProps = {
-  initialSection?: "skills";
+  initialSection?: "skills" | "profile";
+  onAllProjects?: () => void;
+  profileRequest?: number;
   project?: Project;
   onProjectChange: (patch: Partial<Project>) => void;
   onOpenProject: () => void;

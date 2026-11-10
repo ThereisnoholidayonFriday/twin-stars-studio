@@ -190,6 +190,8 @@ export async function modelRequest(
   model: ModelConfig,
   action: ModelAction,
   options: {
+    project?: import('./types').Project;
+    scope?: import('./agentTasks').AgentScope;
     token?: string;
     messages?: ChatInput[];
     prompt?: string;
@@ -216,6 +218,17 @@ export async function modelRequest(
       throw new Error(`所选模型未声明本次任务所需能力（${task}），请在模型设置中确认能力。`);
     if (options.mask && (action !== "image" || !options.images?.length))
       throw new Error("蒙版编辑需要原始图片和图片编辑任务。");
+    if (typeof window !== 'undefined' && window.studioDesktop?.services && ['chat', 'image'].includes(action) && options.token === undefined) {
+      const { runAgentTask, agentScope } = await import('./agentTasks');
+      const { signal, onProgress, project, scope, token: _token, ...payload } = options;
+      const result = await runAgentTask('model', { model, action, payload, ...(project ? { project } : {}) }, scope || agentScope(project), signal, onProgress);
+      // A cancelled renderer must not report success from a late task result.
+      // The worker retains that result; never fall back to a second provider call.
+      signal?.throwIfAborted();
+      if (!result || typeof result.ok !== 'boolean')
+        throw new Error('后台模型任务未返回有效结果；请查看任务记录，不会自动重发。');
+      return result;
+    }
     if (options.token === undefined) await restoreModelKeys();
     if (action === "image") options.onProgress?.({ stage: "queued" });
     release = await acquireModelSlot(

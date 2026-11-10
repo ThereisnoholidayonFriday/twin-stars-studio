@@ -1,5 +1,5 @@
 const { createAgentRpc } = require('./agent-rpc.cjs');
-const { RUN_METHODS, SERVICES } = require('./agent-process.cjs');
+const { RUN_METHODS, SERVICES, TASK_METHODS } = require('./agent-process.cjs');
 const port = process.parentPort;
 let runner;
 const methods = { initialize: async ({ profile, resourcesPath }) => {
@@ -8,6 +8,10 @@ const methods = { initialize: async ({ profile, resourcesPath }) => {
   require.cache[require.resolve('./resource-path.cjs')].exports = () => resourcesPath;
   const services = Object.fromEntries(Object.entries(SERVICES).map(([name, entries]) => [name, Object.fromEntries(entries.map(method => [method, (...args) => rpc.call(name + '.' + method, args)]))]));
   runner = require('./skill-runner.cjs').createSkillRunner({ profile, controller: require('./max-controller.cjs').createMaxController(profile), ...services, notify: value => { void rpc.call('notify', [value]).catch(() => {}); } });
+  const operations = Object.fromEntries(['execute', 'stop', 'controlRun', 'reconcile'].map(method => [method, (...args) => rpc.call('operations.' + method, args)]));
+  const tasks = require('./agent-tasks.cjs').createAgentTasks({ profile, operations, notify: value => { void rpc.call('notify', [value]).catch(() => {}); } });
+  for (const method of TASK_METHODS) runner['task' + method[0].toUpperCase() + method.slice(1)] = (...args) => tasks[method](...args);
+  await tasks.recover();
   return { pid: process.pid };
 } };
 require('./resource-path.cjs');

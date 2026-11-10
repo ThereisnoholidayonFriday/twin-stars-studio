@@ -1,4 +1,4 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { normalizeLovartResult } from '../desktop/lovart-adapter.cjs';
 import { createLovartAdapter } from '../desktop/lovart-adapter.cjs';
 import fs from 'node:fs/promises';import path from 'node:path';import os from 'node:os';
@@ -6,10 +6,12 @@ it('can cancel its own run before connection without claiming remote cancellatio
   const directory=await fs.mkdtemp(path.join(os.tmpdir(),'lovart-abort-'));
   try{
     await fs.writeFile(path.join(directory,'lovart-connection.json'),JSON.stringify({endpoint:'https://offline.invalid',toolName:'image',fields:{prompt:'prompt',image:'image'}}));
-    const adapter=createLovartAdapter(directory,{list:async()=>[]});
+    const credentials={list:vi.fn(async()=>[])};
+    const adapter=createLovartAdapter(directory,credentials);
     const pending=adapter.generate({}, {runId:'run-one'}).catch(error=>error);
     adapter.abortRun('run-one');
     expect((await pending).name).toBe('AbortError');
+    expect(credentials.list).not.toHaveBeenCalled();
   }finally{await fs.rm(directory,{recursive:true,force:true});}
 });
 it('records actual mapped Lovart result metadata without inventing completed status or model', () => {

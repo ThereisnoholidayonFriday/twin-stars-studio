@@ -2,7 +2,7 @@ import LocalFiles from './LocalFiles';
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Check, Download, FileText, FolderPlus, Grid2X2, ImagePlus, Pencil, Search } from 'lucide-react';
-import type { Asset, DocumentAsset, Project } from '../types';
+import type { Asset, DocumentAsset, MaterialRole, Project } from '../types';
 import { activeAssets } from '../lifecycle';
 import { projectFolders, linkedFolderPatch } from '../projectResources';
 import { importProjectFolders } from '../projectFolderImport';
@@ -19,6 +19,8 @@ type MaterialsView = { tab: 'images' | 'documents'; query: string; page: number;
 const viewStates = new Map<string, MaterialsView>();
 
 const PAGE_SIZE = 60;
+const roles = [['product','产品图'],['requirements','图需文档'],['training','培训文件'],['reference','风格 / 场景参考'],['custom','自定义资料']] as const;
+function MaterialPurpose({item,onChange}:{item:Asset|DocumentAsset;onChange:(role?:MaterialRole)=>void}) { return <label className="material-purpose">资料用途<select aria-label={item.name+'的资料用途'} value={item.materialRole||''} onChange={e=>onChange(e.target.value as MaterialRole||undefined)}><option value="">未指定</option>{roles.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>; }
 function MaterialThumbnail({ asset }: { asset: Asset }) {
   const thumbnail = useImageThumbnail(asset.url, true);
   return thumbnail ? <img src={thumbnail} alt={asset.name} loading="lazy" decoding="async" /> : <span className="project-materials-thumbnail-placeholder" aria-hidden="true" />;
@@ -33,6 +35,7 @@ export default function ProjectMaterials({ project, getProject, onChange, onClos
   referenceLabel?: string;
   onCollect?: (assets: Asset[]) => void;
 }) {
+  const purpose = (itemId:string, materialRole?:MaterialRole) => { const current=getProject();const patch:Partial<Project>={assets:current.assets.map(item=>item.id===itemId?{...item,materialRole}:item)};for(const key of ['documents','brandDocuments','brandLogoDocuments','brandFontDocuments','researchDocuments'] as const) if(current[key]) patch[key]=current[key]!.map(item=>item.id===itemId?{...item,materialRole}:item);onChange(patch); };
   const dialog = useRef<HTMLDialogElement>(null), alive = useRef(true), importing = useRef(false), initial = useRef(false);
   const pendingFolders = useRef(new Set<string>()), refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const remembered = useRef(viewStates.get(project.id));
@@ -157,8 +160,8 @@ export default function ProjectMaterials({ project, getProject, onChange, onClos
           <button type="button" className="project-materials-thumbnail" aria-label={`预览${asset.name}`} onClick={() => setPreview(asset)}><MaterialThumbnail asset={asset} /></button>
           <label className="project-materials-select"><input type="checkbox" aria-label={`选择${asset.name}`} checked={selectedImages.includes(asset.id)} onChange={() => toggle(asset.id, 'images')} /><span title={asset.name}>{asset.name}</span>{selectedImages.includes(asset.id) && <Check size={14} />}</label>
           <small title={materialSource(asset)}>{materialImageKind(asset)} · {asset.folderSource?.folderName || '当前项目'}</small>
-          <div className="project-materials-item-actions"><button type="button" disabled={busy} onClick={() => { onReference([asset], []); onClose(); }}>引用</button><button type="button" disabled={busy} onClick={() => { onEdit(asset); onClose(); }}>编辑</button><button type="button" disabled={busy} onClick={() => { onCanvas(asset); onClose(); }}>画布</button></div>
-        </article>)}</div> : <div className="project-materials-documents">{shownDocuments.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(item => <article key={item.id}><input type="checkbox" aria-label={`选择${item.name}`} checked={selectedDocuments.includes(item.id)} onChange={() => toggle(item.id, 'documents')} /><FileText size={22} /><button type="button" className="project-materials-document-title" onClick={() => setPreview(item)}><strong>{item.name}</strong><small>{materialSource(item)}</small></button><button type="button" onClick={() => setPreview(item)}>预览</button><button type="button" disabled={saving || !item.storageKey} onClick={() => void download(item)} aria-label={`保存${item.name}原文件`}><Download size={16} /></button></article>)}</div>}
+          <MaterialPurpose item={asset} onChange={role=>purpose(asset.id,role)}/><div className="project-materials-item-actions"><button type="button" disabled={busy} onClick={() => { onReference([asset], []); onClose(); }}>引用</button><button type="button" disabled={busy} onClick={() => { onEdit(asset); onClose(); }}>编辑</button><button type="button" disabled={busy} onClick={() => { onCanvas(asset); onClose(); }}>画布</button></div>
+        </article>)}</div> : <div className="project-materials-documents">{shownDocuments.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(item => <article key={item.id}><input type="checkbox" aria-label={`选择${item.name}`} checked={selectedDocuments.includes(item.id)} onChange={() => toggle(item.id, 'documents')} /><FileText size={22} /><button type="button" className="project-materials-document-title" onClick={() => setPreview(item)}><strong>{item.name}</strong><small>{materialSource(item)}</small></button><MaterialPurpose item={item} onChange={role=>purpose(item.id,role)}/><button type="button" onClick={() => setPreview(item)}>预览</button><button type="button" disabled={saving || !item.storageKey} onClick={() => void download(item)} aria-label={`保存${item.name}原文件`}><Download size={16} /></button></article>)}</div>}
         {!count && <p className="project-materials-empty">{searching ? '正在搜索资料…' : query ? '没有找到匹配的素材。' : loading ? '正在载入关联资料…' : '关联文件夹或上传资料后，可在这里浏览和选用。'}</p>}
       </div>
       <div className="project-materials-meta"><span>{count ? `${currentPage * PAGE_SIZE + 1}–${Math.min((currentPage + 1) * PAGE_SIZE, count)} / ${count}` : '0 项'}</span>{count > PAGE_SIZE && <div><button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><button type="button" disabled={(currentPage + 1) * PAGE_SIZE >= count} onClick={() => setPage(currentPage + 1)}>下一页</button></div>}

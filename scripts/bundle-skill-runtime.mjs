@@ -29,7 +29,7 @@ async function walk(dir) {
 await walk(path.join(root, 'skills'));
 await walk(path.join(root, 'adapters'));
 await fs.writeFile(path.join(root, 'skills-manifest.json'), JSON.stringify({
-  id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2', adapterVersion: 1,
+  id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.3', adapterVersion: 1, selectionAdapterVersion: 2,
   source: 'User supplied Twin Stars Agent Max', files,
 }, null, 2));
 console.log(`Bundled ${Object.keys(files).length} skill resources.`);

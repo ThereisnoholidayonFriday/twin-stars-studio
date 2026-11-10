@@ -304,9 +304,9 @@ export default function PromptLibrary({
     <section className="prompt-library" aria-label="提示词库">
       <header className="prompt-library-heading">
         <div>
-          <span className="eyebrow">PROMPT COLLECTION</span>
+
           <h1>提示词库</h1>
-          <p>收好反推模板，也留下每一次值得复用的结果。</p>
+
         </div>
         <div className="prompt-toolbar">
           <label className="button secondary">
@@ -520,7 +520,7 @@ export default function PromptLibrary({
                 ))}
               </select>
             </label>
-            <small>模板创建图片反推节点；成果创建可编辑文本节点。</small>
+
           </div>
           {filtered.length ? (
             <div className="prompt-grid">

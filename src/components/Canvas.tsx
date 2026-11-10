@@ -585,6 +585,34 @@ function CanvasWorkspace({
   >([]);
   const [logOpen, setLogOpen] = useState(false);
   const [handTool, setHandTool] = useState(false);
+  const [spacePanning, setSpacePanning] = useState(false);
+  const panning = handTool || spacePanning;
+  useEffect(() => {
+    if (!visible) { setSpacePanning(false); return; }
+    const release = () => setSpacePanning(false);
+    const press = (event: KeyboardEvent) => {
+      if ((event.code !== 'Space' && event.key !== ' ') || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('input,textarea,select,[contenteditable]') ||
+          document.querySelector('.editor-overlay,.modal-backdrop,.ma-backdrop') ||
+          (target?.closest('button,a,[role="button"]') && !target.closest('.canvas-tools,.canvas-node-drag-surface'))) return;
+      event.preventDefault();
+      setSpacePanning(true);
+    };
+    const keyup = (event: KeyboardEvent) => { if (event.code === 'Space' || event.key === ' ') release(); };
+    const visibilityChange = () => { if (document.hidden) release(); };
+    window.addEventListener('keydown', press);
+    window.addEventListener('keyup', keyup);
+    window.addEventListener('blur', release);
+    document.addEventListener('visibilitychange', visibilityChange);
+    return () => {
+      window.removeEventListener('keydown', press);
+      window.removeEventListener('keyup', keyup);
+      window.removeEventListener('blur', release);
+      document.removeEventListener('visibilitychange', visibilityChange);
+      release();
+    };
+  }, [visible]);
   const [toolMenu, setToolMenu] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteTab, setPaletteTab] = useState<"nodes" | "workflows">("nodes");
@@ -2472,7 +2500,6 @@ function CanvasWorkspace({
       }
       const key = e.key.toLowerCase(),
         command = e.ctrlKey || e.metaKey;
-      if (!command && key === 'h') { setHandTool(true); e.preventDefault(); }
       if (!command && key === 'v') { setHandTool(false); e.preventDefault(); }
       // Copy/paste must reach the native clipboard events, including image bytes.
       if (command && ["a", "d", "g", "y", "f", "k"].includes(key)) {
@@ -3311,7 +3338,7 @@ function CanvasWorkspace({
   return (
     <div
       ref={workspaceElement}
-      className="canvas-workspace"
+      className={`canvas-workspace${panning ? " is-panning" : ""}`}
       onPointerDownCapture={(event) => {
         const target = event.target as HTMLElement;
         if (!target.closest(".canvas-context-menu")) setNodeMenu(null);
@@ -3460,38 +3487,18 @@ function CanvasWorkspace({
       <div className="canvas-body">
         <nav className="canvas-tools" aria-label="画布工具">
           <button
-            className={!handTool ? "active" : ""}
+            className={!panning ? "active" : ""}
             onClick={() => setHandTool(false)}
             title="选择 · V"
           >
             <MousePointer2 size={20} />
             <span>选择</span>
           </button>
-          <button title="抓手 · H" aria-label="抓手工具" className={handTool ? 'active' : ''} onClick={() => setHandTool(true)}><Hand size={20}/></button>
+          <button title="抓手 · 按住空格" aria-label="抓手工具" aria-keyshortcuts="Space" aria-pressed={panning} className={panning ? 'active' : ''} onClick={() => setHandTool(true)}><Hand size={20}/></button>
           <button title="画布资产" aria-label="画布资产" onClick={() => setNavigatorOpen(v => !v)}><Search size={20}/></button>
           {onAssetFolders && <button title="关联资产文件夹" aria-label="关联资产文件夹" onClick={onAssetFolders}><FolderOpen size={20}/></button>}
           <button title="画布对话" aria-label="画布对话" onClick={() => { setAssistantOpen(v => !v); setNodeSidebarOpen(false); setInspectorOpen(false); }}><MessageSquare size={20}/></button>
           <button title="生成历史" aria-label="生成历史" onClick={() => setLogOpen(v => !v)}><ListChecks size={20}/></button>
-          <button title="导入图片或 TXT 文本" onClick={() => fileInput.current?.click()}>
-            <ImagePlus size={20} />
-            <span>图片</span>
-          </button>
-          <button title="添加提示词" onClick={() => createNode("prompt")}>
-            <TextCursorInput size={20} />
-            <span>文本</span>
-          </button>
-          <button
-            title="将选中图片组合；未选中时创建空组"
-            onClick={groupSelected}
-          >
-            <Group size={20} />
-            <span>创建组</span>
-          </button>
-          <div className="canvas-tool-divider" />
-          <button title="生成图片" onClick={() => createNode("generate")}>
-            <Sparkles size={20} />
-            <span>生成</span>
-          </button>
           {CANVAS_PRESETS.length > 0 && (
             <button
               title="插入工作流模板"
@@ -3505,17 +3512,6 @@ function CanvasWorkspace({
               <span>工作流</span>
             </button>
           )}
-          <button
-            className={toolMenu ? "active" : ""}
-            title="全部功能"
-            onClick={() => {
-              setPaletteTab("nodes");
-              setToolMenu((v) => !v);
-            }}
-          >
-            <Plus size={20} />
-            <span>节点</span>
-          </button>
           <div className="canvas-tools-bottom">
             <button
               title="快捷键 ?"
@@ -3523,9 +3519,6 @@ function CanvasWorkspace({
               onClick={() => setShowShortcuts((value) => !value)}
             >
               <Keyboard size={18} />
-            </button>
-            <button title="模型设置" onClick={onSettings}>
-              <Settings2 size={18} />
             </button>
           </div>
         </nav>
@@ -3806,7 +3799,7 @@ function CanvasWorkspace({
               multiSelectionKeyCode="Shift"
               panActivationKeyCode="Space"
               panOnDrag={[0, 1]}
-              nodesDraggable={!handTool}
+              nodesDraggable={!panning}
               onSelectionEnd={(event) => {
                 const captured = boxSelectionRef.current;
                 boxSelectionRef.current = null;

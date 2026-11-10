@@ -1,7 +1,8 @@
 {
   "id": "twin-stars-agent-max",
-  "version": "6.0-commercial-v1-studio.2",
+  "version": "6.0-commercial-v1-studio.3",
   "adapterVersion": 1,
+  "selectionAdapterVersion": 2,
   "source": "User supplied Twin Stars Agent Max",
   "files": {
     "skills/automated-visual-production/agents/openai.yaml": "92e07f6e6b648659cdd700281c947664ee87f8d86486ae8466d4f676765d2d1e",
@@ -113,7 +114,7 @@
     "skills/twin-stars-agent-max/scripts/source_binding.py": "ca3e1ea61abc97e22fd20fbe304deccca1eaaf0b5131525c3558c684f24045c8",
     "skills/twin-stars-agent-max/scripts/source_delivery.py": "bd9837b8d9602a0da77d85783fb274040aee6485517dce138fccddebf0eac83c",
     "skills/twin-stars-agent-max/scripts/twin_stars.py": "f5d4846bd652442860d2430224930c4f21eeb36bf535033098460c759c1bef38",
-    "skills/twin-stars-agent-max/scripts/v6_runtime.py": "ec031f0415d9774c3c5c9cd273ac27c0189a7d14392e09126801eaa903c8b0ce",
+    "skills/twin-stars-agent-max/scripts/v6_runtime.py": "3d5cde3ff4c308ef7a7417a26490e8701d3368ab92fd9827f7319e156a506927",
     "skills/twin-stars-agent-max/scripts/v6_storage.py": "ae342e8c276bcac9fa2b2c29712fc8bb1043f51b4194286b264ba7e5af450827",
     "skills/twin-stars-agent-max/scripts/validate_workflow_state.py": "af2f0891c160ca724fa754133d2237c50ae01e7ea578c39d8a0d7ac60aa20468",
     "skills/twin-stars-agent-max/SKILL.md": "2e480a948d7eb85a39e6143888a1a0a018220f8d01956446a63e5783d6d51fa1",
@@ -138,6 +139,7 @@
     "skills/visual-qa-delivery/scripts/validate_commercial_project.py": "7406d569aa1fa07e0ee97bb4f3bcf74610d48ae1b4bf180cc7f0dcd41ea0061d",
     "skills/visual-qa-delivery/scripts/validate_v6.py": "32473dd2bdda533abe0ff2a06bb5959c168e6dd5428296b8c1cc7bd9b3af94ae",
     "skills/visual-qa-delivery/SKILL.md": "d86f4d34cdadc821e430142ce1b4a606473658d4bdf478405361053c6f96b14b",
-    "adapters/image_convert.py": "76d88fc61510b480da733f0893f8f46327041a8047e6be3c79bf1d7406c0cccb"
+    "adapters/image_convert.py": "76d88fc61510b480da733f0893f8f46327041a8047e6be3c79bf1d7406c0cccb",
+    "adapters/multi-direction-v2.md": "bd20f228a9a98eb42f4485155d62d5ddb27bab5d5a96d7f9f1249b7ae23f1f2e"
   }
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type MouseEvent, type KeyboardEvent } from "react";
 import { Pin } from "lucide-react";
 import type { Project } from "../types";
 import { activeConversationId } from "../projectConversations";
@@ -6,6 +6,13 @@ import { projectTreeItems, type ProjectItemKind, type ProjectTreeItem } from "..
 import { isActiveItem, itemStatus, type LifecycleAction } from "../lifecycle";
 import { LifecycleActions } from "./LifecycleControls";
 import "./ProjectTree.css";
+function openRowMenu(event: MouseEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>) {
+  if(event.type==='keydown' && !((event as KeyboardEvent).key==='ContextMenu'||(event as KeyboardEvent).key==='F10'&&(event as KeyboardEvent).shiftKey))return;
+  if((event.target as HTMLElement).closest('input'))return;
+  event.preventDefault();event.stopPropagation();
+  const menu=event.currentTarget.querySelector<HTMLDetailsElement>(':scope > .lifecycle-menu');
+  if(menu){menu.open=true;menu.querySelector<HTMLElement>('summary')?.focus();}
+}
 
 export default function ProjectTree({
   project, active, mode, onOpen, onAdd, onAddConversation,
@@ -32,7 +39,7 @@ export default function ProjectTree({
   const renderItem = (item: ProjectTreeItem) => {
     const status = itemStatus(item);
     const selected = active && mode === item.kind && (item.kind === 'canvas' ? project.activeCanvasId === item.id : activeConversationId(project) === item.id);
-    return <div key={item.id} className="project-tree-child">
+    return <div key={item.id} className="project-tree-child" onContextMenu={openRowMenu} onKeyDown={openRowMenu}>
       {editing === item.id ? <input
         autoFocus
         aria-label={item.kind === 'canvas' ? '画布名称' : '子对话名称'}
@@ -58,7 +65,7 @@ export default function ProjectTree({
     </div>;
   };
   return <div className="project-tree">
-    <div className="project-tree-heading">
+    <div className="project-tree-heading" onContextMenu={openRowMenu} onKeyDown={openRowMenu}>
       <button className="project-tree-title" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} onDoubleClick={onRenameProject}>
         {expanded ? '▾' : '▸'} {project.pinnedAt && <Pin size={11} aria-label="已置顶" />} {project.name}
       </button>

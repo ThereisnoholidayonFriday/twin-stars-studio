@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { studioCall } from '../studioServices';
+import { saveOriginalImage } from '../imageDownloads';
 import './RunDeliverables.css';
 
 const labels: Record<string, string> = {
@@ -8,6 +9,26 @@ const labels: Record<string, string> = {
   awaiting_review: '待审核', pending: '待制作', not_selected: '未选入当前范围', awaiting_approval: '待方案确认', needs_probe: '规格待实测',
 };
 const deliveryLabels: Record<string, string> = { complete: '完整交付', partial: '部分交付', delivered_unreviewed: '未审核交付' };
+
+function RunGalleryImage({ run, asset, disabled }: { run: any; asset: any; disabled: boolean }) {
+  const [url, setUrl] = useState(''), [error, setError] = useState(''), [saving, setSaving] = useState(false), [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true; setUrl(''); setError('');
+    void studioCall('runs.image', { id: run.id, assetId: asset.assetId, attemptId: asset.attemptId }).then(value => { if (active) setUrl(value); }).catch(cause => { if (active) setError(cause.message); });
+    return () => { active = false; };
+  }, [run.id, asset.assetId, asset.attemptId, retry]);
+  const downloadReady = run.deliveryInfo && !run.deliveryInfo.stale && run.deliveryInfo.assetIds?.includes(asset.assetId);
+  return <article><div className="run-gallery-image">{url ? <img src={url} alt={`${asset.assetId} 当前图片`}/> : <p>{error || '正在读取图片…'}</p>}</div>
+    <strong>{asset.assetId}</strong><small>{asset.width} × {asset.height} · {labels[asset.status] || asset.status}</small>
+    <RunImagePreview runId={run.id} asset={asset}/>
+    <button className="button secondary" disabled={disabled || saving || !downloadReady} onClick={async () => {
+      setSaving(true); setError('');
+      try { const file = await studioCall('runs.download-image', { id: run.id, assetId: asset.assetId, version: run.deliveryInfo.version }); await saveOriginalImage(file.source, file.name); }
+      catch (cause) { setError((cause as Error).message); } finally { setSaving(false); }
+    }}>{saving ? '核对并下载…' : '下载当前图片'}</button>
+    {!downloadReady && <small>纳入有效交付清单后可下载</small>}{error && <p role="alert">{error}<button className="button secondary" onClick={() => setRetry(n => n + 1)}>重新读取</button></p>}
+  </article>;
+}
 
 export function RunImagePreview({ runId, asset }: { runId: string; asset: any }) {
   const [url, setUrl] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false), [zoom, setZoom] = useState(false), [size, setSize] = useState('');
@@ -46,6 +67,7 @@ export default function RunDeliverables({ run, busy, onPartial, onProbe, onRevis
   }
   return <section className="run-deliverables" aria-label="逐图制作与交付">
     <h3>制作清单与交付</h3><p>每张图片关联需求、文案、提示词、当前版本和审核。样图、失败与返修共用额度。</p>
+    <div className="run-delivery-gallery">{run.assetTasks.filter((asset: any) => asset.inScope && asset.attemptId).map((asset: any) => <RunGalleryImage key={asset.assetId} run={run} asset={asset} disabled={busy || active}/>)}</div>
     {onRevise && <div className="coordinator-scoped-revision"><strong>局部返修 · 已选 {selected.length} 张</strong><textarea aria-label="局部返修要求" value={revision} onChange={event => setRevision(event.target.value)} placeholder="说明需要修改的内容和必须保留的部分" maxLength={6000}/><button className="button secondary" disabled={busy || active || !selected.length || !revision.trim() || run.storage?.state === 'failed'} onClick={() => void onRevise(selected, revision.trim()).then(ok => { if (ok) { setRevision(''); setSelected([]); } })}>仅修订选中图片</button></div>}
     <div className="skill-table-wrap"><table className="skill-table"><thead><tr><th>图片 / 尺寸</th><th>当前结果</th><th>已用 / 上限</th><th>问题与版本</th></tr></thead><tbody>
       {run.assetTasks.map((asset: any) => <tr key={asset.assetId}><td>{onRevise && asset.inScope && <input type="checkbox" aria-label={`选择返修 ${asset.assetId}`} checked={selected.includes(asset.assetId)} disabled={busy || active} onChange={event => setSelected(ids => event.target.checked ? [...ids, asset.assetId] : ids.filter(id => id !== asset.assetId))}/>}<b>{asset.assetId}</b><small>{asset.width} × {asset.height} · {asset.deliverable ? '独立成品' : '风格预览'}</small></td><td>{labels[asset.status] || asset.status}{!asset.inScope && asset.status !== 'not_selected' && <small>不在当前制作范围</small>}</td><td>{asset.used} / {asset.ceiling}<small>当前可用 {asset.remaining} 次</small></td><td>
@@ -61,7 +83,7 @@ export default function RunDeliverables({ run, busy, onPartial, onProbe, onRevis
       {delivery && <><p>{delivery.assetIds?.length || 0} 张图片 · {delivery.fileCount || 0} 个文件{delivery.contents?.length ? `，包含${delivery.contents.join('、')}。` : '。'}</p>{delivery.status === 'partial' && <p>单图已通过；本包不代表整套审核完成。</p>}{delivery.status === 'delivered_unreviewed' && <p>按明确要求跳过终检，图片质量尚未认证。</p>}
         {delivery.unfinished?.length > 0 && <details open><summary>尚未完成 {delivery.unfinished.length} 张</summary>{delivery.unfinished.map((item: any) => <p key={item.asset_id}>{item.asset_id}：{item.reason}</p>)}</details>}
         {delivery.stale && <p role="alert">交付包需重新生成：{delivery.issues.join('；')}</p>}
-        <div className="skill-actions"><button className="button primary" disabled={busy || saving || active || delivery.stale} onClick={() => void act('runs.export')}>{saving ? '核对并保存…' : '另存交付包'}</button><button className="button secondary" disabled={busy || saving || active || delivery.stale} onClick={() => void act('runs.open-delivery')}>打开交付文件夹</button></div>
+        <div className="skill-actions"><button className="button primary" disabled={busy || saving || active || delivery.stale} onClick={() => void act('runs.export')}>{saving ? '核对并保存…' : '下载全部图片及交付文件'}</button><button className="button secondary" disabled={busy || saving || active || delivery.stale} onClick={() => void act('runs.open-delivery')}>打开交付文件夹</button></div>
       </>}
       {run.coordinator?.reviewedAssets > 0 && run.status !== 'complete' && <button className="button secondary" disabled={busy || saving || active} onClick={onPartial}>生成当前合格图片的交付包</button>}
       {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}

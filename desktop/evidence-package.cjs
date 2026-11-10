@@ -3,7 +3,7 @@ const { splitMaterialText } = require('./material-text.cjs');
 const VERSION = 'source-evidence-1';
 const FACT_ROLES = ['product_master', 'requirements', 'copy_master'];
 const sourceKey = row => JSON.stringify([row.folderId || null, row.version || null, row.fileSha256 || null, row.sourceId || null, row.relativePath || null, row.locator || row.source || null, row.parentSourceStart ?? row.sourceStart ?? null, row.metadataType || null, row.metadataHash || null]);
-const sourceFields = row => Object.fromEntries(['folderId', 'fileId', 'sourceId', 'version', 'fileSha256', 'relativePath', 'locator'].filter(key => row[key] !== undefined).map(key => [key, row[key]]));
+const sourceFields = row => Object.fromEntries(['materialRole', 'fileId', 'folderId', 'sourceId', 'version', 'fileSha256', 'relativePath', 'locator'].filter(key => row[key] !== undefined).map(key => [key, row[key]]));
 function imageSources(image) {
   const metadata = sourceFields(image);
   const own = Object.keys(metadata).length ? { ...metadata, locator: image.locator || image.name } : image.name;
@@ -52,7 +52,7 @@ function evidenceRecords(sourceTexts = [], notes = [], images = [], prompt = '')
     // Legacy checkpoints contain only names. Match only unqualified sources;
     // an explicit conflicting folder or version must never fall back to name.
     if (!matching.length) matching = images.filter(image => imageSources(image).some(source => typeof source === 'string' && source === (row.locator || row.source)));
-    const imageRefs = matching.map(image => ({ view_id: image.view_id, path: image.path || image.local_path, sha256: image.sha256 }));
+    const imageRefs = matching.map(image => ({ view_id: image.view_id, path: image.path || image.local_path, sha256: image.sha256, ...(image.materialRole ? { materialRole: image.materialRole } : {}) }));
     add({ kind: matching.length ? 'visual_observation' : 'observation', source: row.locator || row.source || '项目资料', ...sourceFields(row),
       ...(imageRefs.length === 1 ? { image: imageRefs[0] } : imageRefs.length ? { images: imageRefs } : {}) }, typeof row.note === 'string' ? row.note : JSON.stringify(row.note), 3000);
     addLocations(row);
@@ -80,10 +80,15 @@ function mergeImageSources(images) {
   for (const [index, image] of images.entries()) {
     const key = image.sha256 || Symbol(index), old = grouped.get(key);
     const sources = [...(old ? imageSources(old) : []), ...imageSources(image)];
-    grouped.set(key, { ...(old || image), sources: [...new Map(sources.map(source => [JSON.stringify(source), source])).values()] });
+    const roles = [...new Set([...(old?.materialRoles || (old?.materialRole ? [old.materialRole] : [])), ...(image.materialRole ? [image.materialRole] : [])])];
+    grouped.set(key, { ...(old || image), ...(roles.length ? { materialRoles: roles, materialRole: roles.includes('product') ? 'product' : roles.find(role => role !== 'unspecified') || 'unspecified' } : {}), sources: [...new Map(sources.map(source => [JSON.stringify(source), source])).values()] });
   }
   // Preserve the old single-source shape for existing projects and checkpoints.
   return [...grouped.values()].map(image => image.sources.length === 1 && image.sources[0] === image.name ? Object.fromEntries(Object.entries(image).filter(([key]) => key !== 'sources')) : image);
+}
+function assertProductReferenceRoles(images, product) {
+  const nonProduct = new Set((images || []).filter(image => image.materialRole !== 'product' && (image.materialRoles || [image.materialRole]).some(role => ['reference', 'training', 'custom'].includes(role))).map(image => image.sha256));
+  if (product?.evidence_views?.some(view => nonProduct.has(view.sha256))) throw new Error('参考图、培训或自定义图片不能充当产品身份；请依据产品图修正 evidence_views');
 }
 function recordIds(bundle) {
   const ids = new Set();
@@ -208,4 +213,4 @@ const ROLE_DEPENDENCIES = {
 function roleContext(role, controls) {
   return Object.fromEntries(['policy', ...(ROLE_DEPENDENCIES[role] || [])].filter(key => controls[key]).map(key => [key, controls[key]]));
 }
-module.exports = { VERSION, FACT_ROLES, evidenceRecords, evidencePackets, sourceOverview, mergeImageSources, verifyEvidenceCoverage, verifySourceQuotes, roleContext };
+module.exports = { assertProductReferenceRoles, VERSION, FACT_ROLES, evidenceRecords, evidencePackets, sourceOverview, mergeImageSources, verifyEvidenceCoverage, verifySourceQuotes, roleContext };

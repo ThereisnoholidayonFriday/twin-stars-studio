@@ -32,3 +32,5 @@ body:has(.canvas-mode) .project-materials-dialog :is(.project-materials-toolbar,
 body:has(.canvas-mode) .project-materials-dialog .project-materials-tabs button[aria-selected=true]{background:#173d68;color:#badcff}
 body:has(.canvas-mode) .project-materials-dialog .material-primary{background:#0066d6;color:#fff;border-color:#0066d6}
 body:has(.canvas-mode) .project-materials-dialog .project-materials-error{background:#45292d;color:#ffbdc3}
+
+.material-purpose{display:flex;align-items:center;gap:6px;font-size:11px;color:#687788;margin:6px 10px}.material-purpose select{flex:1;min-width:80px;max-width:150px;border:1px solid #dce2e8;border-radius:5px;background:transparent;color:inherit;padding:4px}

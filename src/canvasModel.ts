@@ -186,7 +186,7 @@ export async function requestCanvasModel(
     if (issue) throw new Error(issue);
     const source = input.references.find(r => r.role === 'source') || input.references[0];
     if (input.operation === 'layer-separate') {
-      layers = await separateCanvasLayers(source, input.model, input.plannerModel, params, signal);
+      layers = await separateCanvasLayers(source, input.model, input.plannerModel, params, signal, input.project);
       signal.throwIfAborted();
       return { ok: true, layers, pages, text: '', images: [source.url], error: '', elapsedMs: Math.round(performance.now() - started), taskId, callDetails, requestPrompt };
     }
@@ -215,6 +215,7 @@ export async function requestCanvasModel(
       signal.throwIfAborted();
       if (image) onProgress?.(progressIndex, { stage: "preparing" });
       const result = await modelRequest(input.model, image ? "image" : "chat", {
+        project: input.project, scope: { projectId: input.project?.id || "workspace", channel: "canvas", sessionId: input.project?.activeCanvasId },
         signal,
         ...(image && onProgress
           ? {

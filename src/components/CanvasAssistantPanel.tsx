@@ -1,12 +1,11 @@
 import InlineDisplay from './InlineDisplay';
-import InlineInput, { insertInline } from './InlineInput';
+import InlineInput from './InlineInput';
 import { compileInline, encodePart, decodeParts, displayInline } from '../inlineContent';
 import { ResourceSources } from "./ProjectResources";
 import { projectFolders, type ResourceSource } from "../projectResources";
 import { memberTaskIssue } from "../projectMembers";
 
 import { useProjectActivity } from "../projectActivity";
-import { useConfirm } from "./LifecycleControls";
 import { useEffect, useRef, useState } from "react";
 import {
   MessageSquare,
@@ -17,7 +16,6 @@ import {
   Play,
   Copy,
   Trash2,
-  RotateCcw,
 
 } from "lucide-react";
 import type { ModelConfig, Project } from "../types";
@@ -33,6 +31,7 @@ import {
 import "./CanvasAssistantPanel.css";
 import RequestElapsed from "./RequestElapsed";
 import CoordinatorQuestions from './CoordinatorQuestions';
+import AgentTaskTimeline from './AgentTaskTimeline';
 import { useSkillPicker } from "./useSkillPicker";
 import { resolveSkillPrompt } from "../skillInvocation";
 
@@ -67,9 +66,8 @@ export default function CanvasAssistantPanel(props: Props) {
   const refs = compileInline(question).images;
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const skillPicker = useSkillPicker(question, setQuestion, inputRef);
-  const [memberMenu, setMemberMenu] = useState(false);
+
   const [mentionClosed, setMentionClosed] = useState(false);
-  const [editing, setEditing] = useState(true);
   const [busy, setBusy] = useState(false);
   const [startedAt, setStartedAt] = useState(0);
   const [error, setError] = useState("");
@@ -77,38 +75,19 @@ export default function CanvasAssistantPanel(props: Props) {
   const [runIds, setRunIds] = useState<string[]>([]);
   const controller = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const confirm = useConfirm();
-  const [showDeleted, setShowDeleted] = useState(false);
   const [visibleCount, setVisibleCount] = useState(60);
   useProjectActivity(project.id, busy);
   useEffect(() => {
     props.onBusyChange?.(busy);
   }, [busy, props.onBusyChange]);
   const history = canvasChatMessages(project.canvasChat);
-  const matchingMessages = history.filter((m) =>
-    showDeleted ? !!m.deletedAt : !m.deletedAt,
-  );
+  const matchingMessages = history.filter((m) => !m.deletedAt);
   const messages = matchingMessages.slice(-visibleCount);
-  const manageMessages = async (id?: string) => {
-    if (!id && controller.current) return;
-    if (
-      !id &&
-      !(await confirm({
-        title: "清空画布对话？",
-        description: "消息移到已删除消息，可恢复。画布节点和图片保留。",
-        confirmLabel: "清空对话",
-      }))
-    )
-      return;
-    if (!id && controller.current) return;
+  const deleteMessage = (id: string) => {
     props.onHistoryChange(
       canvasChatMessages(props.getProject().canvasChat).map((m) =>
-        !id || m.id === id
-          ? {
-              ...m,
-              deletedAt:
-                id && showDeleted ? undefined : new Date().toISOString(),
-            }
+        m.id === id
+          ? { ...m, deletedAt: new Date().toISOString() }
           : m,
       ),
     );
@@ -122,7 +101,7 @@ export default function CanvasAssistantPanel(props: Props) {
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "nearest" });
   }, [messages.length, busy]);
-  useEffect(() => { const close=(e:Event)=>{if(e.type==='keydown' && (e as KeyboardEvent).key!=='Escape')return;if(e.type==='keydown'||!(e.target as HTMLElement).closest('.canvas-assistant-members'))setMemberMenu(false);if(e.type==='keydown'||!(e.target as HTMLElement).closest('.canvas-assistant-mentions,.inline-input'))setMentionClosed(true);};document.addEventListener('pointerdown',close,true);document.addEventListener('keydown',close,true);return()=>{document.removeEventListener('pointerdown',close,true);document.removeEventListener('keydown',close,true)}} ,[]);
+  useEffect(() => { const close=(e:Event)=>{if(e.type==='keydown' && (e as KeyboardEvent).key!=='Escape')return;if(e.type==='keydown'||!(e.target as HTMLElement).closest('.canvas-assistant-mentions,.inline-input'))setMentionClosed(true);};document.addEventListener('pointerdown',close,true);document.addEventListener('keydown',close,true);return()=>{document.removeEventListener('pointerdown',close,true);document.removeEventListener('keydown',close,true)}} ,[]);
   const addRefs = (ids: string[]) => {
     const next = [...new Set([...refs, ...ids])];
     if (next.length > 8) {
@@ -202,7 +181,7 @@ export default function CanvasAssistantPanel(props: Props) {
         snapshot,
         invocation.prompt,
         history.filter((m) => !m.deletedAt),
-        editing,
+        true,
         abort.signal,
         props.getProject(),
         setProgress,
@@ -216,8 +195,7 @@ export default function CanvasAssistantPanel(props: Props) {
         invocation.instructions,
       );
       abort.signal.throwIfAborted();
-      const applied = editing
-        ? props.onApply(
+      const applied = props.onApply(
             reply,
             snapshot,
             imageModels.find(
@@ -227,12 +205,11 @@ export default function CanvasAssistantPanel(props: Props) {
                   reply.createImage?.referenceIds.length ? "edit" : "generate",
                 ),
             ),
-          )
-        : { changedIds: [], createdIds: [] };
+          );
       const ids = [...applied.changedIds, ...applied.createdIds];
       setRunIds(ids);
-      const status = editing
-        ? `\n\n${ids.length ? `已修改 ${applied.changedIds.length} 个节点，新建 ${applied.createdIds.length} 个节点。可用画布撤销恢复；图片尚未生成。` : "本轮未修改画布。"}`
+      const status = ids.length
+        ? `\n\n已修改 ${applied.changedIds.length} 个节点，新建 ${applied.createdIds.length} 个节点。可用画布撤销恢复；图片尚未生成。`
         : "";
       message(reply.answer + status, "assistant", ids, reply.sourceRecords);
     } catch (e) {
@@ -274,20 +251,6 @@ export default function CanvasAssistantPanel(props: Props) {
         </button>
       </header>
       <p className="canvas-assistant-routing">根据引用内容自动分配项目成员</p>
-      <div className="management-actions" style={{ padding: "8px 14px" }}>
-        <button onClick={() => setShowDeleted((value) => !value)}>
-          {showDeleted ? "返回对话" : "已删除消息"} ·{" "}
-          {history.filter((m) => m.deletedAt).length}
-        </button>
-        {!showDeleted && (
-          <button
-            disabled={busy || props.running || !messages.length}
-            onClick={() => void manageMessages()}
-          >
-            清空对话
-          </button>
-        )}
-      </div>
       <div className="canvas-assistant-history" aria-live="polite">
         {!messages.length && (
           <div className="canvas-assistant-empty">
@@ -313,7 +276,6 @@ export default function CanvasAssistantPanel(props: Props) {
               role="group"
               aria-label="消息操作"
             >
-              {!showDeleted && (
                 <button
                   title="复制消息"
                   aria-label="复制消息"
@@ -333,13 +295,12 @@ export default function CanvasAssistantPanel(props: Props) {
                 >
                   <Copy size={14} />
                 </button>
-              )}
               <button
-                title={showDeleted ? "恢复消息" : "删除消息"}
-                aria-label={showDeleted ? "恢复消息" : "删除消息"}
-                onClick={() => void manageMessages(m.id)}
+                title="删除消息"
+                aria-label="删除消息"
+                onClick={() => deleteMessage(m.id)}
               >
-                {showDeleted ? <RotateCcw size={14} /> : <Trash2 size={14} />}
+                <Trash2 size={14} />
               </button>
             </div>
           </article>
@@ -369,17 +330,11 @@ export default function CanvasAssistantPanel(props: Props) {
               运行：{project.nodes.find((n) => n.id === id)?.data.label}
             </button>
           ))}
-        <CoordinatorQuestions project={project} models={models} />
+        <CoordinatorQuestions project={project} models={models} /><AgentTaskTimeline project={project} channel="canvas"/>
         <div ref={bottom} />
       </div>
       <div className="canvas-assistant-compose">
-        <button
-          disabled={!selectedIds.length || busy}
-          onClick={() => addRefs(selectedIds)}
-        >
-          <Plus size={13} />
-          引用选中节点
-        </button>
+
         {options.length > 0 && (
           <div className="canvas-assistant-mentions">
             {options.map((n) => (
@@ -395,7 +350,6 @@ export default function CanvasAssistantPanel(props: Props) {
             ))}
           </div>
         )}
-        <div className="canvas-assistant-members"><button title="选择成员" aria-label="选择对话成员" aria-expanded={memberMenu} onClick={() => setMemberMenu(v => !v)}>＠</button>{memberMenu && textModels.map(m => <button key={m.id} title={`选择成员 ${m.name}`} onClick={() => { insertInline(inputRef.current, { type: 'member', id: m.id, modelId: m.id, label: m.name }, setQuestion); setMemberMenu(false); }}>@ {m.name}</button>)}</div>
         {skillPicker.menu}
         <InlineInput imageSources={project.nodes.filter(n => n.data.url).map(n => ({ id: n.id, url: n.data.url! }))}
           ref={inputRef}
@@ -405,7 +359,7 @@ export default function CanvasAssistantPanel(props: Props) {
           disabled={busy}
           onChange={(e) => { setMentionClosed(false); setQuestion(e.target.value); skillPicker.update(e.target.value, e.target.selectionStart); }}
           onClick={(e) => skillPicker.update(e.currentTarget.value, e.currentTarget.selectionStart)}
-          placeholder="输入 / 或 $ 调用 Skill，@ 引用节点，例如：把背景改为暖灰色"
+          placeholder="描述想法或修改要求…"
           onKeyDown={(e) => {
             if (skillPicker.onKeyDown(e)) return;
             if (
@@ -424,15 +378,7 @@ export default function CanvasAssistantPanel(props: Props) {
           </p>
         )}
         <div className="canvas-assistant-actions">
-          <select
-            aria-label="画布对话模式"
-            disabled={busy}
-            value={editing ? "edit" : "discuss"}
-            onChange={(e) => setEditing(e.target.value === "edit")}
-          >
-            <option value="edit">修改节点</option>
-            <option value="discuss">只讨论</option>
-          </select>
+          <button className="canvas-reference-button" title="引用选中节点" disabled={!selectedIds.length || busy} onClick={() => addRefs(selectedIds)}><Plus size={15}/>引用节点{selectedIds.length > 0 ? ` · ${selectedIds.length}` : ""}</button>
           {busy ? (
             <button onClick={() => controller.current?.abort()}>
               <Square size={13} />
@@ -451,7 +397,7 @@ export default function CanvasAssistantPanel(props: Props) {
             </button>
           )}
         </div>
-        <small>修改可撤销；生图需点击运行。Ctrl + Enter 发送。</small>
+
       </div>
     </aside>
   );

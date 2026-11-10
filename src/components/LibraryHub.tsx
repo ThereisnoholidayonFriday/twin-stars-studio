@@ -261,15 +261,9 @@ export default function LibraryHub({
         <div className="library-page" ref={pageRef} onScroll={event => { scrollPositions.current[scrollKey] = event.currentTarget.scrollTop; }}>
           <div className="page-heading">
             <div>
-              <span className="eyebrow">
-                {section === "projects" ? "PROJECT MATERIALS" : "SHARED ASSETS"}
-              </span>
+
               <h1>{section === "projects" ? "项目素材" : "资产库"}</h1>
-              <p>
-                {section === "projects"
-                  ? "按项目整理素材、作品与本机文件。选择项目后查看和管理。"
-                  : "收藏常用图片，在不同项目中复用。这里的资产独立保存在本机。"}
-              </p>
+
             </div>
             {section === "shared" && (
               <label className="button primary">

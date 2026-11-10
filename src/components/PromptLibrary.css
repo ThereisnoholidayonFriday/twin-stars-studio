@@ -207,8 +207,11 @@
 }
 .prompt-card footer button {
   font-size: 11px;
-  padding: 5px;
+  padding: 7px 10px;
   color: #53647f;
+  border: 1px solid var(--border, #dce2ec);
+  border-radius: 7px;
+  background: var(--panel, #fff);
 }
 .prompt-empty {
   text-align: center;

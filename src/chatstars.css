@@ -56,6 +56,25 @@ body:has(.canvas-mode) .model-test-result.is-error { background:#45292d; border-
 .canvas-view-picker { border:1px solid var(--border); border-radius:7px; padding:5px 8px; max-width:180px; font-size:12px; }
 .wb .image-result-card { max-width:600px; }
 
+/* Pair each dark surface with its foreground, including controls rendered outside the canvas. */
+body:has(.canvas-mode) :is(.coordinator-assignments label,.coordinator-resources,.library-project-card,.prompt-card,.bl-guidance,.local-files,.project-options-questions fieldset,.direction-board>article,.project-agent-message,.skill-notice,.asset-folder-search) {
+  background:#292e38; color:#edf1f7; border-color:#414959;
+}
+body:has(.canvas-mode) :is(.coordinator-assignments label,.library-project-card,.prompt-card) :is(strong,h3,h4,label,.library-project-name) {color:#edf1f7;}
+body:has(.canvas-mode) :is(.coordinator-assignments small,.library-project-card small,.library-project-card>span,.prompt-card-meta,.local-files p,.skill-notice) {color:#bdc7d8;}
+body:has(.canvas-mode) .prompt-card footer button {background:#333b49;color:#edf1f7;border-color:#526078;}
+body:has(.canvas-mode) .project-options-questions fieldset label.selected {background:#173d68;color:#e0eeff;}
+body:has(.canvas-mode) .library-project-card .library-project-cover {background:#1e232b;}
+body:has(.canvas-mode) .library-search {background:#292e38;color:#edf1f7;border-color:#414959;}
+.profile-button {width:100%;text-align:left;color:inherit;cursor:pointer;}
+.profile-button>div:nth-child(2){flex:1;min-width:0;}
+.profile-button b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.user-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%;}
+.personal-profile{max-width:640px;display:grid;gap:22px;}
+.profile-avatar-editor{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+.profile-avatar-editor>img,.profile-avatar-editor>span{width:72px;height:72px;border-radius:50%;object-fit:cover;background:var(--settings-muted-surface,#eef1f5);display:grid;place-items:center;font-size:26px;}
+.personal-profile textarea{min-height:110px;resize:vertical;}
+
 .wb-message-actions[hidden] { display:none!important; }
 .wb-preview-modal { position:relative; padding:0!important; background:transparent!important; width:min(900px,90vw)!important; }
 .wb-preview-modal .image-result-card { max-width:none; }.wb-preview-modal .image-result-preview img { max-height:78vh!important; }

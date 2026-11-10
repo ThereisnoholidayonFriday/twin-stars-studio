@@ -200,3 +200,5 @@ it('exposes only declared role dependencies and keeps unrelated controls out of 
   expect(roleContext('unrecognized', controls)).toEqual({ policy: controls.policy });
   expect(hash(controls)).toBe(before);
 });
+
+it('keeps style references visibly separate and refuses them as product identity',async()=>{const {assertProductReferenceRoles}=await import('../desktop/evidence-package.cjs');const style={view_id:'STYLE',name:'参考图',sha256:'reference-hash',path:'reference.png',materialRole:'reference'};const product={view_id:'PRODUCT',name:'产品图',sha256:'product-hash',path:'product.png',materialRole:'product'};const images=mergeImageSources([style,product]);const records=evidenceRecords([],[{source:'参考图',note:'可借鉴侧光与排版'}],images);expect(records[0].image.materialRole).toBe('reference');expect(()=>assertProductReferenceRoles(images,{evidence_views:[{sha256:'reference-hash'}]})).toThrow('不能充当产品身份');expect(()=>assertProductReferenceRoles(images,{evidence_views:[{sha256:'product-hash'}]})).not.toThrow();expect(mergeImageSources([style,{...style,materialRole:'product'}])[0].materialRole).toBe('product');});

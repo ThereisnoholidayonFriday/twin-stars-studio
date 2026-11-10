@@ -203,6 +203,7 @@ export async function requestCanvasAssistant(
         readingMemories: projectMemory(project).enabled
           ? Object.values(project.folderMemories || {})
           : [],
+        project, channel: "canvas",
         references: refs.map((n) => ({
           id: n.id,
           name: n.data.label,
@@ -242,7 +243,8 @@ export async function requestCanvasAssistant(
       } as CanvasReply;
     value = "answerPayload" in result ? result.answerPayload : undefined;
   } else {
-    const result = await modelRequest(model, "chat", { messages, signal });
+    const result = await modelRequest(model, "chat", {
+          project, scope: { projectId: project?.id || "workspace", channel: "canvas", sessionId: project?.activeCanvasId }, messages, signal });
     if (!result.ok || !result.text?.trim())
       throw new Error(result.error || "模型未返回内容。");
     signal.throwIfAborted();
@@ -256,7 +258,7 @@ export async function requestCanvasAssistant(
       );
     } catch {
       throw new Error(
-        "模型未返回可执行的修改格式，未改变画布。可切换‘只讨论’或重新描述修改要求。",
+        "模型未返回可执行的修改格式，未改变画布。请重新描述本次要求后重试。",
       );
     }
   }

@@ -1,3 +1,4 @@
 # Pinned skills are verified byte-for-byte on Windows and in CI.
 resources/skills/** -text
 resources/adapters/** -text
+resources/skill-history/** -text

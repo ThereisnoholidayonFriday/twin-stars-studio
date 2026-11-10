@@ -29,10 +29,12 @@ export default function ImageResultCard({ url, name, onPreview, onRegenerate, on
       if (!canvasPreview) onPreview();
     },
   };
-  const image = <img src={preview} style={aspectRatio ? { aspectRatio } : undefined} alt={name} draggable={false} loading="lazy" decoding="async"/>;
+  // Stored/imported dimensions may be stale. Reserve that ratio while loading,
+  // then let the decoded canvas image determine its own bounds without letterboxing.
+  const image = <img src={preview} style={aspectRatio ? { aspectRatio: canvasPreview ? `auto ${aspectRatio}` : aspectRatio } : undefined} alt={name} draggable={false} loading="lazy" decoding="async"/>;
   return <div className="image-result-card">
     {canvasPreview ? <div {...previewProps} role="button" tabIndex={0} onKeyDown={event => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (event.key !== 'Enter') return;
       event.preventDefault(); event.stopPropagation(); onPreview();
     }}>{image}</div> : <button {...previewProps} type="button">{image}</button>}
     {showActions && <div className="image-result-actions nodrag nopan" onDoubleClick={e => e.stopPropagation()}>

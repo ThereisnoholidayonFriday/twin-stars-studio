@@ -156,6 +156,7 @@ export async function summarizeBrandDocuments(
   signal: AbortSignal,
   onProgress: (message: string) => void,
   readDocument = readBrandDocument,
+  project?: import("./types").Project,
 ): Promise<BrandSummaryDraft> {
   if (!documents.length) throw new Error("请先上传品牌规范 PDF / PPT 文档。");
   if (
@@ -172,6 +173,7 @@ export async function summarizeBrandDocuments(
   const request = async (packets: BrandSourcePacket[], images?: string[]) => {
     signal.throwIfAborted();
     const result = await modelRequest(model, "chat", {
+      project, scope: { projectId: project?.id || "brand-library", channel: "brand" },
       signal,
       messages: [
         { role: "system", content: SUMMARY_INSTRUCTIONS },

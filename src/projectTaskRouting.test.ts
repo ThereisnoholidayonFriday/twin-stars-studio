@@ -47,7 +47,7 @@ it('uses the coordinator role assignment while honoring an explicit member menti
   const managed = { ...project, participantModelIds: ['chat', 'second', 'image'], coordinator: { analysisModelId: 'second' } };
   expect((await route('分析需求', 0, { project: managed, models: [chat, second, image], mode: 'chat' }))[0].modelId).toBe('second');
   expect((await route('@分析师 分析需求', 0, { project: managed, models: [chat, second, image], mode: 'chat' }))[0].modelId).toBe('chat');
-  await expect(route('分析需求', 0, { project: { ...managed, coordinator: { analysisModelId: 'missing' } }, models: [chat, second, image], mode: 'chat' })).rejects.toThrow('项目总管指定');
+  await expect(route('分析需求', 0, { project: { ...managed, coordinator: { analysisModelId: 'missing' } }, models: [chat, second, image], mode: 'chat' })).rejects.toThrow('指定的成员不可用');
 });
 it("honors the composer image switch without semantic planning calls", async () => {
   const fetcher = vi.fn();

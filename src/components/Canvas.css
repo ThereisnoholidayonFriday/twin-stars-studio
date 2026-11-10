@@ -217,6 +217,14 @@
 .canvas-flow-wrap .react-flow__pane:active {
   cursor: grabbing;
 }
+.canvas-workspace.is-panning .react-flow__node,
+.canvas-workspace.is-panning .canvas-node-drag-surface {
+  cursor: grab;
+}
+.canvas-workspace.is-panning .react-flow__node:active,
+.canvas-workspace.is-panning .canvas-node-drag-surface:active {
+  cursor: grabbing;
+}
 .canvas-flow-wrap .react-flow {
   background: var(--canvas-surface);
   --xy-background-color: var(--canvas-surface);

@@ -52,7 +52,7 @@ it.each([false, true])('automatically advances the real control plane only after
   const readingRequest = new Promise(resolve => { readingStarted = resolve; });
   const models = {
     summarize: async (_m, notes) => JSON.stringify(notes),
-    call: async (_m, action, payload) => { if (action === 'image') { generated++; if (generated === 5) { expect(payload.images).toHaveLength(2); expect(payload.prompt).toContain('第一张是当前完整画布'); } if (generated === 1) { firstImageStarted(); await firstGate; } if (generated === 4) throw Object.assign(new Error('Synthetic connection lost after submission'), { taskId: 'paid-task-4' }); return { ok: true, images: [generatedImage] }; } return { ok: true }; },
+    call: async (_m, action, payload) => { if (action === 'image') { generated++; if (generated === (enabled ? 7 : 5)) { expect(payload.images).toHaveLength(2); expect(payload.prompt).toContain('第一张是当前完整画布'); } if (generated === 1) { firstImageStarted(); await firstGate; } if (generated === 4) throw Object.assign(new Error('Synthetic connection lost after submission'), { taskId: 'paid-task-4' }); return { ok: true, images: [generatedImage] }; } return { ok: true }; },
     query: async (_m, taskId) => { expect(taskId).toBe('paid-task-4'); queries++; return { status: 'completed', images: [generatedImage], taskId }; },
     text: async (_m, prompt, images, _signal, _system, onProgress) => {
       await onProgress?.({ stage: 'requesting' });
@@ -94,7 +94,7 @@ it.each([false, true])('automatically advances the real control plane only after
         if (packet.revision_request) result.revision_check = { revision_id: packet.revision_request.revision_id, changes: packet.revision_request.observable_changes.map(target => ({ target, status: 'pass', evidence: ['Synthetic repaired pixels'] })), protected_items: packet.revision_request.protected_items.map(target => ({ target, status: 'pass', evidence: ['Synthetic protected pixels'] })) };
         return JSON.stringify(result);
       }
-      if (prompt.includes('形成套图审核 JSON')) return JSON.stringify({ gates: Object.fromEntries(['within_direction_consistency', 'within_direction_diversity', 'cross_direction_diversity', 'actual_use_readability', 'sequence', 'scope'].map(k => [k, { status: k === 'cross_direction_diversity' ? 'not_applicable' : 'pass', evidence: ['Synthetic test observation'] }])), observations: ['Synthetic test set'] });
+      if (prompt.includes('形成套图审核 JSON')) return JSON.stringify({ gates: Object.fromEntries(['within_direction_consistency', 'within_direction_diversity', 'cross_direction_diversity', 'actual_use_readability', 'sequence', 'scope'].map(k => [k, { status: !enabled && k === 'cross_direction_diversity' ? 'not_applicable' : 'pass', evidence: ['Synthetic test observation'] }])), observations: ['Synthetic test set'] });
       if (prompt.includes('检查这组实际套图') && setOutage) { setOutage = false; throw new Error('Synthetic set reviewer outage'); }
       return 'Synthetic fixture observation';
     },
@@ -166,7 +166,19 @@ it.each([false, true])('automatically advances the real control plane only after
   await expect(runner.confirm(runId, { ...oldQuestion.waiting, direction: 'D1' })).rejects.toThrow('样图确认已过期');
   expect((await controller.snapshot(runId)).state.approvals.production?.valid).not.toBe(true);
   state = await runner.get(runId);
-  await runner.confirm(runId, { ...state.waiting, direction: 'D1' }); await runner.whenIdle(runId); state = await runner.get(runId);
+  await expect(runner.confirm(runId, { ...state.waiting, directions: ['D1','D4'] })).rejects.toThrow('有效');
+  await expect(runner.confirm(runId, { ...state.waiting, directions: ['D1','D1'] })).rejects.toThrow('有效');
+  if (enabled) {
+    const status = await controller.command(runId, 'status');
+    const scope = {source:{type:'user_message',reference:'test:multi',quote:'Synthetic all direction selection'},scope_hash:status.production_scope_hash,sample_image_bindings:status.sample_image_bindings,approved_asset_ids:controls.plan.assets.map(a=>a.asset_id),max_total_attempts:12};
+    await expect(controller.command(runId,'approve-production',scope)).rejects.toThrow('matching Studio v2 selection');
+    await expect(controller.command(runId,'approve-production',{...scope,studio_selection_version:2,selected_direction_ids:['D1','D2']})).rejects.toThrow('matching Studio v2 selection');
+    expect((await controller.snapshot(runId)).state.approvals.production?.valid).not.toBe(true);
+  }
+  await runner.confirm(runId, { ...state.waiting, ...(enabled ? { directions: ['D3','D1','D2'] } : { direction: 'D1' }) }); await runner.whenIdle(runId); state = await runner.get(runId);
+  const productionScope = (await controller.snapshot(runId)).state.approvals.production;
+  expect(productionScope.asset_ids).toHaveLength(enabled ? 6 : 2);
+  if (enabled) expect(productionScope).toMatchObject({studio_selection_version:2,selected_direction_ids:['D1','D2','D3'],max_total_attempts:12});
   expect(state.status).toBe('blocked'); expect(state.error).toContain('规格尚未实测');
   expect(generated).toBe(3); expect(state.attempts).toBe(3);
   const probe = state.assetTasks.find(a => a.assetId === 'D1-1');
@@ -176,26 +188,30 @@ it.each([false, true])('automatically advances the real control plane only after
   expect(state.status).toBe('blocked'); expect(state.inFlight.taskId).toBe('paid-task-4'); expect(state.attempts).toBe(4);
   await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId); expect(queries).toBe(1);
   expect(state.status).toBe('blocked'); expect(state.error).toContain('set reviewer outage');
-  expect(finalReports).toBe(2);
-  expect(state.coordinator.reviewedAssets).toBe(1);
+  expect(finalReports).toBe(enabled ? 6 : 2);
+  expect(state.coordinator.reviewedAssets).toBe(enabled ? 5 : 1);
   state = await runner.control(runId, 'export-partial');
   expect(state.deliveryInfo.status).toBe('partial');
-  expect(state.deliveryInfo.assetIds).toEqual(['D1-1']);
+  expect(state.deliveryInfo.assetIds).toEqual(enabled ? ['D1-1','D2-0','D2-1','D3-0','D3-1'] : ['D1-1']);
   expect(state.deliveryInfo.unfinished.map(a => a.asset_id)).toEqual(['D1-0']);
   const packages = createDeliveryPackage(controller);
   const partial = await packages.exportTo(runId, profile, state.deliveryInfo.version);
   expect(await fs.readFile(path.join(partial.directory, 'delivery-manifest.json'), 'utf8')).toContain('not_certified_by_partial_export');
   await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId);
-  expect(state.status, state.error).toBe('complete'); expect(generated).toBe(5); expect(finalReports).toBe(3);
+  expect(state.status, state.error).toBe('complete'); expect(generated).toBe(enabled ? 7 : 5); expect(finalReports).toBe(enabled ? 7 : 3);
   expect(state.managed).toBe(true);
   expect((await runner.forProject('test-project')).id).toBe(runId);
   expect(await runner.forProject('unrelated-project')).toBeNull();
-  expect(state.coordinator.reviewedAssets).toBe(2);
+  expect(state.coordinator.reviewedAssets).toBe(enabled ? 6 : 2);
   expect(state.coordinator.setReviewPassed).toBe(true);
   await expect(runner.image(runId, state.assets[0].assetId, 'stale-attempt')).rejects.toThrow('版本已更新');
   expect(state.assets.filter(a => a.directionId === 'D1').every(a => a.reviewed)).toBe(true);
   expect(state.assetTasks.find(a => a.assetId === 'D1-0')).toMatchObject({ used: 2, ceiling: 2, status: 'passed' });
-  expect(state.deliveryInfo).toMatchObject({ status: 'complete', stale: false, assetIds: ['D1-0', 'D1-1'] });
+  expect(state.deliveryInfo).toMatchObject({ status: 'complete', stale: false, assetIds: enabled ? ['D1-0','D1-1','D2-0','D2-1','D3-0','D3-1'] : ['D1-0', 'D1-1'] });
+  const downloaded = await packages.image(runId, 'D1-0', state.deliveryInfo.version);
+  expect(downloaded.source).toMatch(/^data:image\/png;base64,/);
+  await expect(packages.image(runId,'D1-0','stale')).rejects.toThrow('版本已更新');
+  await expect(packages.image(runId,'not-in-scope',state.deliveryInfo.version)).rejects.toThrow('交付范围');
   const exported = await packages.exportTo(runId, profile, state.deliveryInfo.version);
   const contents = await fs.readdir(exported.directory);
   expect(contents).toEqual(expect.arrayContaining(['overview.html', 'D1-0.png', 'D1-0.prompt.txt', 'D1-0.product-reference.png', 'D1-0.review.json', 'delivery-manifest.json', 'set-review.json']));

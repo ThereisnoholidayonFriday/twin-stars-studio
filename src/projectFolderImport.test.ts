@@ -148,3 +148,5 @@ it('prepares a never-imported folder once when no manifest exists', async () => 
   expect(result.report.files).toBe(1);
   expect(vi.mocked(studioCall).mock.calls.map(([action]) => action)).toEqual(['materials.status', 'materials.scanForProject', 'materials.extract']);
 });
+
+it('keeps material purpose on folder refresh without changing existing identities',async()=>{await importProjectFolders(()=>project,update);project.documents[0].materialRole='requirements';project.assets[0].materialRole='reference';const did=project.documents[0].id,aid=project.assets[0].id;update(mergeFolderExtraction(project,folder,{...extracted,file:{...file,version:'v2'}},{storageKey:'v2',type:'text/plain'}));expect(project.documents[0]).toMatchObject({id:did,materialRole:'requirements'});expect(project.assets[0]).toMatchObject({id:aid,materialRole:'reference'});});

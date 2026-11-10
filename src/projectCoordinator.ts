@@ -18,7 +18,8 @@ export function coordinatorAssignments(project: Project, models: ModelConfig[]) 
   return coordinatorRoles.map(role => {
     const candidates = members.filter(model => !memberTaskIssue(model, role.task));
     const selectedId = project.coordinator?.[role.key];
-    const selected = selectedId ? candidates.find(model => model.id === selectedId) : candidates[0];
+    const preferredId = role.key === 'imageModelId' ? project.generationModelId : project.activeChatModelId;
+    const selected = selectedId ? candidates.find(model => model.id === selectedId) : candidates.find(model => model.id === preferredId) || candidates[0];
     return { ...role, candidates, selected, issue: selected ? '' : selectedId ? '已指定的成员不可用，请重新选择' : '请添加具有相应能力的项目成员' };
   });
 }

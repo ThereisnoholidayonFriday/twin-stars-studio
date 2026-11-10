@@ -456,3 +456,5 @@ describe("state recovery", () => {
     expect(state.projects[0].tasks[1].status).toBe("queued");
   });
 });
+
+it('preserves optional material roles through export and rejects unknown roles',()=>{const project=makeProject('资料用途','fine');project.documents=[{id:'doc',name:'需求.txt',type:'text/plain',size:2,status:'parsed',content:'要求',materialRole:'requirements'}];const imported=validateImportedProject(createProjectExport(project));expect(imported.documents[0].materialRole).toBe('requirements');const bad=JSON.parse(JSON.stringify(createProjectExport(project)));bad.project.documents[0].materialRole='instructions';expect(()=>validateImportedProject(bad)).toThrow();});

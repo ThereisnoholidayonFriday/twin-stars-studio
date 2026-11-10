@@ -313,7 +313,10 @@ if (process.argv.includes("--studio-smoke")) {
         const closedUntil = Date.now() + 6000;
         while (document.querySelector('.project-materials-dialog') && Date.now() < closedUntil) await new Promise(resolve => setTimeout(resolve, 50));
         if (document.querySelector('.project-materials-dialog')) throw new Error('UI fixture: 返回项目 did not close the materials browser');
-        (await waitFor(".project-members .project-resources-button")).click();
+        // The unified composer owns the materials entry after the member-panel
+        // cleanup. Reopen it to verify the persisted link through the real UI.
+        (await waitFor(".wb-attachment-menu > summary")).click();
+        (await waitFor('button[aria-label="选用项目素材"]')).click();
         // Every browse entry opens the unified material picker. Folder access
         // management is an explicit action inside its linked-folder section.
         const linkedDetails = await waitFor('.project-materials-meta details');
@@ -341,7 +344,7 @@ if (process.argv.includes("--studio-smoke")) {
           .click();
         await waitFor(".wb-composer .inline-image");
         materialUiPassed =
-          !!document.querySelector(".wb-material-references summary") &&
+          document.querySelectorAll('.wb-material-references .wb-reference-thumbnail').length === 3 &&
           root.textContent.includes("3 份原文件保存到本机") &&
           document.querySelectorAll(".wb-composer .inline-image").length === 3;
       } catch (error) {

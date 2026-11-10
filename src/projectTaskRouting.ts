@@ -166,6 +166,7 @@ export async function routeProjectTask(
         "请明确写出生成或修改要求，或添加一个对话成员来自动理解任务。",
       );
     const decision = await modelRequest(planner, "chat", {
+          project,
       signal,
       messages: [
         {
@@ -232,7 +233,7 @@ export async function routeProjectTask(
         `${requested.length ? "指定成员" : "项目成员"}缺少${kind}能力，请在「项目成员」中添加或调整对应成员。`,
       );
     }
-    if (!preferred.length && assignedId && !assigned) throw new TaskRoutingIssue('项目总管指定的成员不可用，请打开「项目总管」调整分工。');
+    if (!preferred.length && assignedId && !assigned) throw new TaskRoutingIssue('项目指定的成员不可用，请在「项目设置」调整分工。');
     const chosen: ChatActor[] = preferred.length
       ? preferred
       : [

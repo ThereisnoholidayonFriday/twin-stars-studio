@@ -87,6 +87,7 @@ function portableDocument(document: DocumentAsset): DocumentAsset {
     type: document.type,
     size: document.size,
     status: document.status,
+    ...(document.materialRole ? { materialRole: document.materialRole } : {}),
   };
   if (document.content !== undefined) result.content = document.content;
   if (document.relativePath !== undefined)
@@ -372,6 +373,7 @@ export function validateImportedProject(data: unknown): Project {
     }
   }
   for (const asset of p.assets) {
+    if (asset.materialRole !== undefined && !oneOf(asset.materialRole, ['product', 'requirements', 'training', 'reference', 'custom'])) fail();
     if (
       !str(asset.name) ||
       !finite(asset.width, 1, 16384) ||
@@ -606,6 +608,7 @@ export function validateImportedProject(data: unknown): Project {
       !str(doc.type) ||
       !finite(doc.size, 0, 100000000) ||
       !oneOf(doc.status, ["attached", "parsed", "demo"]) ||
+      (doc.materialRole !== undefined && !oneOf(doc.materialRole, ['product', 'requirements', 'training', 'reference', 'custom'])) ||
       (doc.content !== undefined && !str(doc.content, 10000000)) ||
       (doc.storageKey !== undefined && !str(doc.storageKey, 1000)) ||
       (doc.relativePath !== undefined && !relativePath(doc.relativePath))

@@ -11,8 +11,9 @@ function assignCoordinator(project, models, defaults = {}) {
   const settings = { ...defaults };
   for (const [role, label] of Object.entries(roles)) {
     const explicit = project.coordinator?.[role];
-    const selected = explicit ? members.find(model => model.id === explicit && usable(model, role)) : members.find(model => usable(model, role));
-    if (!selected) throw new Error(`项目总管缺少${label}成员${explicit ? '（已指定成员不可用）' : ''}，请在项目成员中添加或调整。`);
+    const preferred = role === 'imageModelId' ? project.generationModelId : project.activeChatModelId;
+    const selected = explicit ? members.find(model => model.id === explicit && usable(model, role)) : members.find(model => model.id === preferred && usable(model, role)) || members.find(model => usable(model, role));
+    if (!selected) throw new Error(`项目缺少${label}成员${explicit ? '（已指定成员不可用）' : ''}，请在项目成员中添加或调整。`);
     settings[role] = selected.id;
   }
   return { models: members, settings };

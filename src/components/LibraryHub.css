@@ -46,7 +46,8 @@
 }
 .library-hub .asset-actions {
   flex-wrap: wrap;
-  gap: 4px;
+  justify-content: flex-start;
+  gap: 8px;
 }
 .library-search {
   display: flex;

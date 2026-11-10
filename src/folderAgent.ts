@@ -1,6 +1,6 @@
 import { modelRequest, type ChatInput } from "./modelApi";
 import { supportsModelTask } from './modelCapabilities';
-import type { Asset, DocumentAsset, ModelConfig } from "./types";
+import type { Asset, DocumentAsset, ModelConfig, Project } from "./types";
 import { prepareModelImages } from "./modelReferences";
 import { materialContext } from "./materialContext";
 import {
@@ -115,6 +115,8 @@ export async function requestFolderAgent(
   onProgress?: (text: string) => void,
   onCheckpoint?: (memory: FolderMemory) => void | Promise<void>,
   attachments?: {
+    project?: Project;
+    channel?: "canvas" | "project";
     references: Asset[];
     documents: DocumentAsset[];
     projectAssets?: Asset[];
@@ -319,6 +321,7 @@ export async function requestFolderAgent(
           { ...model, timeoutSeconds: 300, maxOutputTokens: outputBudget },
           "chat",
           {
+            project: attachments?.project, scope: { projectId: attachments?.project?.id || attachments?.scopeId || "workspace", channel: attachments?.channel || "project", sessionId: attachments?.channel === "canvas" ? attachments?.project?.activeCanvasId : attachments?.project?.activeConversationId },
             signal,
             messages: [
               {

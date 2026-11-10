@@ -22,9 +22,11 @@ function createLovartAdapter(profile, credentials) {
   const file = path.join(profile, 'lovart-connection.json');
   const active = new Set();
   async function connect(config, action, signal) {
+    signal?.throwIfAborted();
     const endpoint = new URL(config.endpoint);
     if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) throw new Error('Lovart MCP 需要 HTTPS 服务地址');
     const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([import('@modelcontextprotocol/sdk/client/index.js'), import('@modelcontextprotocol/sdk/client/streamableHttp.js')]);
+    signal?.throwIfAborted();
     const key = (await credentials.list()).find(k => k.id === 'studio-lovart' && k.baseUrl === config.endpoint)?.key;
     const client = new Client({ name: 'twin-stars-studio', version: '0.1.28' });
     const abort = () => { void client.close().catch(() => {}); };
@@ -53,7 +55,9 @@ function createLovartAdapter(profile, credentials) {
     try { return await generateRequest(input, signal); } finally { active.delete(request); }
   }
   async function generateRequest(input, signal) {
+    signal.throwIfAborted();
     const config = await read(file);
+    signal.throwIfAborted();
     if (!config?.toolName || !config.fields.prompt || !config.fields.image) throw new Error('请先连接 Lovart 并配置生成工具的提示词、参考图字段');
     return connect(config, async client => {
       const tools = await client.listTools(undefined, { signal, timeout: 30000 });
@@ -76,7 +80,17 @@ function createLovartAdapter(profile, credentials) {
     });
   }
   function abortRun(runId) { if (runId) for (const request of active) if (request.runId === runId) request.abort.abort(new DOMException('已停止本地等待，Lovart 远端结果待核对', 'AbortError')); }
-  return { configure, generate, query, abortRun, status: () => read(file) };
+  async function available() {
+    const config=await read(file);
+    if(!config?.endpoint||!config.verifiedAt||!config.toolName||!config.fields?.prompt||!config.fields?.image)return {ready:false};
+    try{return await connect(config,async client=>{
+      const result=await client.listTools(undefined,{timeout:10000});
+      const tool=result.tools.find(t=>t.name===config.toolName);
+      buildLovartArguments(config,tool,{prompt:'connection-check',images:['data:image/png;base64,connection-check'],width:1024,height:1024,projectId:'connection-check'});
+      return {ready:true,checkedAt:new Date().toISOString(),provider:'lovart',model:'vertex/nano-banana-2-1',resolution:'2K'};
+    },AbortSignal.timeout(15000));}catch{return {ready:false};}
+  }
+  return { configure, generate, query, available, abortRun, status: () => read(file) };
 }
 function normalizeLovartResult(result, config) {
   if (result.isError) throw new Error('Lovart 查询返回错误：' + JSON.stringify(result.content));

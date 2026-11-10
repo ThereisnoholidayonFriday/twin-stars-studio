@@ -458,13 +458,22 @@ def command_approve_production(root, state, args):
     require(selected and len(set(selected)) == len(selected) and set(selected) <= rows.keys(), "invalid approved asset scope")
     if commercial.enabled(data["policy"]):
         require(all(rows[aid].get("deliverable", True) and rows[aid].get("sample_role") != "integrated_preview" for aid in selected), "integrated previews cannot be approved as independent final images")
-        require(len({rows[aid]["direction_id"] for aid in selected}) == 1, "select one direction for final production")
+        selected_directions = sorted({rows[aid]["direction_id"] for aid in selected})
+        if len(selected_directions) > 1:
+            # Studio adapter v2: an explicit user choice may authorize multiple complete sets.
+            # Scope/image binding, sample reviews and logical-asset budgets remain unchanged.
+            require(payload.get("selection_mode", "user") == "user", "multiple directions require explicit user selection")
+            require(payload.get("studio_selection_version") == 2 and payload.get("selected_direction_ids") == selected_directions, "multiple directions require a matching Studio v2 selection")
+            expected_assets = {aid for aid, row in rows.items() if row["direction_id"] in selected_directions and row.get("deliverable", True) and row.get("sample_role") != "integrated_preview"}
+            require(set(selected) == expected_assets, "multiple directions must include each selected complete set")
     budget = payload.get("max_total_attempts")
     used = sum(a["logical_asset_id"] in {rows[aid]["logical_asset_id"] for aid in selected} for a in state["attempts"])
     require(type(budget) is int and used <= budget <= sum(asset_ceiling(state, data["policy"], rows[aid]) for aid in selected), "total attempt budget must include samples and fit the project asset limit")
     state["approvals"]["production"] = {"kind": "production", "valid": True, "scope_hash": scope_hash(state, True), "source": source, "asset_ids": selected, "max_total_attempts": budget, "approved_at": utc_now(), "final_delivery_authorized": True}
     if streamlined(data):
         state["approvals"]["production"].update(selection_mode=payload.get("selection_mode", "user"), sample_image_bindings=payload["sample_image_bindings"])
+    if payload.get("studio_selection_version") == 2:
+        state["approvals"]["production"].update(studio_selection_version=2, selected_direction_ids=sorted({rows[aid]["direction_id"] for aid in selected}))
     state["state"] = "production_active"
     return {"status": "production_approved", "asset_ids": selected, "remaining_attempts": budget - used}
 

@@ -3,7 +3,21 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createSkillRegistry, BUILTIN_VERSION } from '../desktop/skill-registry.cjs';
+import { ensureSkillRuntime } from '../desktop/skill-runtime.cjs';
 const roots = [];
+it('restores the historical runtime without migrating or overwriting its fixed contract', async () => {
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-skill-pin-')); roots.push(profile);
+  const old = await ensureSkillRuntime(profile, '6.0-commercial-v1-studio.2');
+  const current = await ensureSkillRuntime(profile, BUILTIN_VERSION);
+  expect(current).not.toBe(old);
+  const relative = 'skills/twin-stars-agent-max/scripts/v6_runtime.py';
+  const before = await fs.readFile(path.join(old, relative), 'utf8');
+  expect(before).toContain('select one direction for final production');
+  expect(await fs.readFile(path.join(current, relative), 'utf8')).toContain('matching Studio v2 selection');
+  expect((await createSkillRegistry(profile).content({id:'twin-stars-agent-max',version:'6.0-commercial-v1-studio.2'})).missing).toEqual([]);
+  await ensureSkillRuntime(profile, BUILTIN_VERSION);
+  expect(await fs.readFile(path.join(old, relative), 'utf8')).toBe(before);
+}, 30000);
 it('installs a standalone skill, persists its enabled state and keeps project versions pinned', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-skill-md-')); roots.push(root);
   const input = path.join(root, 'SKILL.md');

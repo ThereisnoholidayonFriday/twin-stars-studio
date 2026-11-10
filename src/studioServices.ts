@@ -3,7 +3,8 @@ import { prepareModelImages } from './modelReferences';
 import { projectFolders } from './projectResources';
 import { readLocalFile } from './localLibrary';
 import { importProjectFolders } from './projectFolderImport';
-export const MAX_SKILL = { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.2' };
+import { agentScope, runAgentTask } from './agentTasks';
+export const MAX_SKILL = { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.3' };
 export async function prepareSkillProject(project: Project): Promise<Project> {
   const folders = new Set(projectFolders(project).map(folder => folder.id));
   const assets = [];
@@ -43,8 +44,9 @@ export async function extractMaxProject(project: Project, prompt: string, onChan
 }
 export async function startMaxProject(project: Project, models: ModelConfig[], prompt: string, onChange: (patch: Partial<Project>) => void, onProgress?: (message: string) => void, getProject?: () => Project) {
   const imported = await extractMaxProject(project, prompt, onChange, onProgress, getProject);
-  onProgress?.('资料已保存，正在启动项目总管…');
-  return studioCall('coordinator.start', { project: await prepareSkillProject(imported), models, prompt });
+  onProgress?.('资料已保存，正在启动项目…');
+  const result = await runAgentTask('max', { project: await prepareSkillProject(imported), models, prompt }, agentScope(project));
+  return result.run;
 }
 export async function requestPreparedChat(model: ModelConfig, project: Project, models: ModelConfig[], prompt: string, references: Project['assets'], documents: Project['documents'], history: any[], signal: AbortSignal, onProgress: (label: string) => void, userRequest = prompt, mode = 'chat', skillBindings?: { id: string; version: string }[]) {
   const requestId = crypto.randomUUID(), started = performance.now();
@@ -55,7 +57,7 @@ export async function requestPreparedChat(model: ModelConfig, project: Project, 
     const source: string[] = [];
     for (let i = 0; i < references.length; i += 16) source.push(...await prepareModelImages(references.slice(i, i + 16), signal));
     signal.throwIfAborted();
-    const data = await studioCall('chat', { id: requestId, model, models, prompt, userRequest, mode, folders: projectFolders(project), images: references.map((image, i) => ({ name: image.name, source: source[i] })), documents, history, skillBinding: project.skillBinding, skillBindings });
+    const data = await runAgentTask('chat', { id: requestId, project, model, models, prompt, userRequest, mode, folders: projectFolders(project), images: references.map((image, i) => ({ name: image.name, materialRole: image.materialRole, source: source[i] })), documents, history, skillBinding: project.skillBinding, skillBindings }, agentScope(project), signal, event => onProgress(event.label || event.stage), requestId);
     signal.throwIfAborted();
     return { action: 'chat' as const, assets: [], delivery: 'complete' as const, text: data.text, awaitingInput: !!data.awaitingInput, latencyMs: performance.now() - started };
   } catch (e) { return { action: 'chat' as const, assets: [], delivery: 'failed' as const, text: signal.aborted ? '已停止，阅读记录已保留。' : (e as Error).message, latencyMs: performance.now() - started }; }

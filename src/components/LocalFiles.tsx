@@ -39,6 +39,7 @@ export type LocalFilesProps = {
   description?: string;
   accept?: string;
   compact?: boolean;
+  uploadLabel?: string;
 };
 export default function LocalFiles({
   children,
@@ -53,6 +54,7 @@ export default function LocalFiles({
   description = "选择文件或文件夹，把原始文件保存在当前电脑。",
   accept,
   compact = false,
+  uploadLabel = "添加文件",
 }: LocalFilesProps) {
   const [busy, setBusy] = useState(false);
   const [removed, setRemoved] = useState<{
@@ -197,7 +199,7 @@ export default function LocalFiles({
       <div className="lf-actions">
         <button disabled={busy} onClick={() => input.current?.click()}>
           <Plus size={14} />
-          添加文件
+          {uploadLabel}
         </button>
         <button disabled={busy} onClick={() => directory(false)}>
           <FolderOpen size={14} />
@@ -229,7 +231,7 @@ export default function LocalFiles({
         type="file"
         multiple
         accept={accept}
-        aria-label="添加本地资料文件"
+        aria-label={uploadLabel === "添加文件" ? "添加本地资料文件" : uploadLabel}
         onChange={(event) => {
           upload(Array.from(event.target.files || []));
           event.target.value = "";

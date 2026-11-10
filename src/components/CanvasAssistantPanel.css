@@ -98,8 +98,11 @@
   color: var(--canvas-muted);
 }
 .canvas-assistant-compose {
-  padding: 14px 16px;
-  border-top: 1px solid var(--canvas-line);
+  margin: 10px 12px 14px;
+  padding: 12px;
+  border: 1px solid var(--canvas-line);
+  border-radius: 14px;
+  background: var(--canvas-bg, #22262e);
   position: relative;
 }
 .canvas-assistant-refs {
@@ -142,13 +145,13 @@
 }
 .canvas-assistant-actions {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 10px;
-  margin: 9px 0;
+  margin: 10px 0 0;
 }
-.canvas-assistant-actions select {
-  width: auto;
-}
+.canvas-assistant-actions .canvas-reference-button { margin-right:auto; }
+.canvas-assistant-compose .inline-input { border:0; background:transparent; min-height:84px; }
+.canvas-assistant-compose .inline-input textarea { background:transparent; border:0; min-height:84px; padding:3px; }
 .canvas-assistant-compose > small {
   font-size: 10px;
   color: var(--canvas-muted);

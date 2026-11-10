@@ -5,6 +5,11 @@ const vision = { ...analyst, id: 'v', capabilities: ['text', 'vision'] };
 const image = { ...analyst, id: 'i', category: 'image', capabilities: ['image', 'edit'] };
 const external = { ...vision, id: 'outside' };
 const project = { participantModelIds: ['a', 'v', 'i'], nodes: [] };
+it('uses saved default chat and image models before automatic capability fallback', () => {
+  const secondImage = { ...image, id: 'i2' };
+  const settings = assignCoordinator({ ...project, participantModelIds: ['a', 'v', 'i', 'i2'], activeChatModelId: 'v', generationModelId: 'i2' }, [analyst, vision, image, secondImage]).settings;
+  expect(settings).toMatchObject({ analysisModelId: 'v', visionModelId: 'v', reviewModelId: 'v', imageModelId: 'i2' });
+});
 it('assigns project-only models and isolates saved role choices from global defaults', () => {
   const result = assignCoordinator(project, [external, analyst, vision, image], { analysisModelId: 'outside', webMode: 'auto' });
   expect(result.settings).toEqual({ analysisModelId: 'a', visionModelId: 'v', reviewModelId: 'v', imageModelId: 'i', webMode: 'auto' });

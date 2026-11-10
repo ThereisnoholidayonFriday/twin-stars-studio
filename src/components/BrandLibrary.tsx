@@ -288,6 +288,7 @@ export default function BrandLibrary({
             <BrandEditor
               key={selected.id}
               brand={selected}
+              project={project}
               models={state.models}
               onChange={change}
               onNotify={onNotify}
@@ -358,11 +359,13 @@ function BrandCover({ brand }: { brand: BrandProfile }) {
 
 function BrandEditor({
   brand,
+  project,
   models,
   onChange,
   onNotify,
 }: {
   brand: BrandProfile;
+  project?: Project;
   models: ModelConfig[];
   onChange: (patch: Partial<BrandProfile>) => void;
   onNotify: (message: string) => void;
@@ -399,6 +402,8 @@ function BrandEditor({
         model,
         controller.signal,
         setProgress,
+        undefined,
+        project,
       );
       if (!controller.signal.aborted) {
         setDraft(result);
@@ -564,7 +569,7 @@ function BrandEditor({
       )}
       <div className="bl-section-heading">
         <h2>品牌资源</h2>
-        <p>上传原始字体包和标志文件，应用到项目后一起使用。</p>
+
       </div>
       <div className="bl-upload-grid">
         <LocalFiles
@@ -586,9 +591,10 @@ function BrandEditor({
             onChange({ brandLogoDocuments })
           }
           onNotify={onNotify}
-          title="图标与标志文件"
+          title="Logo 与标志文件"
+          uploadLabel="上传 Logo"
           description="上传 AI、JPG、PNG、SVG、ICO / ICON 原文件。安全距离和使用规范写在排版与留白中。"
-          accept=".ai,.jpg,.jpeg,.png,.svg,.ico,.icon"
+          accept=".ai,.jpg,.jpeg,.png,.webp,.svg,.pdf,.ico,.icon"
           compact
         />
       </div>

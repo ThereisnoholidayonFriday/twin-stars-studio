@@ -3,7 +3,7 @@ const path = require('node:path');
 const { hash, id, within, atomic, read } = require('./service-storage.cjs');
 const { archive } = require('./material-formats.cjs');
 const resources = require('./resource-path.cjs');
-const BUILTIN_VERSION = '6.0-commercial-v1-studio.2';
+const BUILTIN_VERSION = '6.0-commercial-v1-studio.3';
 function createSkillRegistry(profile) {
   const base = path.join(profile, 'skills'), index = path.join(base, 'index.json');
   async function inspect(root, entry) {
@@ -72,8 +72,7 @@ function createSkillRegistry(profile) {
   async function content(binding, allowDisabled = false) {
     if (binding.id === 'twin-stars-agent-max') {
       if (binding.version === BUILTIN_VERSION) return inspect(path.join(resources(), 'skills'), 'twin-stars-agent-max/SKILL.md');
-      const pinned = path.join(profile, 'skill-runtimes', id(binding.version));
-      if (!(await read(path.join(pinned, 'manifest.json')))?.version) throw new Error('项目固定的技能版本不可用');
+      const pinned = await require('./skill-runtime.cjs').ensureSkillRuntime(profile, binding.version);
       return inspect(path.join(pinned, 'skills'), 'twin-stars-agent-max/SKILL.md');
     }
     const item = (await list(allowDisabled)).find(s => s.id === binding.id && s.version === binding.version && (s.enabled || allowDisabled));

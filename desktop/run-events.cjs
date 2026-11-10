@@ -19,6 +19,7 @@ function createRunEvents(root) {
       const sequence = sequences.get(runId) + 1;
       // Whitelist metadata: no model payloads, URLs, credentials or prompts.
       const safe = Object.fromEntries(['status', 'previousStatus', 'attemptId', 'assetId', 'stage', 'reasonCode'].filter(key => detail[key] !== undefined).map(key => [key, String(detail[key]).slice(0, 160)]));
+      for (const key of ['summary', 'error', 'source', 'resultRef']) if (typeof detail[key] === 'string') safe[key] = detail[key].slice(0, key === 'summary' ? 12000 : 2000);
       const event = { sequence, type, time: new Date().toISOString(), ...safe };
       await atomic(path.join(directory(runId), String(sequence).padStart(10, '0') + '.json'), event);
       sequences.set(runId, sequence); return event;

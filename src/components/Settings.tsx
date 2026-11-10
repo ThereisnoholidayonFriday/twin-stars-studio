@@ -1,4 +1,5 @@
 import ConnectorSession from './ConnectorSession';
+import PersonalProfile from './PersonalProfile';
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
@@ -6,6 +7,7 @@ import {
   ArrowRight,
   Bell,
   Bot,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -38,6 +40,7 @@ import WeChatSettings from "./WeChatSettings";
 import UpdateSettings from "./UpdateSettings";
 import SkillHub from "./SkillHub";
 import StorageMaintenance from './StorageMaintenance';
+import { ProjectSettings } from './ProjectCoordinator';
 import { ModelTestResult } from "./ModelConnection";
 import ModelSetupFields from "./ModelSetupFields";
 import { capabilityLabels, CapabilityStatus } from "./ModelCapabilityChecks";
@@ -53,9 +56,11 @@ import {
 } from "../modelApi";
 
 type Section =
-  "models" | "skills" | "personas" | "connectors" | "remote" | "team" | "updates";
+  "models" | "project" | "skills" | "personas" | "connectors" | "remote" | "team" | "updates" | "profile";
 const sections = [
+  { id: "profile", label: "个人资料", icon: Users, caption: "" },
   { id: "models", label: "模型服务", icon: Cpu, caption: "连接你的创作引擎" },
+  { id: "project", label: "项目", icon: Settings2, caption: "默认模型、项目记忆、学习与诊断" },
   { id: "skills", label: "Skill 管理", icon: Sparkles, caption: "安装自己的技能，为项目选择合适的工作方法" },
   {
     id: "personas",
@@ -251,8 +256,11 @@ export default function Settings({
   project,
   onProjectChange,
   onOpenProject,
+  onAllProjects,
+  profileRequest,
 }: SettingsProps) {
   const [section, setSection] = useState<Section>(initialSection || "models");
+  useEffect(() => { if(profileRequest) setSection('profile'); }, [profileRequest]);
   useEffect(() => {
     if (updatesRequest) setSection("updates");
   }, [updatesRequest]);
@@ -478,7 +486,7 @@ export default function Settings({
           <Settings2 size={19} />
           <span>设置中心</span>
         </div>
-        <p className="settings-nav-subtitle">让工作空间更合你意</p>
+
         <nav aria-label="设置导航">
           {sections
             .map(({ id, label, icon: Icon }) => (
@@ -492,6 +500,7 @@ export default function Settings({
                 {section === id && <ChevronRight size={14} />}
               </button>
             ))}
+          {onAllProjects && <button className="settings-nav-item" onClick={onAllProjects}><BookOpen size={17}/><span>全部项目与归档</span><ChevronRight size={14}/></button>}
         </nav>
         <div className="settings-nav-footer">
           <span className="settings-mini-mark">✦</span>
@@ -506,9 +515,9 @@ export default function Settings({
         <div className="settings-content">
           <header className="settings-page-heading">
             <div>
-              <span className="settings-eyebrow">WORKSPACE / SETTINGS</span>
+
               <h1>{activeSection.label}</h1>
-              <p>{activeSection.caption}</p>
+
             </div>
             <span className="settings-prototype-badge">
               <LockKeyhole size={13} />
@@ -529,6 +538,7 @@ export default function Settings({
             </div>
           )}
 
+          {section === "project" && (project ? <ProjectSettings project={project} models={state.models} onChange={onProjectChange}/> : <p>打开一个项目后，可在这里管理默认分工、记忆与学习。</p>)}
           {section === "skills" && <SkillHub models={state.models} project={project} onProjectChange={onProjectChange} onOpenProject={onOpenProject} />}
           {section === "models" && (
             <>
@@ -796,7 +806,7 @@ export default function Settings({
                 <ShieldCheck size={16} />
                 <p>
                   头像代表 AI
-                  角色，不代表真人。聊天身份不构成独立审核；项目总管审核使用独立上下文，仍需核对真实交付质量。
+                  角色，不代表真人。聊天身份不构成独立审核；项目审核使用独立上下文，仍需核对真实交付质量。
                 </p>
               </div>
             </>
@@ -942,6 +952,7 @@ export default function Settings({
             </>
           )}
 
+          {section === "profile" && <PersonalProfile state={state} onChange={onChange}/>}
           {section === "updates" && <UpdateSettings onNotify={onNotify} />}
         </div>
       </main>

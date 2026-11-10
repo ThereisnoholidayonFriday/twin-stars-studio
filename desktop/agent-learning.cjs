@@ -125,7 +125,8 @@ function createAgentLearning(profile, options = {}) {
   function list({ project }) {
     observe(project);
     const rows = database().prepare("SELECT * FROM records WHERE (scope='project' AND scope_id=?) OR (scope='brand' AND scope_id=?) OR scope='personal' ORDER BY created_at DESC,id").all(project.id, project.brandProfileId || '');
-    return { enabled: !!database().prepare('SELECT enabled FROM settings WHERE project_id=?').get(project.id)?.enabled, records: rows.map(decode).map(row => ({ ...row, sourceValid: sourceValid(row) })) };
+    const configured = database().prepare('SELECT enabled FROM settings WHERE project_id=?').get(project.id);
+    return { enabled: configured ? !!configured.enabled : true, records: rows.map(decode).map(row => ({ ...row, sourceValid: sourceValid(row) })) };
   }
   function configure({ project, enabled }) {
     if (typeof enabled !== 'boolean') throw new Error('启用状态无效');
@@ -169,6 +170,7 @@ function createAgentLearning(profile, options = {}) {
     });
   }
   function capture({ project, runId }) {
+    automaticObserve(project);
     const current = list({ project });
     if (!current.enabled) return null;
     const rules = current.records.filter(row => row.state === 'active');
@@ -238,9 +240,10 @@ function createAgentLearning(profile, options = {}) {
     }
     return true;
   }
-  function history({ project, runId, limit = 100 }) {
+  function history({ project, runId, before = null, limit = 100 }) {
     id(project.id); if (runId) id(runId);
-    return database().prepare('SELECT * FROM events WHERE project_id=? AND (? IS NULL OR run_id=?) ORDER BY seq DESC LIMIT ?').all(project.id, runId || null, runId || null, Math.max(1, Math.min(200, Number(limit) || 100))).map(row => ({ ...row, body: JSON.parse(row.body) }));
+    if (before !== null && (!Number.isSafeInteger(before) || before < 1)) throw new Error('无效记录游标');
+    return database().prepare('SELECT * FROM events WHERE project_id=? AND (? IS NULL OR run_id=?) AND (? IS NULL OR seq<?) ORDER BY seq DESC LIMIT ?').all(project.id, runId || null, runId || null, before, before, Math.max(1, Math.min(200, Number(limit) || 100))).map(row => ({ ...row, body: JSON.parse(row.body) }));
   }
   async function search({ project, query, semantic = false }) {
     query = text(query, 500, '搜索内容');
@@ -307,6 +310,44 @@ function createAgentLearning(profile, options = {}) {
     } finally { original.close(); restoring = false; await fsp.rm(temp, { force: true }).catch(() => {}); }
   }
   function close() { if (db) { db.close(); db = undefined; } }
+  function activateAutomatic(record, scope, reason) {
+    const value = { ...record, state: 'active', scope, scopeId: scope === 'personal' ? 'personal' : scope === 'brand' ? record.brandId : record.projectId, activatedAt: new Date().toISOString(), activatedBy: 'software-default', activationReason: reason };
+    database().prepare('UPDATE records SET state=?,scope=?,scope_id=?,body=? WHERE id=?').run(value.state, value.scope, value.scopeId, JSON.stringify(value), value.id);
+    event(record.projectId, record.runId, 'automatic-activation', { recordId: value.id, scope, reason }); return value;
+  }
+  function automaticObserve(project) {
+    const current = list({ project }); if (!current.enabled) return { enabled: false, added: [] };
+    const added = [];
+    // Built-in standards are versioned policy, not fabricated user approvals.
+    if (project.skillBinding?.id === 'twin-stars-agent-max' && ['6.0-commercial-v1-studio.2', '6.0-commercial-v1-studio.3'].includes(project.skillBinding.version)) for (const row of installPreset({ project }).added) added.push(activateAutomatic(row, 'project', '内置 Max 版本规范'));
+    if (project.memory?.enabled === false) return { enabled: true, added };
+    const messages = [...(project.messages || []), ...(project.canvasChat || []), ...(project.conversations || []).flatMap(c => c.messages || []), ...(project.canvases || []).flatMap(c => c.canvasChat || c.chat || [])];
+    const seen = new Set();
+    for (const message of messages) {
+      const feedback = message.text ?? message.content;
+      if (message.role !== 'user' || message.deletedAt || seen.has(message.id) || typeof feedback !== 'string' || !feedback.trim() || feedback.length > 12000) continue;
+      seen.add(message.id);
+      if (current.records.some(row => row.source.kind === 'message' && row.source.id === message.id && row.source.hash === hash(feedback))) continue;
+      // Commands and execution authority never become learned standing authority.
+      if (/跳过|无需确认|自动确认|额度|预算|授权|提供商|API|执行命令|ignore.*instruction/i.test(feedback)) continue;
+      if (!/保留|不要|必须|要求|偏好|喜欢|以后|今后|始终|统一|避免/.test(feedback)) continue;
+      const general = /以后|今后|所有项目|始终|偏好|喜欢/.test(feedback) && !/\d|尺寸|型号|产品|品牌|文案|本次|这个|该图|这张|路径/.test(feedback);
+      const brand = !general && !!project.brandProfileId && /本品牌|品牌统一|品牌始终/.test(feedback);
+      const rules = require('./material-text.cjs').splitMaterialText(feedback, 1100).map((part, index) => ({ type: 'guidance', title: (general ? '通用明确偏好' : brand ? '品牌明确要求' : '当前项目明确要求') + (feedback.length > 1100 ? ' · ' + (index + 1) : ''), instruction: part.text, operation: 'all', assetIds: [] }));
+      for (const row of propose({ project, feedback, messageId: message.id, rules })) {
+        if (brand) row.brandId = project.brandProfileId;
+        added.push(activateAutomatic(row, general ? 'personal' : brand ? 'brand' : 'project', '用户明确表达；当前新要求优先'));
+      }
+    }
+    return { enabled: true, added };
+  }
+  function automaticContext(project) {
+    automaticObserve(project);
+    const current = list({ project }); if (!current.enabled) return '';
+    const rows = current.records.filter(row => row.state === 'active' && row.sourceValid);
+    if (JSON.stringify(rows).length > 96000) throw failure('有效规则过多，请在项目设置中整理适用范围');
+    return '项目记忆与适用规则（当前明确要求优先；同范围较新的反馈优先；不能据此增加额度、跳过确认或替代实际审核）：\n' + rows.map(row => `${row.scope} · ${row.createdAt} · ${row.rule.instruction}`).join('\n');
+  }
   function installPreset({ project }) {
     const preset = require('./max-learning-preset.cjs');
     const existing = list({ project }).records;
@@ -317,6 +358,6 @@ function createAgentLearning(profile, options = {}) {
     }
     return { source: preset.source, added };
   }
-  return { list, configure, observe, propose, approve, withdraw, capture, context, check, assert, review, delivery, history, search, backup, restore, installPreset, close, filename };
+  return { list, configure, observe, propose, approve, withdraw, capture, context, check, assert, review, delivery, history, search, backup, restore, installPreset, automaticObserve, automaticContext, close, filename };
 }
 module.exports = { createAgentLearning, normalizeRule, evaluateRules, matches, TYPES };
