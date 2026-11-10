@@ -8,8 +8,10 @@ import { createSkillRunner } from '../desktop/skill-runner.cjs';
 import { BUILTIN_VERSION } from '../desktop/skill-registry.cjs';
 import { fixture, promptFixture, template } from './maxFixture.mjs';
 import { createDeliveryPackage } from '../desktop/delivery-package.cjs';
+import { createAgentLearning } from '../desktop/agent-learning.cjs';
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-runner-'));
-afterAll(() => fs.rm(profile, { recursive: true, force: true }));
+const testProfiles = [profile], learningStores = [];
+afterAll(async () => { for (const store of learningStores) store.close(); for (const folder of testProfiles) { if (path.dirname(folder) !== path.resolve(os.tmpdir()) || !path.basename(folder).startsWith('studio-runner-')) throw new Error('Unexpected cleanup path'); await fs.rm(folder, { recursive: true, force: true }); } });
 it.each(['unparsed', 'scan-failure'])('keeps intake blocked before summary when materials have %s gaps', async kind => {
   const controller = createMaxController(profile), runId = 'intake-gap-' + kind;
   let modelCalls = 0;
@@ -25,8 +27,16 @@ it.each(['unparsed', 'scan-failure'])('keeps intake blocked before summary when 
   expect(state.coverage[0].readError).toBe(true);
   expect(state.evidence).toBeFalsy();
   expect(modelCalls).toBe(0);
-});
-it('automatically advances the real control plane only after current UI confirmations, then independently reviews and exports', async () => {
+}, 30000); // Includes cold extraction and verification of the pinned Python runtime on Windows.
+it.each([false, true])('automatically advances the real control plane only after current UI confirmations, then independently reviews and exports (Max rules: %s)', async enabled => {
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-runner-')); testProfiles.push(profile);
+  const learning = enabled ? createAgentLearning(profile) : undefined;
+  if (learning) {
+    learningStores.push(learning);
+    const project = { id: 'test-project', messages: [] };
+    learning.configure({ project, enabled: true });
+    for (const candidate of learning.installPreset({ project }).added) learning.approve({ project, recordId: candidate.id });
+  }
   const controller = createMaxController(profile), runId = 'runner';
   const { controls, choices, png } = await fixture(controller, runId);
   // A formal asset with a different requested size needs its own authorized probe.
@@ -74,6 +84,7 @@ it('automatically advances the real control plane only after current UI confirma
       if (prompt.includes('只返回一份逐图审核')) {
         expect(images.length).toBe(2);
         const result = (await template('visual-qa-delivery/references/qa-result-v6.template.json')).assets[0];
+        if (learning) result.learning_checks = learning.list({ project: { id: 'test-project' } }).records.filter(row => row.rule.type === 'visual_check').map(row => ({ ruleId: row.id, status: 'pass', evidence: 'Synthetic fixture pixels match the synthetic test requirement' }));
         result.methods = ['actual_image_inspection', 'usage_context_inspection']; result.observations = ['Synthetic test inspection']; result.overall_status = 'pass';
         for (const gate of Object.values(result.hard_gates)) { gate.status = 'pass'; gate.evidence = ['Synthetic test pixels']; }
         result.quality_score = { grade: 'B', total: 100, dimensions: Object.fromEntries(Object.entries({ product_requirements: 25, physical_logic: 20, typography: 20, composition_expression: 25, image_quality: 10 }).map(([k, score]) => [k, { score, observations: ['Synthetic test pixels'] }])) };
@@ -88,7 +99,7 @@ it('automatically advances the real control plane only after current UI confirma
       return 'Synthetic fixture observation';
     },
   };
-  const runner = createSkillRunner({ profile, controller, models, registry: { content: async () => ({}) }, materials: {}, lovart: {}, web: { tool: async (_id, input) => {
+  const runner = createSkillRunner({ profile, controller, models, learning, registry: { content: async () => ({}) }, materials: {}, lovart: {}, web: { tool: async (_id, input) => {
     if (input.tool === 'search_web') return { results: [{ url: 'https://example.com/test' }] };
     if (input.tool === 'view_webpage') webViews++;
     return { url: input.url, title: 'Synthetic source', text: 'Synthetic fixture source', image, nextOffset: null, fetchedAt: new Date().toISOString() };
@@ -191,4 +202,10 @@ it('automatically advances the real control plane only after current UI confirma
   expect(productPages).toBe(2);
   const canonical = await controller.command(runId, 'validate'); expect(canonical.status).toBe('pass');
   expect((await controller.snapshot(runId)).state.attempts.every(a => a.postprocess_history.some(step => step.operation === 'resize'))).toBe(true);
+  if (learning) {
+    const saved = JSON.parse(await fs.readFile(path.join(controller.root(runId), 'studio-job.json'), 'utf8'));
+    expect(learning.context({ binding: saved.learning }).rules).toHaveLength(14);
+    expect(learning.history({ project: input.project }).filter(row => row.kind === 'check').length).toBeGreaterThan(5);
+    expect(saved.learningReviewPending).toBe(false);
+  }
 }, 60000);

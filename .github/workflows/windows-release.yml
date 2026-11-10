@@ -43,6 +43,8 @@ jobs:
         run: node scripts/prepare-semantic-model.mjs
       - name: Test
         run: pnpm test
+      - name: Evaluate local learning rules without paid models
+        run: pnpm agent:learning:eval
       - name: Verify Skill and background material integration
         run: node scripts/material-worker-smoke.cjs
       - name: Validate explicit release version and notes

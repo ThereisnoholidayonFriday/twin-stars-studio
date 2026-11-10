@@ -16,7 +16,7 @@ async function verifiedPath(root, binding) {
   if (!(await fs.stat(realFile)).isFile() || await digest(realFile) !== binding.sha256) throw new Error('交付文件已改变或损坏：' + path.basename(file));
   return realFile;
 }
-function createDeliveryPackage(controller) {
+function createDeliveryPackage(controller, guard = async () => {}) {
   async function manifest(runId) {
     const { state } = await controller.snapshot(runId);
     const candidates = [];
@@ -59,6 +59,7 @@ function createDeliveryPackage(controller) {
     if (!value) throw new Error('尚未生成交付包，请先完成审核或导出当前合格图片');
     if (expectedVersion && expectedVersion !== value.binding.sha256) throw new Error('交付版本已更新，请查看最新清单');
     if (value.issues.length) throw new Error(value.issues.join('；'));
+    await guard(runId, value.data);
     const root = controller.root(runId), names = new Set(['delivery-manifest.json']);
     const files = [];
     for (const binding of [...value.data.assets, ...(value.data.support_files || [])]) {
@@ -87,6 +88,7 @@ function createDeliveryPackage(controller) {
       // Reject a concurrent revision while the native folder picker/copy was open.
       const latest = await manifest(runId);
       if (!latest || latest.binding.sha256 !== value.binding.sha256 || latest.issues.length) throw new Error('复制期间项目已修订，请重新导出当前版本');
+      await guard(runId, latest.data);
       await atomic(path.join(staging, 'delivery-manifest.json'), {
         schema_version: 'studio-delivery-1', run_id: runId, project_id: value.data.project_id,
         status: value.data.status, created_at: value.data.created_at, exported_at: new Date().toISOString(),

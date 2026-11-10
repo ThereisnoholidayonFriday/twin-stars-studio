@@ -10,6 +10,7 @@ import ProjectResourcesButton from './ProjectResources';
 import ProjectMemoryDialog from './ProjectMemoryDialog';
 import SkillRunPanel from './SkillRunPanel';
 import RuntimeDiagnostics from './RuntimeDiagnostics';
+import AgentLearningPanel from './AgentLearningPanel';
 import './ProjectCoordinator.css';
 
 type Props = { project: Project; models: ModelConfig[]; disabled?: boolean; workspace?: ReactNode; onChange: (patch: Partial<Project>) => void; onBusyChange: (busy: boolean) => void };
@@ -69,7 +70,7 @@ export default function ProjectCoordinator({ project, models, disabled, workspac
     {(open || project.skillRunId) && createPortal(<div className="coordinator-overlay" hidden={!open || !visible} onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false); }}>
       <section className="coordinator-dialog coordinator-dialog-workspace coordinator-fused" role="dialog" aria-modal="true" aria-label="项目总管控制台">
         <header><div><small>{project.name}</small><h2><Network size={22} />项目总管</h2></div><button className="button secondary" aria-label="返回当前项目" onClick={() => setOpen(false)}><ArrowLeft size={16} />返回当前项目</button></header>
-        <nav className="coordinator-tabs" aria-label="总管功能"><button className={section === 'flow' ? 'active' : ''} onClick={() => setSection('flow')}>项目流程</button><button className={section === 'memory' ? 'active' : ''} onClick={() => setSection('memory')}>项目记忆</button></nav>
+        <nav className="coordinator-tabs" aria-label="总管功能"><button className={section === 'flow' ? 'active' : ''} onClick={() => setSection('flow')}>项目流程</button><button className={section === 'memory' ? 'active' : ''} onClick={() => setSection('memory')}>项目记忆</button><button className={section === 'learning' ? 'active' : ''} onClick={() => setSection('learning')}>规则与学习</button></nav>
         <div hidden={section !== 'flow'}>
         <p className="coordinator-intro">查看各阶段资料、结果与制作清单。已确认的步骤连续执行；切换阶段只改变查看内容。</p>
         <details className="coordinator-model-settings" open={!project.skillRunId}><summary>项目资料、目录与运行设置</summary>
@@ -90,6 +91,7 @@ export default function ProjectCoordinator({ project, models, disabled, workspac
         {project.skillRunId ? <SkillRunPanel key={project.skillRunId} project={project} models={models} onChange={onChange} onRunChange={setRun} workspace={workspace} /> : workspace && <div className="coordinator-workspace">{workspace}</div>}
         </div>
         <div hidden={section !== 'memory'}>{(section === 'memory' || memoryOpened) && <ProjectMemoryDialog embedded project={project} onChange={onChange} onClose={() => { setSection('flow'); setMemoryOpened(false); }} />}</div>
+        {section === 'learning' && <AgentLearningPanel key={project.id} project={project} models={models} />}
       </section>
     </div>, document.body)}
   </>;

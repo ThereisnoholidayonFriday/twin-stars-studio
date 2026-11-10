@@ -2,7 +2,7 @@ const path = require('node:path');
 const { id } = require('./service-storage.cjs');
 const { createAgentRpc } = require('./agent-rpc.cjs');
 const RUN_METHODS = ['start', 'forProject', 'get', 'confirm', 'pause', 'cancel', 'resume', 'retrySave', 'recover', 'image', 'control', 'refreshInputs', 'sourceDelivery', 'events', 'whenIdle', 'shutdown'];
-const SERVICES = { models: ['call', 'text', 'summarize', 'query'], materials: ['analyze', 'status', 'fragment', 'preflight'], registry: ['content'], web: ['tool'], lovart: ['status', 'generate', 'query'], memory: ['context'] };
+const SERVICES = { models: ['call', 'text', 'summarize', 'query'], materials: ['analyze', 'status', 'fragment', 'preflight'], registry: ['content'], web: ['tool'], lovart: ['status', 'generate', 'query'], memory: ['context'], learning: ['capture', 'context', 'assert', 'review', 'delivery'] };
 
 function createAgentProcess(options) {
   let current, starting, closed = false, lastExit = null;

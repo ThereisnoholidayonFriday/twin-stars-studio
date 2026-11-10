@@ -138,6 +138,7 @@ export type CanvasPromptRecord = {
   operation?: string;
 };
 export type CanvasNodeData = {
+  sourceDocumentId?: string;
   promptHistory?: CanvasPromptRecord[];
   sidebarSourceId?: string;
   generationPrompt?: string;

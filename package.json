@@ -1,7 +1,7 @@
 {
   "name": "twin-stars-studio",
   "private": true,
-  "version": "0.1.61",
+  "version": "0.1.62",
   "type": "module",
   "description": "Twin Stars Studio local design workspace and infinite canvas",
   "author": "Twin Stars Studio",
@@ -10,6 +10,8 @@
   "scripts": {
     "agent:eval": "node scripts/agent-eval.mjs",
     "agent:smoke": "node node_modules/electron/cli.js scripts/agent-operations-smoke.cjs",
+    "agent:learning:eval": "node scripts/agent-learning-eval.cjs",
+    "agent:learning:smoke": "node node_modules/electron/cli.js scripts/agent-learning-smoke.cjs",
     "release:push": "node scripts/push-release.mjs",
     "desktop:online": "node scripts/build-online-installer.mjs release",
     "dev": "vite --host 127.0.0.1",

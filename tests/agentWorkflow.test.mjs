@@ -107,6 +107,19 @@ it('rejects changed manifest versions and damaged output bytes before export', a
   await fs.writeFile(path.join(root, 'outputs/r1/a.png'), 'tampered');
   await expect(packages.exportTo('run', root)).rejects.toThrow('已改变或损坏');
 });
+it('rechecks rule authorization after copying and never finalizes a revoked delivery', async () => {
+  const { root, value } = await deliveryFixture(); let checks = 0;
+  const packages = createDeliveryPackage({ root: () => root, snapshot: async () => value }, async () => {
+    if (++checks === 2) throw new Error('规则已撤回');
+  });
+  await expect(packages.exportTo('run', root)).rejects.toThrow('规则已撤回');
+  expect(checks).toBe(2);
+  const folders = await fs.readdir(root);
+  expect(folders.some(name => name.startsWith('Twin-Stars-'))).toBe(false);
+  const incomplete = folders.find(name => name.startsWith('.twin-stars-incomplete-'));
+  expect(incomplete).toBeTruthy();
+  expect(await fs.readdir(path.join(root, incomplete))).not.toContain('delivery-manifest.json');
+});
 it.each(['image', 'review', 'scope'])('marks a historical delivery stale after a current %s change', async change => {
   const { packages, value } = await deliveryFixture();
   if (change === 'image') value.state.selected_candidates.a = 'new';

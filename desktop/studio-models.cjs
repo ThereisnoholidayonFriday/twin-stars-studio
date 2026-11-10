@@ -26,7 +26,7 @@ async function retryDelay(milliseconds, signal) {
   });
   signal?.throwIfAborted();
 }
-function createStudioModels(credentials, injected, ledger) {
+function createStudioModels(credentials, injected, ledger, beforeImage) {
   const active = new Map(), requests = new Set();
   async function call(config, action, payload = {}, signal, onProgress, trace = {}) {
     const abort = new AbortController(), request = { runId: trace.runId, abort };
@@ -59,6 +59,7 @@ function createStudioModels(credentials, injected, ledger) {
         if (onProgress) progressWrites = progressWrites.then(() => onProgress(event)).catch(error => { if (action === 'image' && error.code === 'AGENT_DISCONNECTED') return; throw error; });
         progressWrites.catch(() => {}); // observed again after transport completes
       };
+      if (action === 'image') await beforeImage?.(payload, trace);
       const invoke = emit => forward({ config, token, action, ...payload }, undefined, signal, emit);
       const result = ledger ? await ledger.run(config, action, trace, invoke, progress) : await invoke(progress);
       await progressWrites;
