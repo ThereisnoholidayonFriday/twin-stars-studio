@@ -241,12 +241,17 @@ export default function ImageEditor({
   useEffect(() => {
     const el = artContainer.current;
     if (!el) return;
+    let frame = 0;
     const observer = new ResizeObserver((entries) => {
       const rect = entries[0].contentRect;
-      if (rect.width > 0 && rect.height > 0) setContainerSize({ width: rect.width, height: rect.height });
+      cancelAnimationFrame(frame);
+      if (rect.width > 0 && rect.height > 0) frame = requestAnimationFrame(() => {
+        frame = 0;
+        setContainerSize(previous => previous.width === rect.width && previous.height === rect.height ? previous : { width: rect.width, height: rect.height });
+      });
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, []);
   useEffect(() => {
     const stage = stageRef.current;

@@ -10,7 +10,7 @@ import DirectionDetails from './DirectionDetails';
 import './ProjectFlowDemo.css';
 
 function Reply({ title, children }: { title: string; children: ReactNode }) {
-  return <article className="project-agent-message demo-reply"><header><span className="project-agent-mark">✦</span>Twin Stars <small>流程演示</small></header><h3>{title}</h3>{children}</article>;
+  return <article className="project-agent-message demo-reply"><header><span className="project-agent-mark">✦</span><strong>项目主导</strong><small>流程演示</small></header><h3>{title}</h3>{children}</article>;
 }
 export default function ProjectFlowDemo({ project, onChange }: { project: Project; onChange: (patch: Partial<Project>) => void }) {
   const state = project.workflowDemo!;

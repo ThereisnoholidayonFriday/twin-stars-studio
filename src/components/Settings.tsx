@@ -1,5 +1,7 @@
 import ConnectorSession from './ConnectorSession';
 import PersonalProfile from './PersonalProfile';
+import BrowserAppearance from './BrowserAppearance';
+import { browserRedesignEnabled } from '../browserAppearance';
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
@@ -11,6 +13,8 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
+  ChevronLeft,
+  SunMoon,
   Code2,
   Cpu,
   Download,
@@ -56,7 +60,7 @@ import {
 } from "../modelApi";
 
 type Section =
-  "models" | "project" | "skills" | "personas" | "connectors" | "remote" | "team" | "updates" | "profile";
+  "models" | "project" | "skills" | "personas" | "connectors" | "remote" | "team" | "updates" | "profile" | "appearance";
 const sections = [
   { id: "profile", label: "个人资料", icon: Users, caption: "" },
   { id: "models", label: "模型服务", icon: Cpu, caption: "连接你的创作引擎" },
@@ -93,6 +97,8 @@ const sections = [
     caption: "持续进化的工作空间",
   },
 ] as const;
+const browserSections = [sections[0], { id: 'appearance', label: '外观', icon: SunMoon, caption: 'ChatStars 浅色，无限画布深色。' } as const, ...sections.slice(1)];
+const sectionColors: Record<Section, string> = { profile: '#8e8e93', appearance: '#5354d5', models: '#087af5', project: '#f39628', skills: '#af52de', personas: '#536ce4', connectors: '#7e7e86', remote: '#258b44', team: '#0089c9', updates: '#777b88' };
 const colors = [
   "#667d70",
   "#9b7557",
@@ -247,6 +253,7 @@ function Modal({
 }
 
 export default function Settings({
+  onClose,
   state,
   onChange,
   onNotify,
@@ -292,7 +299,9 @@ export default function Settings({
   }
   const [teamName, setTeamName] = useState(state.teamName);
   const fileInput = useRef<HTMLInputElement>(null);
-  const activeSection = sections.find((item) => item.id === section)!;
+  const visibleSections = browserRedesignEnabled ? browserSections : sections;
+  const activeSection = visibleSections.find((item) => item.id === section) || sections[1];
+  const SectionIcon = activeSection.icon;
   const tell = (text: string) => {
     setFeedback(text);
     onNotify(text);
@@ -482,22 +491,29 @@ export default function Settings({
   return (
     <div className="settings-shell">
       <aside className="settings-nav">
+        {browserRedesignEnabled && onAllProjects && <button className="browser-settings-back" onClick={onAllProjects}><ChevronLeft size={18}/>工作空间</button>}
         <div className="settings-nav-title">
           <Settings2 size={19} />
-          <span>设置中心</span>
+          <span>{browserRedesignEnabled ? '设置' : '设置中心'}</span>
         </div>
+        {browserRedesignEnabled && <button className="browser-settings-profile" onClick={() => moveSection('profile')}>
+          <span className="browser-profile-avatar">{state.personalProfile?.avatar ? <img src={state.personalProfile.avatar} alt="个人头像"/> : (state.personalProfile?.name || '设计师').slice(0, 1)}</span>
+          <span><strong>{state.personalProfile?.name || '设计师'}</strong><small>个人资料</small></span><ChevronRight size={15}/>
+        </button>}
 
         <nav aria-label="设置导航">
-          {sections
+          {visibleSections
             .map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 className={`settings-nav-item ${section === id ? "is-active" : ""}`}
+                data-section={id}
+                aria-current={section === id ? 'page' : undefined}
                 onClick={() => moveSection(id)}
               >
-                <Icon size={17} />
+                {browserRedesignEnabled ? <span className="browser-settings-symbol" style={{ background: sectionColors[id] }}><Icon size={18}/></span> : <Icon size={17} />}
                 <span>{label}</span>
-                {section === id && <ChevronRight size={14} />}
+                {(browserRedesignEnabled || section === id) && <ChevronRight size={14} />}
               </button>
             ))}
           {onAllProjects && <button className="settings-nav-item" onClick={onAllProjects}><BookOpen size={17}/><span>全部项目与归档</span><ChevronRight size={14}/></button>}
@@ -513,16 +529,19 @@ export default function Settings({
       </aside>
       <main className="settings-main">
         <div className="settings-content">
+          {browserRedesignEnabled && onClose && <div className="browser-settings-done"><button onClick={onClose}>完成</button></div>}
           <header className="settings-page-heading">
+            {browserRedesignEnabled && <span className="browser-settings-symbol browser-settings-hero" style={{ background: sectionColors[section] }}><SectionIcon size={31}/></span>}
             <div>
 
               <h1>{activeSection.label}</h1>
+              {browserRedesignEnabled && <p>{activeSection.caption}</p>}
 
             </div>
-            <span className="settings-prototype-badge">
+            {!browserRedesignEnabled && <span className="settings-prototype-badge">
               <LockKeyhole size={13} />
               配置保存在本机
-            </span>
+            </span>}
           </header>
           {feedback && (
             <div className="settings-feedback" role="status">
@@ -538,6 +557,7 @@ export default function Settings({
             </div>
           )}
 
+          {browserRedesignEnabled && section === 'appearance' && <BrowserAppearance/>}
           {section === "project" && (project ? <ProjectSettings project={project} models={state.models} onChange={onProjectChange}/> : <p>打开一个项目后，可在这里管理默认分工、记忆与学习。</p>)}
           {section === "skills" && <SkillHub models={state.models} project={project} onProjectChange={onProjectChange} onOpenProject={onOpenProject} />}
           {section === "models" && (

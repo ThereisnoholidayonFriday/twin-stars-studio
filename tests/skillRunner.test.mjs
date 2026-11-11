@@ -44,6 +44,7 @@ it.each([false, true])('automatically advances the real control plane only after
   const image = 'data:image/png;base64,' + png.toString('base64');
   const generatedImage = 'data:image/png;base64,' + (await sharp(png).resize(256, 256).png().toBuffer()).toString('base64');
   let productPages = 0, gradeFailure = true, setOutage = true;
+  let releaseParallel; const parallelGate = new Promise(resolve => { releaseParallel = resolve; }); let parallelFlights = 0;
   let generated = 0, webViews = 0, queries = 0, finalReports = 0, releaseImage, firstImageStarted;
   const firstStarted = new Promise(resolve => { firstImageStarted = resolve; });
   const firstGate = new Promise(resolve => { releaseImage = resolve; });
@@ -52,8 +53,8 @@ it.each([false, true])('automatically advances the real control plane only after
   const readingRequest = new Promise(resolve => { readingStarted = resolve; });
   const models = {
     summarize: async (_m, notes) => JSON.stringify(notes),
-    call: async (_m, action, payload) => { if (action === 'image') { generated++; if (generated === (enabled ? 7 : 5)) { expect(payload.images).toHaveLength(2); expect(payload.prompt).toContain('第一张是当前完整画布'); } if (generated === 1) { firstImageStarted(); await firstGate; } if (generated === 4) throw Object.assign(new Error('Synthetic connection lost after submission'), { taskId: 'paid-task-4' }); return { ok: true, images: [generatedImage] }; } return { ok: true }; },
-    query: async (_m, taskId) => { expect(taskId).toBe('paid-task-4'); queries++; return { status: 'completed', images: [generatedImage], taskId }; },
+    call: async (_m, action, payload) => { if (action === 'image') { generated++; if (generated === (enabled ? 7 : 5)) { expect(payload.images).toHaveLength(2); expect(payload.prompt).toContain('第一张是当前完整画布'); } if (generated === 1) { firstImageStarted(); await firstGate; } if (generated === 4) throw Object.assign(new Error('Synthetic connection lost after submission'), { taskId: 'paid-task-4' }); if (enabled && [5, 6].includes(generated)) { const ordinal = generated; if (generated === 6) { const job = JSON.parse(await fs.readFile(path.join(controller.root(runId), 'studio-job.json'), 'utf8')); parallelFlights = Object.keys(job.inFlights).length; releaseParallel(); } await parallelGate; if (ordinal === 5) throw Object.assign(new Error('Synthetic parallel reply lost'), { taskId: 'paid-task-5' }); } return { ok: true, images: [generatedImage] }; } return { ok: true }; },
+    query: async (_m, taskId) => { expect(['paid-task-4', ...(enabled ? ['paid-task-5'] : [])]).toContain(taskId); queries++; return { status: 'completed', images: [generatedImage], taskId }; },
     text: async (_m, prompt, images, _signal, _system, onProgress) => {
       await onProgress?.({ stage: 'requesting' });
       if (firstReading) { firstReading = false; readingStarted(); await readingGate; }
@@ -104,7 +105,7 @@ it.each([false, true])('automatically advances the real control plane only after
     if (input.tool === 'view_webpage') webViews++;
     return { url: input.url, title: 'Synthetic source', text: 'Synthetic fixture source', image, nextOffset: null, fetchedAt: new Date().toISOString() };
   } } });
-  const model = { id: 'fixture', modelId: 'fixture', baseUrl: 'https://example.com', protocol: 'openai', capabilities: ['chat', 'vision', 'image', 'edit'] };
+  const model = { id: 'fixture', modelId: 'fixture', baseUrl: 'https://example.com', protocol: 'openai', concurrency: enabled ? 2 : 1, capabilities: ['chat', 'vision', 'image', 'edit'] };
   const input = { coordinator: true, project: { id: 'test-project', category: 'quick', skillBinding: { id: 'custom-copy-skill', version: 'custom-v1' }, skillRunId: runId, assets: [{ name: 'Product', url: image, origin: 'import' }] }, prompt: '制作两张测试图', models: [model, { ...model, id: 'reviewer' }], settings: { analysisModelId: model.id, visionModelId: model.id, imageModelId: model.id, reviewModelId: 'reviewer' } };
   const results = await Promise.all([runner.start(input), runner.start(input)]);
   expect(results[0].id).toBe(results[1].id);
@@ -155,7 +156,9 @@ it.each([false, true])('automatically advances the real control plane only after
   expect(generated).toBe(0);
   state = await runner.get(runId);
   await runner.confirm(runId, { ...state.waiting });
-  await firstStarted; await runner.pause(runId); releaseImage(); await runner.whenIdle(runId); state = await runner.get(runId);
+  await firstStarted; await runner.pause(runId);
+  expect(JSON.parse(await fs.readFile(jobPath, 'utf8')).input).toBeUndefined();
+  releaseImage(); await runner.whenIdle(runId); state = await runner.get(runId);
   expect(state.status).toBe('paused'); expect(generated).toBe(1); expect(state.inFlight).toBeNull();
   await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId);
   expect(state.waiting?.kind, state.error).toBe('direction'); expect(generated).toBe(3); expect(state.assets.every(a => a.selfChecked && !a.reviewed)).toBe(true);
@@ -187,6 +190,12 @@ it.each([false, true])('automatically advances the real control plane only after
   expect(state.assetTasks.find(a => a.assetId === 'D1-1').ceiling).toBe(3);
   expect(state.status).toBe('blocked'); expect(state.inFlight.taskId).toBe('paid-task-4'); expect(state.attempts).toBe(4);
   await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId); expect(queries).toBe(1);
+  if (enabled) {
+    expect(state.inFlight.taskId).toBe('paid-task-5'); expect(state.attempts).toBe(6);
+    expect(Object.keys((await controller.snapshot(runId)).state.selected_candidates)).toHaveLength(5);
+    const pending = JSON.parse(await fs.readFile(jobPath, 'utf8')); expect(Object.keys(pending.inFlights)).toHaveLength(1);
+    await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId); expect(queries).toBe(2); expect(generated).toBe(6);
+  }
   expect(state.status).toBe('blocked'); expect(state.error).toContain('set reviewer outage');
   expect(finalReports).toBe(enabled ? 6 : 2);
   expect(state.coordinator.reviewedAssets).toBe(enabled ? 5 : 1);
@@ -198,6 +207,7 @@ it.each([false, true])('automatically advances the real control plane only after
   const partial = await packages.exportTo(runId, profile, state.deliveryInfo.version);
   expect(await fs.readFile(path.join(partial.directory, 'delivery-manifest.json'), 'utf8')).toContain('not_certified_by_partial_export');
   await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId);
+  if (enabled) expect(parallelFlights).toBe(2);
   expect(state.status, state.error).toBe('complete'); expect(generated).toBe(enabled ? 7 : 5); expect(finalReports).toBe(enabled ? 7 : 3);
   expect(state.managed).toBe(true);
   expect((await runner.forProject('test-project')).id).toBe(runId);

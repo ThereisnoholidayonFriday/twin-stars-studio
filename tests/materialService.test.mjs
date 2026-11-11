@@ -1,4 +1,4 @@
-import { it, expect, afterEach } from 'vitest';
+import { it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,32 @@ import { hash } from '../desktop/service-storage.cjs';
 const roots = [];
 async function fixture() { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-material-v2-')); roots.push(root); const input = path.join(root, 'input'); await fs.mkdir(input); const folder = createFolderReader(root); const linked = await folder.grant(input); return { root, input, linked, folder, service: createMaterialService(root, folder) }; }
 afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }); });
+it('reads all 68 fragments in bounded pages with identical source bindings and rejects a changed version', async () => {
+  const { root, input, linked, service, folder } = await fixture();
+  await fs.writeFile(path.join(input, 'all-facts.txt'), 'x'.repeat(68 * 12000 - 9) + 'TAIL-FACT');
+  const state = await service.prepare(linked.id), file = state.files[0];
+  expect(file.fragments).toBe(68);
+  const cache = path.join(root, 'material-tasks', linked.id, file.version + '.json');
+  const spy = vi.spyOn(fs, 'readFile');
+  try {
+    const legacy = [];
+    for (let i = 0; i < file.fragments; i++) legacy.push(await service.fragment(linked.id, file.id, i));
+    expect(spy.mock.calls.filter(([name]) => name === cache)).toHaveLength(68);
+    spy.mockClear();
+    const paged = [];
+    for (let start = 0; start < file.fragments; start += 16) {
+      const page = await service.fragments(linked.id, file.id, start, 16, file.version);
+      expect(page.length).toBeLessThanOrEqual(16); paged.push(...page);
+    }
+    expect(paged).toEqual(legacy);
+    expect(spy.mock.calls.filter(([name]) => name === cache)).toHaveLength(5);
+    expect(paged.map(row => row.text).join('')).toBe(await fs.readFile(path.join(input, 'all-facts.txt'), 'utf8'));
+    await expect(service.fragments(linked.id, file.id, 0, 17)).rejects.toThrow('范围');
+    await fs.writeFile(path.join(input, 'all-facts.txt'), 'changed source');
+    await service.prepare(linked.id);
+    await expect(service.fragments(linked.id, file.id, 0, 16, file.version)).rejects.toThrow('版本已变化');
+  } finally { spy.mockRestore(); await folder.close(); }
+}, 30000); // Includes the intentionally slow legacy path: 68 full-cache validations.
 it('reads the final part of long files, preserves unsupported coverage, and invalidates changed caches', async () => {
   const { input, linked, service } = await fixture();
   await fs.writeFile(path.join(input, 'long.txt'), 'a'.repeat(60000) + '\nTAIL-FACT-830');

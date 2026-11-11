@@ -107,6 +107,19 @@ it("product migration sends two ordered references through the image adapter", a
     "第 1 张是产品参考，第 2 张是目标场景",
   );
   expect(body(fetcher).images).toHaveLength(2);
+  expect(body(fetcher).prompt).toContain('重新照明整个产品');
+  expect(body(fetcher).prompt).toContain('清除其残留轮廓和旧投影');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+it('product transfer applies lighting to role-based inputs, honors opt-out and keeps mask limits', () => {
+  const references=[{url:png,name:'scene',role:'target'},{url:png,name:'product',role:'product'},{url:png,name:'mask',role:'mask'}];
+  const prompt=canvasModelPrompt({...imageInput,operation:'migrate',references});
+  expect(prompt).toContain('重新照明整个产品');
+  expect(prompt).toContain('黑色区域保持不变');
+  expect(prompt).toContain('图1：迁移目标画面');
+  const disabled=canvasModelPrompt({...imageInput,operation:'migrate',references,params:{matchLight:false}});
+  expect(disabled).toContain('已关闭匹配目标光影');
+  expect(disabled).not.toContain('重新照明整个产品');
 });
 it("product migration rejects missing references or edit capability before sending a request", async () => {
   const fetcher = mock();

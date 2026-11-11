@@ -26,7 +26,7 @@ function createLearningRuntime(profile, learning, controller) {
   }
   async function authorizeDispatch(payload, trace = {}) {
     const job = await load(trace.runId); if (!job) return;
-    const flight = job.inFlight;
+    const flight = require('./generation-flights.cjs').findFlight(job, trace);
     if (!flight || flight.callId !== trace.callId || flight.attemptId !== trace.attemptId) throw new Error('请求与当前任务记录不匹配');
     const dispatch = await read(within(controller.root(job.id), flight.dispatch?.path || 'missing-dispatch'));
     if (!dispatch || dispatch.callId !== trace.callId) throw new Error('缺少实际请求记录');

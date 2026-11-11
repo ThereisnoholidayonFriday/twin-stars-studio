@@ -51,7 +51,7 @@ export function RunImagePreview({ runId, asset }: { runId: string; asset: any })
   </>;
 }
 
-export default function RunDeliverables({ run, busy, onPartial, onProbe, onRevise }: { run: any; busy: boolean; onPartial: () => void; onProbe?: (asset: any) => void; onRevise?: (assetIds: string[], request: string) => Promise<boolean> }) {
+export default function RunDeliverables({ run, busy, onPartial, onProbe, onRevise, compact = false }: { run: any; busy: boolean; onPartial: () => void; onProbe?: (asset: any) => void; onRevise?: (assetIds: string[], request: string) => Promise<boolean>; compact?: boolean }) {
   const [saving, setSaving] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
   const [selected, setSelected] = useState<string[]>([]), [revision, setRevision] = useState('');
   useEffect(() => { setMessage(''); setError(''); }, [run?.id, run?.deliveryInfo?.version]);
@@ -66,10 +66,11 @@ export default function RunDeliverables({ run, busy, onPartial, onProbe, onRevis
     } catch (cause) { setError((cause as Error).message); } finally { setSaving(false); }
   }
   return <section className="run-deliverables" aria-label="逐图制作与交付">
-    <h3>制作清单与交付</h3><p>每张图片关联需求、文案、提示词、当前版本和审核。样图、失败与返修共用额度。</p>
+    <h3>{compact ? '当前图片与交付' : '制作清单与交付'}</h3>{!compact && <p>每张图片关联需求、文案、提示词、当前版本和审核。样图、失败与返修共用额度。</p>}
     <div className="run-delivery-gallery">{run.assetTasks.filter((asset: any) => asset.inScope && asset.attemptId).map((asset: any) => <RunGalleryImage key={asset.assetId} run={run} asset={asset} disabled={busy || active}/>)}</div>
     {onRevise && <div className="coordinator-scoped-revision"><strong>局部返修 · 已选 {selected.length} 张</strong><textarea aria-label="局部返修要求" value={revision} onChange={event => setRevision(event.target.value)} placeholder="说明需要修改的内容和必须保留的部分" maxLength={6000}/><button className="button secondary" disabled={busy || active || !selected.length || !revision.trim() || run.storage?.state === 'failed'} onClick={() => void onRevise(selected, revision.trim()).then(ok => { if (ok) { setRevision(''); setSelected([]); } })}>仅修订选中图片</button></div>}
-    <div className="skill-table-wrap"><table className="skill-table"><thead><tr><th>图片 / 尺寸</th><th>当前结果</th><th>已用 / 上限</th><th>问题与版本</th></tr></thead><tbody>
+    {compact && run.assetTasks.filter((asset:any)=>asset.inScope && asset.needsProbe && !asset.reviewed).map((asset:any)=><details key={asset.assetId}><summary>{asset.assetId} · 输出规格需要验证</summary><p>按 {asset.width} × {asset.height} 试做，为本图追加 1 次调用额度；成功后可复用为成品。</p><button className="button secondary" disabled={busy || active || !onProbe} onClick={()=>onProbe?.(asset)}>授权本图试做并追加 1 次</button></details>)}
+    {!compact && <div className="skill-table-wrap"><table className="skill-table"><thead><tr><th>图片 / 尺寸</th><th>当前结果</th><th>已用 / 上限</th><th>问题与版本</th></tr></thead><tbody>
       {run.assetTasks.map((asset: any) => <tr key={asset.assetId}><td>{onRevise && asset.inScope && <input type="checkbox" aria-label={`选择返修 ${asset.assetId}`} checked={selected.includes(asset.assetId)} disabled={busy || active} onChange={event => setSelected(ids => event.target.checked ? [...ids, asset.assetId] : ids.filter(id => id !== asset.assetId))}/>}<b>{asset.assetId}</b><small>{asset.width} × {asset.height} · {asset.deliverable ? '独立成品' : '风格预览'}</small></td><td>{labels[asset.status] || asset.status}{!asset.inScope && asset.status !== 'not_selected' && <small>不在当前制作范围</small>}</td><td>{asset.used} / {asset.ceiling}<small>当前可用 {asset.remaining} 次</small></td><td>
         <details><summary>需求、文案、提示词与审核</summary><h4>关联需求</h4>{asset.details?.requirements?.length ? asset.details.requirements.map((item: any, index: number) => <p key={item.requirement_id || index}>{item.requirement_id} · {item.text}</p>) : <p>尚无关联记录</p>}<h4>准确文案</h4>{asset.details?.copies?.length ? asset.details.copies.map((item: any, index: number) => <p key={item.copy_id || index}>{item.copy_id} · {item.text}</p>) : <p>尚无关联文案</p>}<h4>完整提示词</h4><pre>{asset.details?.prompt?.text || '尚未编译提示词'}</pre><h4>审核记录</h4>{asset.details?.review ? <><p>{asset.details.review.current ? asset.details.review.independent ? '对应当前版本 · 独立审核' : '对应当前版本' : '历史记录 · 不代表当前版本通过'}</p><pre>{JSON.stringify(asset.details.review.record, null, 2)}</pre></> : <p>尚无审核记录</p>}</details>
         {asset.issues.length > 0 && <details><summary>{asset.issues.length} 项待处理</summary><ul>{asset.issues.map((issue: any, index: number) => <li key={index}>{typeof issue === 'string' ? issue : JSON.stringify(issue)}</li>)}</ul></details>}
@@ -77,7 +78,7 @@ export default function RunDeliverables({ run, busy, onPartial, onProbe, onRevis
         {asset.attemptId && <RunImagePreview runId={run.id} asset={asset} />}
         {asset.needsProbe && !asset.reviewed && onProbe && <details><summary>验证这张图的输出规格</summary><p>使用当前 {asset.width} × {asset.height} 成品任务试做。确认会为本图追加授权 1 次，已有次数保留；实际输出仍须检查尺寸与质量。成功后可复用为成品。</p><button className="button secondary" disabled={busy || active} onClick={() => onProbe(asset)}>为 {asset.assetId} 授权试做并追加 1 次</button></details>}
       </td></tr>)}
-    </tbody></table></div>
+    </tbody></table></div>}
     <div className="run-delivery-summary">
       <b>{delivery ? deliveryLabels[delivery.status] || '交付记录需核对' : '尚未生成交付包'}</b>
       {delivery && <><p>{delivery.assetIds?.length || 0} 张图片 · {delivery.fileCount || 0} 个文件{delivery.contents?.length ? `，包含${delivery.contents.join('、')}。` : '。'}</p>{delivery.status === 'partial' && <p>单图已通过；本包不代表整套审核完成。</p>}{delivery.status === 'delivered_unreviewed' && <p>按明确要求跳过终检，图片质量尚未认证。</p>}

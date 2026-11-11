@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import CanvasThumbnail from './CanvasThumbnail';
 import type { Node } from "@xyflow/react";
+import { productTransferBrief } from '../productTransfer';
 import {
   X,
   Download,
@@ -406,7 +407,7 @@ export default function CanvasNodeSidebar(props: Props) {
                         </select>
                       </label>
                       <p className="cns-hint">
-                        所选图片提供产品，当前图片提供目标场景。保留产品结构并匹配场景光影。
+                        产品图锁定结构与材质，场景图决定受光和投影。使用选区时，请包含需要更新的地面阴影。
                       </p>
                       {modelPicker("migrate")}
                       {action(
@@ -418,8 +419,7 @@ export default function CanvasNodeSidebar(props: Props) {
                               ...outputData(),
                               primaryReferenceId: node.id,
                               params: createOperationParams("migrate"),
-                              prompt:
-                                "保持产品原有结构、比例、颜色与材质，将产品替换到目标场景中。",
+                              prompt: productTransferBrief,
                             },
                             [productId, node.id],
                           ),

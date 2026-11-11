@@ -386,6 +386,7 @@ export type HermesConnection = {
   homeChannel: string;
 };
 export type WorkbenchProps = {
+  onBrand?: () => void;
   onCollect?: (assets: Asset[]) => void;
   onAssetFolders?: () => void;
   assetFolderRequest?: { id: string; assetIds: string[] };
@@ -402,6 +403,8 @@ export type WorkbenchProps = {
   onSettings: () => void;
 };
 export type CanvasProps = {
+  availableModels?: ModelConfig[];
+  onBrand?: () => void;
   onAssetFolders?: () => void;
   requestedRun?: {id:string;nodeId:string};
   onRequestedRunHandled?: () => void;
@@ -427,6 +430,7 @@ export type EditorProps = {
   onNotify: (text: string) => void;
 };
 export type SettingsProps = {
+  onClose?: () => void;
   initialSection?: "skills" | "profile";
   onAllProjects?: () => void;
   profileRequest?: number;

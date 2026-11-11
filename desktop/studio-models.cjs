@@ -1,5 +1,6 @@
 const { hash } = require('./service-storage.cjs');
 const { splitMaterialText } = require('./material-text.cjs');
+const { boundedMap, modelConcurrency } = require('./bounded-work.cjs');
 // A gateway timeout may leave upstream inference running. Never replay those
 // requests or an unknown submission; only bounded transient failures are retried.
 const TEXT_RETRY_STATUSES = new Set([500, 502, 503]);
@@ -61,7 +62,14 @@ function createStudioModels(credentials, injected, ledger, beforeImage) {
       };
       if (action === 'image') await beforeImage?.(payload, trace);
       const invoke = emit => forward({ config, token, action, ...payload }, undefined, signal, emit);
-      const result = ledger ? await ledger.run(config, action, trace, invoke, progress) : await invoke(progress);
+      const requestShape = action === 'chat' && Array.isArray(payload.messages) ? {
+        // Persist sizes and a digest only, never credentials, prompts or image bytes.
+        fingerprint: hash([config.modelId, config.protocol, config.chatPath || '', config.maxOutputTokens, payload.messages]),
+        messages: payload.messages.length,
+        textCharacters: payload.messages.reduce((count, message) => count + (typeof message.content === 'string' ? message.content.length : 0), 0),
+        images: payload.messages.reduce((count, message) => count + (Array.isArray(message.images) ? message.images.length : 0), 0),
+      } : undefined;
+      const result = ledger ? await ledger.run(config, action, { ...trace, requestShape }, invoke, progress) : await invoke(progress);
       await progressWrites;
       if (!result.ok) throw Object.assign(new Error(result.error || '模型未返回有效结果'), { taskId: result.taskId, providerResult: result, outputTruncated: result.outputTruncated, partialText: result.partialText, httpStatus: result.httpStatus, category: result.errorCategory || result.category });
       return result;
@@ -148,12 +156,13 @@ function createStudioModels(credentials, injected, ledger, beforeImage) {
     let rows = notes.map(n => typeof n === 'string' ? n : JSON.stringify(n));
     while (rows.join('\n').length > 12000) {
       rows = rows.flatMap(row => splitMaterialText(row, 6000).map(part => part.text));
-      const next = []; let batch = [];
+      const batches = []; let batch = [];
       for (const row of rows) {
-        if (batch.join('\n').length + row.length + 1 > 6000 && batch.length) { next.push(await summarizeText('压缩阅读记录为不超过 1500 字的资料导航，保留文件来源、等级、主要需求、冲突和未完成项。原文已独立保存；本摘要不替代准确文案或逐条需求：\n' + batch.join('\n'))); batch = []; }
+        if (batch.join('\n').length + row.length + 1 > 6000 && batch.length) { batches.push(batch.join('\n')); batch = []; }
         batch.push(row);
       }
-      if (batch.length) next.push(await summarizeText('压缩阅读记录为不超过 1500 字的资料导航，保留文件来源、等级、主要需求、冲突和未完成项。原文已独立保存；本摘要不替代准确文案或逐条需求：\n' + batch.join('\n')));
+      if (batch.length) batches.push(batch.join('\n'));
+      const next = await boundedMap(batches, modelConcurrency(config), content => summarizeText('压缩阅读记录为不超过 1500 字的资料导航，保留文件来源、等级、主要需求、冲突和未完成项。原文已独立保存；本摘要不替代准确文案或逐条需求：\n' + content), () => signal?.throwIfAborted());
       if (next.some(value => typeof value !== 'string' || !value.trim())) throw new Error('资料导航返回空内容，原文及已完成的阅读记录已保存');
       if (next.join('\n').length >= rows.join('\n').length) throw new Error('模型未压缩长资料，请更换分析模型');
       rows = next;

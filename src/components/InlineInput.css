@@ -3,7 +3,7 @@
 .inline-token { display: inline-flex; vertical-align: middle; align-items: center; gap: 4px; max-width: 260px; border: 1px solid var(--border, #dce2ed); border-radius: 7px; padding: 0 6px; margin: 0 2px; background: var(--panel, #fff); line-height: 1.6; font-size: 12px; user-select: all; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inline-token img { width: 23px; height: 23px; object-fit: cover; border-radius: 4px; }
 .inline-member { color: #2675c9; }.inline-skill { color: #8a55bb; }
-.wb-composer .inline-input { min-height: 110px; width: 100%; }
+.wb-composer .inline-input { min-height: 44px; width: 100%; padding-right: 36px; }
 
 .inline-token .inline-image-open { display:inline-flex; align-items:center; gap:4px; padding:0; background:transparent; color:inherit; }
 .inline-image-preview { position:fixed; inset:0; z-index:10000; background:#000c; display:grid; place-items:center; padding:50px; }

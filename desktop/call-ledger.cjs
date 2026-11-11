@@ -4,7 +4,9 @@ const crypto = require('node:crypto');
 const { atomic, read, id, hash } = require('./service-storage.cjs');
 function normalizedUsage(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const values = { inputTokens: raw.inputTokens ?? raw.input_tokens ?? raw.prompt_tokens ?? raw.promptTokenCount, outputTokens: raw.outputTokens ?? raw.output_tokens ?? raw.completion_tokens ?? raw.candidatesTokenCount, totalTokens: raw.totalTokens ?? raw.total_tokens ?? raw.totalTokenCount };
+  const values = { inputTokens: raw.inputTokens ?? raw.input_tokens ?? raw.prompt_tokens ?? raw.promptTokenCount, outputTokens: raw.outputTokens ?? raw.output_tokens ?? raw.completion_tokens ?? raw.candidatesTokenCount, totalTokens: raw.totalTokens ?? raw.total_tokens ?? raw.totalTokenCount,
+    cachedInputTokens: raw.cachedInputTokens ?? raw.input_tokens_details?.cached_tokens ?? raw.prompt_tokens_details?.cached_tokens ?? raw.cachedContentTokenCount,
+    reasoningTokens: raw.reasoningTokens ?? raw.output_tokens_details?.reasoning_tokens ?? raw.completion_tokens_details?.reasoning_tokens ?? raw.thoughtsTokenCount };
   const usage = Object.fromEntries(Object.entries(values).filter(([, v]) => Number.isSafeInteger(v) && v >= 0));
   return Object.keys(usage).length ? usage : null;
 }
@@ -30,11 +32,16 @@ function createCallLedger(profile) {
       if (!root) throw new Error('生成调用缺少运行编号');
       const job = await read(path.join(root, 'studio-job.json'));
       const dispatch = await read(path.join(root, 'dispatch', attemptId + '.json'));
-      if (job?.inFlight?.attemptId !== attemptId || job.inFlight.callId !== callId || dispatch?.callId !== callId || job.inFlight.phase !== 'submitting') throw new Error('外部调用没有匹配的持久预占与提交记录');
+      const flight = require('./generation-flights.cjs').findFlight(job, { attemptId, callId });
+      if (!flight || dispatch?.callId !== callId || flight.phase !== 'submitting') throw new Error('外部调用没有匹配的持久预占与提交记录');
     }
     // Once a call crossed this boundary it may have been billed. Never replay it.
     if (active.has(callId) || await read(file)) throw new Error('该外部调用已登记，请查询原请求；不会重复提交');
     const row = { callId, runId, attemptId, action, role: String(trace.role || action).slice(0, 80), model: String(config?.modelId || 'lovart').slice(0, 200), providerKey: hash(String(config?.baseUrl || 'lovart')), startedAt: new Date().toISOString(), status: 'requesting', usage: null, cost: null };
+    if (trace.requestShape && /^[a-f0-9]{64}$/.test(trace.requestShape.fingerprint)) {
+      row.requestShape = { fingerprint: trace.requestShape.fingerprint };
+      for (const key of ['messages', 'textCharacters', 'images']) if (Number.isSafeInteger(trace.requestShape[key]) && trace.requestShape[key] >= 0) row.requestShape[key] = trace.requestShape[key];
+    }
     active.set(callId, row);
     let writes = Promise.resolve();
     const receipt = () => attemptId ? atomic(path.join(root, 'provider', attemptId + '-transport.json'), { callId, attemptId, taskId: row.taskId || null, status: row.status, updatedAt: new Date().toISOString() }) : Promise.resolve();

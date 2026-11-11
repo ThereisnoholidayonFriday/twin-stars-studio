@@ -105,7 +105,7 @@ it('reports an unparseable direct attachment without marking it read or discardi
   expect(failed.warnings.join()).toContain('附件读取失败');
   expect(await fs.readFile(path.join(h.root('r'), failed.original.path))).toEqual(bad);
   expect(h.requests.some(row => row.prompt?.includes('stale preview') || row.kind === 'summary' || row.kind === 'grade')).toBe(false);
-  const before = h.requests.length, job = await h.job();
+  const before = h.requests.length, job = await (await import('../desktop/input-artifact.cjs')).hydrateInput(h.root('r'), await h.job());
   const repaired = job.input.documents.find(row => row.id === 'broken');
   repaired.name = 'recovered.txt'; repaired.sourceData = Buffer.from('已修复原始资料 RECOVERED').toString('base64');
   await atomic(path.join(h.root('r'), 'studio-job.json'), job);

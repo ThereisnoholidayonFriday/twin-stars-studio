@@ -1,3 +1,4 @@
+import { effectiveMaterialRole } from './materialClassification';
 import type { ModelConfig, Project } from './types';
 import { prepareModelImages } from './modelReferences';
 import { projectFolders } from './projectResources';
@@ -8,12 +9,14 @@ export const MAX_SKILL = { id: 'twin-stars-agent-max', version: '6.0-commercial-
 export async function prepareSkillProject(project: Project): Promise<Project> {
   const folders = new Set(projectFolders(project).map(folder => folder.id));
   const assets = [];
-  for (const asset of project.assets) {
+  for (const original of project.assets) {
+    const asset = { ...original, materialRole: effectiveMaterialRole(original, project) };
     if (!asset.deletedAt && !asset.archivedAt && ['import', 'canvas'].includes(asset.origin) && !asset.generatedByModelId && !(asset.origin === 'import' && !asset.parentId && !asset.layers?.length && folders.has(asset.folderSource?.folderId || ''))) {
       const [url] = await prepareModelImages([asset], new AbortController().signal); assets.push({ ...asset, url });
     } else assets.push(asset);
   }
-  const prepareDocuments = async (documents: Project['documents'] = []) => Promise.all(documents.map(async document => {
+  const prepareDocuments = async (documents: Project['documents'] = []) => Promise.all(documents.map(async original => {
+    const document = { ...original, materialRole: effectiveMaterialRole(original, project) };
     if (!document.storageKey || folders.has(document.folderSource?.folderId || '')) return document;
     const blob = await readLocalFile(document.storageKey);
     if (!blob) return document;
@@ -57,7 +60,7 @@ export async function requestPreparedChat(model: ModelConfig, project: Project, 
     const source: string[] = [];
     for (let i = 0; i < references.length; i += 16) source.push(...await prepareModelImages(references.slice(i, i + 16), signal));
     signal.throwIfAborted();
-    const data = await runAgentTask('chat', { id: requestId, project, model, models, prompt, userRequest, mode, folders: projectFolders(project), images: references.map((image, i) => ({ name: image.name, materialRole: image.materialRole, source: source[i] })), documents, history, skillBinding: project.skillBinding, skillBindings }, agentScope(project), signal, event => onProgress(event.label || event.stage), requestId);
+    const data = await runAgentTask('chat', { id: requestId, project, model, models, prompt, userRequest, mode, folders: projectFolders(project), images: references.map((image, i) => ({ name: image.name, materialRole: effectiveMaterialRole(image, project), source: source[i] })), documents: documents.map(document => ({ ...document, materialRole: effectiveMaterialRole(document, project) })), history, skillBinding: project.skillBinding, skillBindings }, agentScope(project), signal, event => onProgress(event.label || event.stage), requestId);
     signal.throwIfAborted();
     return { action: 'chat' as const, assets: [], delivery: 'complete' as const, text: data.text, awaitingInput: !!data.awaitingInput, latencyMs: performance.now() - started };
   } catch (e) { return { action: 'chat' as const, assets: [], delivery: 'failed' as const, text: signal.aborted ? '已停止，阅读记录已保留。' : (e as Error).message, latencyMs: performance.now() - started }; }

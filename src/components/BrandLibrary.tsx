@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { browserRedesignEnabled } from '../browserAppearance';
 import {
   applyBrand,
   brandFields,
@@ -18,6 +19,8 @@ import {
   Grid2X2,
   Loader2,
   Palette,
+  Pencil,
+  ChevronRight,
   Plus,
   Sparkles,
 } from "lucide-react";
@@ -48,7 +51,8 @@ export default function BrandLibrary({
   onBack?: () => void;
 }) {
   const [showArchived, setShowArchived] = useState(false);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(() => browserRedesignEnabled ? state.brands?.find(brand => !brand.archivedAt && brand.id === state.activeBrandId)?.id || state.brands?.find(brand => !brand.archivedAt)?.id || null : null);
+  const [editing, setEditing] = useState(!browserRedesignEnabled);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [impact, setImpact] = useState<ReturnType<typeof previewBrandApplication> | null>(null);
@@ -60,6 +64,7 @@ export default function BrandLibrary({
     setImpact(null);
     setCreating(false);
     setDetailId(id);
+    setEditing(!browserRedesignEnabled);
     onUpdate((previous) => ({ ...previous, activeBrandId: id }));
   };
   const add = (source?: Project | BrandProfile) => {
@@ -81,7 +86,8 @@ export default function BrandLibrary({
     setShowArchived(false);
     setCreating(false);
     setNewName("");
-    setDetailId(null);
+    setDetailId(browserRedesignEnabled ? profile.id : null);
+    setEditing(browserRedesignEnabled);
     onNotify(source ? "品牌副本已保存，可从品牌列表继续管理。" : "品牌已创建，可从列表进入管理。");
   };
   const change = (patch: Partial<BrandProfile>) => {
@@ -98,7 +104,7 @@ export default function BrandLibrary({
     impact.brandId !== selected.id || impact.brandVersion !== brandVersion(selected) ||
     impact.projectId !== project.id || impact.projectFingerprint !== brandProjectFingerprint(project));
   return (
-    <div className="bl-page">
+    <div className={`bl-page ${browserRedesignEnabled && selected ? 'browser-brand-layout' : ''}`}>
       <header className="bl-heading">
         {(selected || onBack) && (
           <button
@@ -110,13 +116,17 @@ export default function BrandLibrary({
           </button>
         )}
         <span>BRAND LIBRARY</span>
-        <h1>{selected ? selected.brand || "未命名品牌" : "产品规范"}</h1>
+        <h1>{browserRedesignEnabled ? '品牌规范' : selected ? selected.brand || "未命名品牌" : "产品规范"}</h1>
         <p>
           {selected
             ? "品牌文件与设计规范独立保存，随时应用到创作项目。"
             : "每个品牌都有独立的手册、字体包、标志和设计规范。"}
         </p>
       </header>
+      {browserRedesignEnabled && selected && <nav className="browser-brand-nav" aria-label="品牌列表">
+        {brands.map(brand => <button key={brand.id} aria-current={brand.id === selected.id ? 'page' : undefined} onClick={() => open(brand.id)}><b>{brand.brand.slice(0,1) || 'B'}.</b><span><strong>{brand.brand}</strong><small>v{brandVersion(brand)} · 品牌规范</small></span></button>)}
+        <button onClick={() => { backToLibrary(); setCreating(true); }}><Plus size={20}/><span><strong>添加品牌规范</strong><small>整理你的品牌资料</small></span></button>
+      </nav>}
       {!selected ? (
         <>
           <div className="bl-library-toolbar">
@@ -210,7 +220,8 @@ export default function BrandLibrary({
           )}
         </>
       ) : (
-        <>
+        <div className="bl-detail-body">
+          {browserRedesignEnabled && !editing && <BrowserBrandOverview brand={selected} projects={state.projects} onEdit={() => setEditing(true)}/>}
           <div className="bl-detail-actions">
             <span>
               {selected.archivedAt
@@ -234,7 +245,7 @@ export default function BrandLibrary({
             >
               {selected.archivedAt ? "恢复品牌" : "归档品牌"}
             </button>
-            <button className="button primary" onClick={backToLibrary}>
+            <button className="button primary" onClick={browserRedesignEnabled && editing ? () => setEditing(false) : backToLibrary}>
               <Check size={14} />
               完成
             </button>
@@ -281,7 +292,7 @@ export default function BrandLibrary({
               }}>确认应用到当前项目</button>}
             </footer>
           </section>}
-          <fieldset
+          {(!browserRedesignEnabled || editing) && <fieldset
             className="bl-editor-fieldset"
             disabled={!!selected.archivedAt}
           >
@@ -293,20 +304,37 @@ export default function BrandLibrary({
               onChange={change}
               onNotify={onNotify}
             />
-          </fieldset>
+          </fieldset>}
           <div className="bl-bottom-actions">
             <button className="button" onClick={backToLibrary}>
               <ArrowLeft size={14} />
               返回全部品牌
             </button>
-            <button className="button primary" onClick={backToLibrary}>
+            <button className="button primary" onClick={browserRedesignEnabled && editing ? () => setEditing(false) : backToLibrary}>
               完成
             </button>
           </div>
-        </>
+        </div>
       )}
     </div>
   );
+}
+
+function BrowserBrandOverview({brand, projects, onEdit}: {brand: BrandProfile; projects: Project[]; onEdit: () => void}) {
+  const related = projects.find(project => !project.deletedAt && project.brandProfileId === brand.id);
+  const cover = related?.assets.find(asset => !asset.deletedAt && !asset.archivedAt && asset.width > asset.height);
+  const colors = [...new Set(brand.brandGuidance?.colors.match(/#[0-9a-f]{6}\b/gi) || [])].slice(0, 8);
+  const guidance = editableBrandGuidance(brand);
+  return <section className="browser-brand-overview" aria-label="品牌规范概览">
+    <div className={`browser-brand-hero ${cover ? 'has-image' : ''}`}>{cover && <img src={cover.url} alt=""/>}<div><h2>{brand.brand}</h2><span>品牌与视觉规范</span></div></div>
+    <header><div><h2>{brand.brand} 品牌规范</h2><p>当前版本 · v{brandVersion(brand)}</p></div><button className="button secondary" onClick={onEdit}><Pencil size={17}/>编辑规范</button></header>
+    <div className="browser-brand-columns"><section><h3>品牌色彩</h3>{colors.length ? <div className="browser-brand-swatches">{colors.map(color => <span key={color} title={color} style={{background:color}}/>)}</div> : <p>尚未设置品牌色彩。</p>}
+      <h3>品牌表达</h3><p>{brand.brandRules || '在品牌规范中补充品牌表达与产品要求。'}</p>
+    </section><section><h3>视觉规则</h3>{([{key:'layout',label:'排版与留白'},{key:'colors',label:'色彩与背景'}] as const).map(rule => <details key={rule.key}><summary>{rule.label}<ChevronRight size={15}/></summary><p>{guidance[rule.key] || '尚未填写。'}</p></details>)}
+      <button className="browser-brand-resources" onClick={onEdit}>品牌文件与资源<ChevronRight size={15}/></button>
+      <p>{brand.brandDocuments?.length || 0} 份手册 · {brand.brandFontDocuments?.length || 0} 份字体 · {brand.brandLogoDocuments?.length || 0} 份标志</p>
+    </section></div>
+  </section>;
 }
 
 function BrandCover({ brand }: { brand: BrandProfile }) {

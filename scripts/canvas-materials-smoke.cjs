@@ -29,7 +29,7 @@ function App(){const[project,setProject]=useState(p);window.qaProject=project;re
   await run(`document.querySelector('[aria-label="选取项目素材"]').click()`);await wait('document.querySelector(".project-materials-dialog[open]")');
   await check('Picker labels its action for the canvas',`document.querySelector('.project-materials-footer .material-primary').textContent==='添加到当前画布'`);
   await run(`document.querySelector('[aria-label="选择图片一"]').click();document.querySelector('[aria-label="选择图片二"]').click()`);await delay(80);
-  await run(`document.querySelectorAll('.project-materials-tabs button')[1].click()`);await wait(`document.querySelector('[aria-label="选择产品要求.txt"]')`);
+  await run(`Array.from(document.querySelectorAll('[aria-label="素材类型"] button')).find(button=>button.textContent.startsWith('文档')).click()`);await wait(`document.querySelector('[aria-label="选择产品要求.txt"]')`);
   await run(`document.querySelector('[aria-label="选择产品要求.txt"]').click()`);await delay(80);
   await fs.writeFile(path.join(output,'material-picker.png'),(await win.webContents.capturePage()).toPNG());
   await run(`document.querySelector('.project-materials-footer .material-primary').click()`);await wait('window.qaProject.canvases[1].nodes.length===3');
@@ -39,7 +39,7 @@ function App(){const[project,setProject]=useState(p);window.qaProject=project;re
   await run(`document.querySelector('.project-materials-footer .material-primary').click()`);await wait('!document.querySelector(".project-materials-dialog")');
   await check('Reopening and importing the remembered selection skips all duplicates',`window.qaProject.canvases[1].nodes.length===3&&window.qaNotices.at(-1).includes('已跳过 3 项重复素材')`);
   await run(`document.querySelector('[aria-label="选取项目素材"]').click()`);await wait('document.querySelector(".project-materials-dialog[open]")');
-  await run(`document.querySelectorAll('.project-materials-tabs button')[0].click()`);await wait(`document.querySelector('[aria-label="预览图片一"]')`);
+  await run(`Array.from(document.querySelectorAll('[aria-label="素材类型"] button')).find(button=>button.textContent.startsWith('图片')).click()`);await wait(`document.querySelector('[aria-label="预览图片一"]')`);
   await run(`document.querySelector('.project-materials-dialog [aria-label="预览图片一"]').click()`);await wait(`document.querySelector('.project-materials-preview')`);
   await run(`Array.from(document.querySelectorAll('.project-materials-footer button')).find(b=>b.textContent.includes('在画布打开')).click()`);await wait('!document.querySelector(".project-materials-dialog")');
   await check('Preview canvas action also skips an existing image',`window.qaProject.canvases[1].nodes.length===3&&window.qaNotices.at(-1).includes('已跳过 1 项重复素材')`);

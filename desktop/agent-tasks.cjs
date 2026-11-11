@@ -1,6 +1,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { atomic, read, id, hash } = require("./service-storage.cjs");
+const { externalizeInput, hydrateInput } = require('./input-artifact.cjs');
 
 // The worker owns durable task identity. Tools execute only through the allowlisted RPC.
 function createAgentTasks({ profile, operations, notify = () => {} }) {
@@ -13,9 +14,18 @@ function createAgentTasks({ profile, operations, notify = () => {} }) {
     path.join(root, id(taskId)),
   );
   const visible = (task) => {
+    if (!task) return task;
     const { input, result, ...value } = task;
     return value;
   };
+  // Task payloads can contain hundreds of MB of source images. Timeline polling
+  // retains only metadata; mutations always read the authoritative full task.
+  const readDisplayTask = require('./run-display-cache.cjs').createRunDisplayReader({ select: visible, limit: 256 });
+  async function getVisible(taskId, projectId) {
+    const task = await readDisplayTask(file(taskId));
+    if (!task || (projectId && task.projectId !== projectId)) throw new Error('任务不属于当前项目或已不存在');
+    return task;
+  }
   async function get(taskId, projectId) {
     const task = await read(file(taskId));
     if (!task || (projectId && task.projectId !== projectId))
@@ -24,7 +34,7 @@ function createAgentTasks({ profile, operations, notify = () => {} }) {
   }
   async function save(task, type, detail = {}) {
     task.updatedAt = new Date().toISOString();
-    await atomic(file(task.id), task);
+    await atomic(file(task.id), await externalizeInput(path.join(root, task.id), task));
     await eventStore.append(task.id, type, { status: task.status, ...detail });
     notify({ service: "tasks", id: task.id, projectId: task.projectId });
   }
@@ -35,6 +45,7 @@ function createAgentTasks({ profile, operations, notify = () => {} }) {
       task.startedAt = new Date().toISOString();
       await save(task, "task.started");
       try {
+        task = await hydrateInput(path.join(root, task.id), task);
         const result = await operations.execute(task.kind, task.input, {
           taskId: task.id,
           projectId: task.projectId,
@@ -147,12 +158,12 @@ function createAgentTasks({ profile, operations, notify = () => {} }) {
       await Promise.all(
         names
           .filter((n) => /^[a-f0-9]{48}\.json$/.test(n))
-          .map((n) => read(path.join(root, n))),
+          .map((n) => readDisplayTask(path.join(root, n))),
       )
     )
       .filter(
         (t) =>
-          t.projectId === projectId &&
+          t && t.projectId === projectId &&
           (!before || t.createdAt + t.id < before) &&
           (!scope?.sessionId || t.scope.sessionId === scope.sessionId),
       )
@@ -172,7 +183,7 @@ function createAgentTasks({ profile, operations, notify = () => {} }) {
     if (task.runId) return action === "query" ? visible(task) : operations.controlRun(task.runId, action);
     if (action === "query") {
       if (active.has(taskId)) return visible(task);
-      const result = await operations.reconcile?.(task);
+      const result = await operations.reconcile?.(await hydrateInput(path.join(root, task.id), task));
       if (result) {
         await results.save(taskId, result);
         task.resultRef = "result.json";
@@ -228,6 +239,8 @@ function createAgentTasks({ profile, operations, notify = () => {} }) {
     });
     for (const name of names.filter((n) => /^[a-f0-9]{48}\.json$/.test(n))) {
       const task = await read(path.join(root, name));
+      // One-time local migration; no execution or provider request is involved.
+      if (task.input !== undefined) await atomic(path.join(root, name), await externalizeInput(path.join(root, task.id), task));
       if (["running", "queued", "uncertain"].includes(task.status)) {
         const receipt = await results.load(task.id);
         if (receipt) {
@@ -251,7 +264,7 @@ function createAgentTasks({ profile, operations, notify = () => {} }) {
   }
   return {
     submit,
-    get: async (taskId, projectId) => visible(await get(taskId, projectId)),
+    get: getVisible,
     wait,
     list,
     control,

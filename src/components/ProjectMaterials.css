@@ -34,3 +34,6 @@ body:has(.canvas-mode) .project-materials-dialog .material-primary{background:#0
 body:has(.canvas-mode) .project-materials-dialog .project-materials-error{background:#45292d;color:#ffbdc3}
 
 .material-purpose{display:flex;align-items:center;gap:6px;font-size:11px;color:#687788;margin:6px 10px}.material-purpose select{flex:1;min-width:80px;max-width:150px;border:1px solid #dce2e8;border-radius:5px;background:transparent;color:inherit;padding:4px}
+
+.project-materials-categories{padding:12px 24px 0;flex-wrap:wrap;flex-shrink:0}
+.project-materials-grid:not(:empty)+.project-materials-documents:not(:empty){margin-top:18px}

@@ -4,19 +4,20 @@ const fs = require('node:fs/promises');
 // original pixels. Keep a small read-only projection, invalidated by file version.
 function projectRunForDisplay(job) {
   if (!job) return job;
+  const input = job.input || job.inputPreview;
   return {
     ...job,
     input: {
-      linkedFolder: job.input?.linkedFolder,
-      linkedFolders: job.input?.linkedFolders,
-      documents: job.input?.documents?.map(({ id, deletedAt, archivedAt }) => ({ id, deletedAt, archivedAt })),
+      linkedFolder: input?.linkedFolder,
+      linkedFolders: input?.linkedFolders,
+      documents: input?.documents?.map(({ id, deletedAt, archivedAt }) => ({ id, deletedAt, archivedAt })),
     },
     evidenceImages: job.evidenceImages?.map(() => null),
     models: job.models?.map(({ id, name, modelId }) => ({ id, name, modelId })),
   };
 }
 
-function createRunDisplayReader({ readFile = fs.readFile, stat = file => fs.stat(file, { bigint: true }), limit = 8 } = {}) {
+function createRunDisplayReader({ readFile = fs.readFile, stat = file => fs.stat(file, { bigint: true }), limit = 8, select = projectRunForDisplay } = {}) {
   const cache = new Map(), pending = new Map();
   const version = info => [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');
   async function load(file) {
@@ -26,7 +27,7 @@ function createRunDisplayReader({ readFile = fs.readFile, stat = file => fs.stat
     const saved = cache.get(file);
     if (saved?.version === before) { cache.delete(file); cache.set(file, saved); return saved.value; }
     cache.delete(file);
-    const value = projectRunForDisplay(JSON.parse(await readFile(file, 'utf8')));
+    const value = select(JSON.parse(await readFile(file, 'utf8')));
     // Concurrent atomic writes remain authoritative; never cache a mixed version.
     if (version(await stat(file)) === before) {
       cache.set(file, { version: before, value });

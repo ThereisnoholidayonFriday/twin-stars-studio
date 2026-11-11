@@ -274,3 +274,16 @@ it('retrieves a matching passage after the first 1000 characters of an old assis
  const context=buildProjectContext(p,'穹顶接头是什么材质？');
  expect(context).toContain('穹顶接头采用蓝色陶瓷');expect(estimatedTokens(context)).toBeLessThanOrEqual(14000);
 });
+
+it('bounds optional history while keeping approved copy and relevant older instructions verbatim', () => {
+ const p=makeProject('节省上下文');
+ p.brandRules='品牌原文不得改写';
+ p.requirements=[{id:'r',title:'主图',description:'保持八根伞骨',copy:'原始文案 ABC',size:'1200x1600',confirmed:true} as any];
+ p.messages=[message(1,'灯珠阵列不得增加数量'),...Array.from({length:70},(_,i)=>message(i+2,`历史讨论${i}。`+'其他场景与布局。'.repeat(50),'assistant')),message(99,'最新要求：使用中性日光')];
+ const before=JSON.stringify(p),context=buildProjectContext(p,'灯珠阵列保持什么排列？');
+ for(const exact of ['品牌原文不得改写','保持八根伞骨','原始文案 ABC','1200x1600','灯珠阵列不得增加数量','最新要求：使用中性日光']) expect(context).toContain(exact);
+ expect(estimatedTokens(context)).toBeLessThan(5100);
+ expect(context.match(/灯珠阵列不得增加数量/g)).toHaveLength(1);
+ expect(JSON.stringify(p)).toBe(before);
+ expect(buildProjectContext(p,'总结全部历史对话').length).toBeGreaterThan(context.length);
+});

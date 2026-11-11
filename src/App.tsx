@@ -10,6 +10,7 @@ import { PromptEditor } from './components/PromptLibrary';
 import ProjectTree from './components/ProjectTree';
 import { useDismissibleMenus } from './components/DismissibleMenus';
 import './chatstars.css';
+import { browserRedesignEnabled, applyBrowserAppearance } from './browserAppearance';
 import { normalizeProject, canvasProject, patchCanvas, addCanvas, projectSupports } from './projectCanvases';
 import { changeProjectItemLifecycle, patchProjectItem, pinnedFirst, toggleProjectItemPin, type ProjectItemKind } from './projectItems';
 import { releaseWorkspace } from "./releaseWorkspace";
@@ -46,6 +47,7 @@ import { restoreModelKeys } from "./modelApi";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   Component,
@@ -180,6 +182,7 @@ function Studio() {
   const [assetFolderRequest, setAssetFolderRequest] = useState<(AssetFolderTarget & { id: string; assetIds: string[] }) | null>(null);
   const [workbenchPanelProjectId, setWorkbenchPanelProjectId] = useState("");
   const [state, setState] = useState<StudioState | null>(null);
+  useLayoutEffect(() => { applyBrowserAppearance(state?.view, state?.activeMode); }, [state?.view, state?.activeMode]);
   const [loadError, setLoadError] = useState("");
   useMaxWorkflow(state, setState);
   const [saveStatus, setSaveStatus] = useState("正在加载");
@@ -855,7 +858,7 @@ function Studio() {
       }
     >
       <div
-        className={`studio-shell apple-ui ${isCanvas ? "canvas-mode" : ""} ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}`}
+        className={`studio-shell apple-ui ${browserRedesignEnabled && ["settings", "skills"].includes(state.view) ? "browser-settings-view" : ""} ${isCanvas ? "canvas-mode" : ""} ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}`}
       >
         <aside className="sidebar" aria-label="项目与工作空间">
           <button
@@ -1124,6 +1127,7 @@ function Studio() {
                   onAngle={openAngle}
                   onNotify={notify}
                   onSettings={() => navigate("settings")}
+                  onBrand={() => navigate('brand')}
                 /></ProjectConversationContext.Provider>
               </ProjectSession>
             ))}
@@ -1136,18 +1140,20 @@ function Studio() {
                 }
               >
                 <div className="canvas-project-session">
-                  <ProjectMembers
+                  {!browserRedesignEnabled && <ProjectMembers
                     project={sessionProject}
                     models={state.models}
                     onChange={(patch) =>
                       updateCanvasById(sessionProject.id, sessionProject.activeCanvasId!, patch, sessionProject)
                     }
                     onSettings={() => navigate("settings")}
-                  />
+                  />}
                   <Canvas
                     key={sessionProject.id}
                     project={sessionProject}
                     models={projectMemberModels(sessionProject, state.models)}
+                    availableModels={state.models}
+                    onBrand={() => navigate('brand')}
                     onAssetFolders={() => setAssetFolderTarget({ projectId: sessionProject.id, mode: "canvas", canvasId: sessionProject.activeCanvasId })}
                     onChange={(patch) =>
                       updateCanvasById(sessionProject.id, sessionProject.activeCanvasId!, patch, sessionProject)
@@ -1194,6 +1200,7 @@ function Studio() {
               visible={state.view === "settings" || state.view === "skills"}
             >
               <Settings
+                onClose={goBack}
                 profileRequest={profileRequest}
                 onAllProjects={() => navigate('home')}
                 initialSection={state.view === "skills" ? "skills" : undefined}
@@ -1359,7 +1366,7 @@ function Studio() {
           onClose={() => setAssetFolderTarget(null)} />}
         {collectionTarget && <AssetCollectionDialog state={state} {...collectionTarget} onUpdate={change => setState(prev => prev ? change(prev) : prev)} onNotify={notify} onClose={() => setCollectionTarget(null)}/>}
         {editor && (
-          <Suspense fallback={<div role="status">正在打开编辑器…</div>}>
+          <Suspense fallback={<div className="studio-overlay-loading" role="status">正在打开编辑器…</div>}>
             <ImageEditor
               asset={editor.asset}
               models={state.models}
@@ -1372,7 +1379,7 @@ function Studio() {
         )}
         {promptDraft && <PromptEditor entry={promptDraft} categories={[...new Set(libraryEntries(state).map(e=>e.category).filter(Boolean))]} onClose={()=>setPromptDraft(null)} onSave={entry=>{setState(s=>s?savePromptEntry(s,entry):s);setPromptDraft(null);notify("已收藏到提示词库。");}}/>}
         {angleTarget && (
-          <Suspense fallback={<div role="status">正在打开多角度视图…</div>}>
+          <Suspense fallback={<div className="studio-overlay-loading" role="status">正在打开多角度视图…</div>}>
             <MultiAngle
               asset={angleTarget.asset}
               initialSettings={angleTarget.initialSettings}
@@ -1485,33 +1492,37 @@ function Home({
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<ItemStatus>("active");
-  const [layout, setLayout] = useState<"grid" | "list">("grid");
+  const [layout, setLayout] = useState<"grid" | "list">(browserRedesignEnabled ? "list" : "grid");
   const filtered = pinnedFirst(state.projects.filter(
     (p) =>
       itemStatus(p) === status &&
       p.name.toLowerCase().includes(query.toLowerCase()),
   ));
+  const featured = browserRedesignEnabled && status === 'active' && !query ? filtered.find(p => p.id === state.activeProjectId) || filtered[0] : undefined;
+  const featuredAssets = featured ? activeAssets(featured) : [];
+  const featuredCover = featuredAssets.find(asset => asset.width > asset.height) || featuredAssets[0];
   return (
     <div className="home-scroll">
       <div className="home-content">
         <div className="home-heading">
           <div>
-            <h1>项目</h1>
-
+            <h1>{browserRedesignEnabled ? '工作空间' : '项目'}</h1>
+            {browserRedesignEnabled && <p>从一个想法开始，让创作接着发生。</p>}
           </div>
-{import.meta.env.DEV && (          <button
+{import.meta.env.DEV && !browserRedesignEnabled && (          <button
             className="button secondary"
             onClick={onDemo}
           >
             <Sparkles size={15} />完整流程演示
           </button>)}
-          <button
+          {browserRedesignEnabled && <button className="button primary" onClick={() => onNew('set')}><Plus size={17}/>新建项目</button>}
+          {!browserRedesignEnabled && <button
             className="button secondary import-project"
             onClick={() => document.getElementById("import-project")?.click()}
           >
             <Upload size={15} />
             导入项目
-          </button>
+          </button>}
           <input
             id="import-project"
             type="file"
@@ -1524,11 +1535,23 @@ function Home({
             }}
           />
         </div>
+        {featured && <section className="browser-continue" aria-label="继续创作">
+          <h2>继续创作</h2>
+          <div className="browser-continue-card">
+            <div className="browser-continue-cover">{featuredCover ? <img src={featuredCover.url} alt={featured.name}/> : <Sparkles size={56}/>}
+              {featuredAssets[0] && featuredAssets[0].id !== featuredCover?.id && <img className="browser-continue-product" src={featuredAssets[0].url} alt={featuredAssets[0].name}/>}
+            </div>
+            <div className="browser-continue-copy"><span>{stageNames[featured.stage]}</span><h3>{featured.name}</h3><p>{featuredAssets.length} 张项目素材 · {featured.mode === 'canvas' ? '无限画布' : 'ChatStars'}</p>
+              <div><button className="button primary" onClick={() => onOpen(featured.id, featured.mode === 'canvas' ? 'canvas' : 'workbench')}><ArrowRight size={17}/>{featured.mode === 'canvas' ? '继续画布' : '继续对话'}</button>
+                {projectSupports(featured, featured.mode === 'canvas' ? 'workbench' : 'canvas') && <button className="button browser-text-button" onClick={() => onOpen(featured.id, featured.mode === 'canvas' ? 'workbench' : 'canvas')}><Grid2X2 size={16}/>{featured.mode === 'canvas' ? '打开对话' : '打开画布'}</button>}</div>
+            </div>
+          </div>
+        </section>}
         <div className="section-heading">
           <div>
             <h2>
               {status === "active"
-                ? "最近项目"
+                ? browserRedesignEnabled ? "全部项目" : "最近项目"
                 : status === "archived"
                   ? "已归档项目"
                   : "项目回收站"}
@@ -1630,6 +1653,7 @@ function Home({
             </div>
           )}
         </div>
+        {browserRedesignEnabled && <div className="browser-home-actions"><button className="button secondary" onClick={() => document.getElementById('import-project')?.click()}><Upload size={16}/>导入项目</button>{import.meta.env.DEV && <button className="button secondary" onClick={onDemo}><Sparkles size={16}/>完整流程演示</button>}</div>}
       </div>
     </div>
   );

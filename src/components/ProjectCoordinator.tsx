@@ -20,6 +20,7 @@ export function ProjectSettings({
   models: ModelConfig[];
   onChange: (patch: Partial<Project>) => void;
 }) {
+  const [recordsOpen, setRecordsOpen] = useState(false);
   return (
     <section className="project-settings-content">
       <h2>{project.name}</h2>
@@ -71,6 +72,14 @@ export function ProjectSettings({
             <summary>运行诊断</summary>
             <RuntimeDiagnostics project={project} models={models} />
           </details>
+          <details onToggle={event => setRecordsOpen(event.currentTarget.open)}>
+            <summary>执行记录与来源</summary>
+            {recordsOpen && <>
+              {project.skillRunId && <SkillRunPanel project={project} models={models} onChange={onChange}/>}
+              <AgentTaskTimeline project={project}/>
+              <MemoryJournal project={project}/>
+            </>}
+          </details>
           {(project.requirements.length > 0 || project.tasks.length > 0 || project.researchDocuments?.length || project.designSets?.length) && <details>
             <summary>已有阶段资料与历史结果</summary>
             <p>保留原有资料、结果与状态。此处仅查看，不启动或跳过流程。</p>
@@ -96,8 +105,7 @@ export default function ProjectCoordinator({
   workspace?: ReactNode;
   onChange: (patch: Partial<Project>) => void;
 }) {
-  const [error, setError] = useState(""),
-    [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
   const latest = useRef(project);
   latest.current = project;
   useEffect(() => {
@@ -120,12 +128,6 @@ export default function ProjectCoordinator({
     let alive = true;
     const timer = setTimeout(() => {
       void studioCall("learning.observe", { project: latest.current })
-        .then((result) => {
-          if (alive && result.added?.length)
-            setNotice(
-              `项目已记住 ${result.added.length} 条明确要求或版本规范；通用偏好会用于后续项目。可在设置中心查看来源和撤回。`,
-            );
-        })
         .catch((e) => {
           if (alive) setError(e.message);
         });
@@ -158,7 +160,6 @@ export default function ProjectCoordinator({
       id={`project-flow-${project.id}`}
     >
       {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
       {project.skillRunId ? (
         <SkillRunPanel
           project={project}
@@ -167,8 +168,6 @@ export default function ProjectCoordinator({
           conversation
         />
       ) : null}
-      <AgentTaskTimeline project={project} />
-      <MemoryJournal project={project} />
     </div>
   );
 }

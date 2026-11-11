@@ -1,7 +1,8 @@
 import { useState, type MouseEvent, type KeyboardEvent } from "react";
-import { Pin } from "lucide-react";
+import { Pin, MessageSquare, Scan, Plus, ChevronDown, ChevronRight } from "lucide-react";
+import { browserRedesignEnabled } from '../browserAppearance';
 import type { Project } from "../types";
-import { activeConversationId } from "../projectConversations";
+import { activeConversationId, rootConversationId } from "../projectConversations";
 import { projectTreeItems, type ProjectItemKind, type ProjectTreeItem } from "../projectItems";
 import { isActiveItem, itemStatus, type LifecycleAction } from "../lifecycle";
 import { LifecycleActions } from "./LifecycleControls";
@@ -55,7 +56,8 @@ export default function ProjectTree({
         onDoubleClick={() => setEditing(item.id)}
       >
         {item.pinnedAt && <Pin size={11} aria-label="已置顶" className="project-tree-pin" />}
-        <span>{item.name}</span>
+        {browserRedesignEnabled && (item.kind === 'canvas' ? <Scan size={17}/> : <MessageSquare size={17}/>)}
+        <span>{browserRedesignEnabled && item.id === rootConversationId(project) && !project.rootConversationState?.name ? '主对话' : browserRedesignEnabled && item.kind === 'canvas' && item.name === '默认画布' ? '主画布' : item.name}</span>
         <small data-kind={item.kind === 'canvas' ? 'canvas' : 'chat'}>{item.kind === 'canvas' ? 'Canvas' : 'Chat'}</small>
       </button>}
       <LifecycleActions item={item} name={`${item.kind === 'canvas' ? '画布' : '对话'} ${item.name}`} floating
@@ -67,7 +69,7 @@ export default function ProjectTree({
   return <div className="project-tree">
     <div className="project-tree-heading" onContextMenu={openRowMenu} onKeyDown={openRowMenu}>
       <button className="project-tree-title" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} onDoubleClick={onRenameProject}>
-        {expanded ? '▾' : '▸'} {project.pinnedAt && <Pin size={11} aria-label="已置顶" />} {project.name}
+        {browserRedesignEnabled ? expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/> : expanded ? '▾' : '▸'} {project.pinnedAt && <Pin size={11} aria-label="已置顶" />} {project.name}
       </button>
       <LifecycleActions item={project} name={`项目 ${project.name}`} floating onRename={onRenameProject} onAction={onProjectAction} onTogglePin={onTogglePin}
         onAddCanvas={() => { setExpanded(true); onAdd(); }}
@@ -75,6 +77,10 @@ export default function ProjectTree({
     </div>
     {expanded && <div className="project-tree-children">
       {items.filter(isActiveItem).map(renderItem)}
+      {browserRedesignEnabled && <details className="browser-tree-add" data-transient-menu>
+        <summary><Plus size={17}/>添加对话或画布</summary>
+        <div><button onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); onAddConversation(); }}><MessageSquare size={16}/>新建子对话</button><button onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); onAdd(); }}><Scan size={16}/>新建子画布</button></div>
+      </details>}
       {!!retained.length && <details className="project-tree-retained">
         <summary>子项目归档与回收站 · {retained.length}</summary>
         {(['archived', 'deleted'] as const).map(status => {

@@ -37,6 +37,33 @@ async function fixture(files = { 'brief.txt': '产品宽度 1600 毫米。' }) {
   return { profile, directory, linked, folders, services, models: captured.models, requests, summaries, chat, cacheFile };
 }
 
+it('reuses standalone attachments across questions but keeps final answers fresh', async () => {
+  const h = await fixture();
+  const attachments = { folders: [], documents: [{ name: 'brief.txt', content: '产品宽度 1600 毫米。' }], images: [{ name: 'product.png', materialRole: 'product', source: 'data:image/png;base64,c3ludGhldGlj' }] };
+  await h.chat('attachment-one', attachments);
+  await h.chat('attachment-two', attachments);
+  expect(h.requests.filter(row => !row.prompt.startsWith('用户问题：'))).toHaveLength(2);
+  expect(h.requests.filter(row => row.prompt.startsWith('用户问题：'))).toHaveLength(2);
+  expect(h.requests[1].prompt).not.toContain('本次问题-');
+  await h.chat('attachment-changed', { ...attachments, documents: [{ name: 'brief.txt', content: '产品宽度 1800 毫米。' }] });
+  expect(h.requests.filter(row => !row.prompt.startsWith('用户问题：'))).toHaveLength(3);
+});
+
+it('honors an explicit vision model even when the leader has vision capability', async () => {
+  const h = await fixture(), reader = { ...model, id:'reader', modelId:'reading-model' };
+  await h.chat('reader-selection', { folders:[], models:[model,reader], settings:{webMode:'off',visionModelId:reader.id}, images:[{name:'product.png',source:'synthetic-image'}] });
+  expect(h.requests.find(row=>row.images.length).config.id).toBe(reader.id);
+  expect(h.requests.at(-1).config.id).toBe(model.id);
+});
+
+it('reads parsed font metadata locally without inference', async () => {
+  const h = await fixture();
+  await h.chat('font-metadata', { folders:[], documents:[{name:'Example.otf',content:'字体文件：Example.otf\n字体名称/字重：Example Regular\n仅提取字体元数据，不代表已安装字体或获得商用授权。'}] });
+  expect(h.requests).toHaveLength(1);
+  expect(h.requests[0].prompt).toContain('Example Regular');
+  expect(h.summaries[0][0].note.observer.model).toBe('local-font-metadata');
+});
+
 it('keeps the original single-model key while isolating roles, protocols, and custom chat routes', () => {
   const oldRunnerKey = [[model.id, model.baseUrl, model.modelId, model.protocol]];
   expect(materialObservationKey(model, { ...model })).toEqual(oldRunnerKey);
@@ -133,7 +160,7 @@ it('still answers from completed material when a failure belongs only to one fra
   const h = await fixture({ '00-rejected.txt': '超出单片段上下文', '10-readable.txt': '可读事实' });
   const original = h.models.text;
   h.models.text = async (config, prompt, ...rest) => {
-    if (prompt.startsWith('记录资料事实') && prompt.includes('00-rejected.txt')) {
+    if (prompt.startsWith('完整整理以下资料') && prompt.includes('00-rejected.txt')) {
       h.requests.push({ config, prompt });
       throw Object.assign(new Error('fragment context limit'), { httpStatus: 400, category: 'context_limit' });
     }

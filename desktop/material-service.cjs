@@ -6,6 +6,7 @@ const { parseMaterial, supported } = require('./local-materials.cjs');
 const { fileSizeIssue, assertMaterialSize } = require('./material-limits.cjs');
 const { hash, id, within, atomic, read, pendingWrites } = require('./service-storage.cjs');
 const { readDerivedCache, cacheIssue, buildMaterialCache, fragmentMetadata, fragmentSignatures } = require('./material-cache.cjs');
+const { SOURCE_PROTOCOL, SOURCE_BATCH_SIZE } = require('./source-observer.cjs');
 const PARSER_VERSION = 'studio-materials-3';
 // The agent worker proxies materials back to the main process, sharing this
 // queue with chat. Keys include the profile path; unrelated caches run in parallel.
@@ -70,6 +71,8 @@ async function fileHash(file) {
 }
 function createMaterialService(profile, folders, notify = () => {}) {
   const base = path.join(profile, 'material-tasks'), running = new Map(), stopped = new Set();
+  const sharedRoot = path.join(profile, 'material-cache-v2');
+  const parsedPath = file => path.join(sharedRoot, 'parsed', hash([PARSER_VERSION, file.sha256, file.relativePath]) + '.json');
   const manifestPath = key => path.join(base, id(key), 'manifest.json');
   async function preflight(folderId, projectId) {
     try {
@@ -116,7 +119,12 @@ function createMaterialService(profile, folders, notify = () => {}) {
                 const cached = await readDerivedCache(path.join(base, folderId, id(version) + '.json'));
                 const issue = cached.issue || cacheIssue(cached.value, item);
                 if (issue) item = { ...item, status: 'pending', cacheRecovery: issue, expectedFragmentShape: { fragments: old.fragments, characters: old.characters, images: old.images } };
-                else { item.cacheSha256 = hash(cached.value); item.fragmentSignatures = fragmentSignatures(cached.value); }
+                else {
+                  item.cacheSha256 = hash(cached.value); item.fragmentSignatures = fragmentSignatures(cached.value);
+                  // Verified legacy parsing is deterministic and contains no
+                  // project rules; make it reusable without another Office render.
+                  if (!await fs.stat(parsedPath(item)).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) await atomic(parsedPath(item), { version: PARSER_VERSION, sha256: item.sha256, digest: hash(cached.value), cache: cached.value });
+                }
               }
               state.files.push(item);
             } catch (e) {
@@ -136,20 +144,26 @@ function createMaterialService(profile, folders, notify = () => {}) {
           const bytes = await fs.readFile(target);
           if (file.sha256 && file.sha256 !== hash(bytes)) throw new Error('原文件在扫描后发生变化，请重新读取资料');
           file.sha256 = hash(bytes);
-          const parsed = await parseMaterial(bytes, file.relativePath, { renderOffice: true, fullText: true });
-          const cached = buildMaterialCache(parsed, file);
+          const shared = await readDerivedCache(parsedPath(file));
+          const envelope = shared.value;
+          const reusable = envelope?.version === PARSER_VERSION && envelope.sha256 === file.sha256 && envelope.digest === hash(envelope.cache) && !cacheIssue(envelope.cache, { sha256: file.sha256 });
+          const parsed = reusable ? null : await parseMaterial(bytes, file.relativePath, { renderOffice: true, fullText: true });
+          const cached = reusable ? envelope.cache : buildMaterialCache(parsed, file);
+          const characters = cached.fragments.reduce((sum, item) => sum + (item.text?.length || 0), 0), images = cached.fragments.filter(item => item.kind === 'image').length;
           // If a repair would renumber old parent fragments, do not attach old
           // successful notes to different content. Keep them untouched on disk.
           const expected = file.expectedFragmentShape;
           const signatures = fragmentSignatures(cached);
-          if ((expected && ((Number.isInteger(expected.fragments) && expected.fragments !== cached.fragments.length) || (Number.isInteger(expected.characters) && expected.characters !== parsed.content.length) || (Number.isInteger(expected.images) && expected.images !== parsed.images.length))) || (file.fragmentSignatures && JSON.stringify(file.fragmentSignatures) !== JSON.stringify(signatures))) throw new Error('重新解析结果与原片段内容不一致，已保留成功笔记，未复用到不同内容');
-          file.fragments = cached.fragments.length; file.images = parsed.images.length; file.characters = parsed.content.length; file.warnings = parsed.warnings;
+          if ((expected && ((Number.isInteger(expected.fragments) && expected.fragments !== cached.fragments.length) || (Number.isInteger(expected.characters) && expected.characters !== characters) || (Number.isInteger(expected.images) && expected.images !== images))) || (file.fragmentSignatures && JSON.stringify(file.fragmentSignatures) !== JSON.stringify(signatures))) throw new Error('重新解析结果与原片段内容不一致，已保留成功笔记，未复用到不同内容');
+          file.fragments = cached.fragments.length; file.images = images; file.characters = characters; file.warnings = cached.warnings;
           file.fragmentSignatures = signatures;
           file.cacheSha256 = hash(cached);
-          file.status = parsed.warnings.length ? 'partial' : 'parsed';
+          file.status = cached.warnings.length ? 'partial' : 'parsed';
+          file.parseReused = reusable;
           delete file.reason;
           delete file.expectedFragmentShape;
           await atomic(path.join(base, folderId, file.version + '.json'), cached);
+          if (!reusable) await atomic(parsedPath(file), { version: PARSER_VERSION, sha256: file.sha256, digest: hash(cached), cache: cached });
         } catch (e) { if (e.category === 'storage') throw e; file.status = 'failed'; file.reason = e.message; file.fragments = 0; }
         await save(state);
       }
@@ -157,11 +171,13 @@ function createMaterialService(profile, folders, notify = () => {}) {
     })().finally(() => running.delete(folderId));
     running.set(folderId, task); return task;
   }
-  async function fragment(folderId, fileId, index) {
+  async function fragments(folderId, fileId, start = 0, count = 16, expectedVersion) {
+    if (!Number.isSafeInteger(start) || start < 0 || !Number.isInteger(count) || count < 1 || count > 16) throw new Error('资料片段范围无效');
     let state = (await readDerivedCache(manifestPath(id(folderId)))).value;
     if (!state || !Array.isArray(state.files)) state = await prepare(folderId);
     let file = state?.files.find(f => f.id === fileId);
-    if (!file || !Number.isInteger(index) || index < 0) throw new Error('资料片段不存在');
+    if (!file) throw new Error('资料片段不存在');
+    if (expectedVersion && file.version !== expectedVersion) throw new Error('资料版本已变化，请重新读取');
     let cached = file.version ? await readDerivedCache(path.join(base, id(folderId), id(file.version) + '.json')) : { value: null };
     if (cached.issue || cacheIssue(cached.value, file)) {
       const version = file.version;
@@ -171,13 +187,21 @@ function createMaterialService(profile, folders, notify = () => {}) {
     }
     const issue = cached.issue || cacheIssue(cached.value, file);
     if (issue || !['parsed', 'partial'].includes(file.status)) throw new Error(file.reason || issue || '资料解析尚未完成');
-    const value = cached.value.fragments[index]; if (!value) throw new Error('资料片段已过期');
-    return { ...value, ...fragmentMetadata(folderId, file, index, value) };
+    return cached.value.fragments.slice(start, start + count).map((value, index) => ({ ...value, ...fragmentMetadata(folderId, file, start + index, value) }));
   }
-  async function analyze(folderId, modelKey, analyzeFragment, signal, onProgress = () => {}) {
+  async function fragment(folderId, fileId, index) {
+    if (!Number.isInteger(index) || index < 0) throw new Error('资料片段不存在');
+    const value = (await fragments(folderId, fileId, index, 1))[0];
+    if (!value) throw new Error('资料片段已过期');
+    return value;
+  }
+  async function analyze(folderId, modelKey, analyzeFragment, signal, onProgress = () => {}, options = {}) {
     signal?.throwIfAborted();
     const notePath = path.join(base, id(folderId), 'notes-' + hash(modelKey) + '.json');
-    const resolved = path.resolve(notePath), queueKey = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    // Share the model/protocol lane across projects: a second reader waits for
+    // facts to be committed instead of paying twice for the same source.
+    const shared = options.protocol === SOURCE_PROTOCOL;
+    const resolved = path.resolve(shared ? path.join(sharedRoot, hash([modelKey, options.protocol])) : notePath), queueKey = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
     const previous = analysisQueues.get(queueKey);
     let release;
     const finished = new Promise(resolve => { release = resolve; });
@@ -187,14 +211,15 @@ function createMaterialService(profile, folders, notify = () => {}) {
     try {
       await waitForAnalysisTurn(previous, signal, () => onProgress('等待正在读取的同一份资料，完成后复用', { folderId, queued: true }));
       signal?.throwIfAborted();
-      return await analyzeNow(folderId, notePath, analyzeFragment, signal, onProgress);
+      return await analyzeNow(folderId, notePath, analyzeFragment, signal, onProgress, { ...options, shared, modelKey });
     } finally {
       // A cancelled waiter keeps its queue position until its predecessor exits.
       release();
     }
   }
-  async function analyzeNow(folderId, notePath, analyzeFragment, signal, onProgress) {
+  async function analyzeNow(folderId, notePath, analyzeFragment, signal, onProgress, options) {
     if ((await pendingWrites(path.join(base, id(folderId)))).length) throw Object.assign(new Error('资料缓存存在待提交结果，请先恢复本地保存；不会重新调用模型。'), { category: 'storage', code: 'SAVE_PENDING' });
+    if (options.shared && (await pendingWrites(sharedRoot)).length) throw Object.assign(new Error('共享资料缓存存在待提交结果，请先恢复本地保存；不会重新调用模型。'), { category: 'storage', code: 'SAVE_PENDING' });
     const state = await prepare(folderId);
     if (state.status !== 'ready') throw new Error('资料解析已暂停');
     let notes;
@@ -203,6 +228,17 @@ function createMaterialService(profile, folders, notify = () => {}) {
     if (!notes || typeof notes !== 'object' || Array.isArray(notes)) throw new Error('阅读笔记缓存格式不正确，原记录保留；未重新发送模型请求');
     const validNote = note => typeof note === 'string' ? !!note.trim() : !!note && typeof note === 'object' && !Array.isArray(note) && typeof note.observation === 'string' && !!note.observation.trim();
     const hasNote = key => validNote(notes[key]);
+    const factPath = (file, index) => path.join(sharedRoot, 'facts', hash([options.protocol, options.modelKey, PARSER_VERSION, file.sha256, file.fragmentSignatures?.[index], index]) + '.json');
+    let reusedShared = 0, newRequests = 0;
+    if (options.shared) {
+      for (const file of state.files) for (let index = 0; index < (file.fragments || 0); index++) {
+        const key = `${file.version}:${index}`;
+        if (hasNote(key)) continue;
+        const { value } = await readDerivedCache(factPath(file, index));
+        if (value?.protocol === SOURCE_PROTOCOL && value.digest === hash(value.note) && validNote(value.note)) { notes[key] = value.note; reusedShared++; }
+      }
+      if (reusedShared) await atomic(notePath, notes);
+    }
     const output = [], coverage = [];
     const total = state.files.reduce((sum, file) => sum + (file.fragments || 0), 0);
     const cachedCounts = new Map(state.files.map(file => [file.version, Array.from({ length: file.fragments || 0 }, (_, index) => hasNote(`${file.version}:${index}`)).filter(Boolean).length]));
@@ -211,7 +247,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
     const resuming = completed > 0;
     let stoppedError = null;
     for (const file of state.files) {
-      let done = 0; const errors = [], failedFragments = [];
+      let done = 0; const errors = [], failedFragments = [], batchFailures = new Map();
       let sourceCache, sourceError;
       if (file.fragments) {
         try {
@@ -232,7 +268,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
         signal?.throwIfAborted();
         const key = `${file.version}:${index}`;
         const cached = hasNote(key);
-        const progress = { folderId, folderName: state.name, file: file.relativePath, fragment: index + 1, fragments: file.fragments, total, completed, totalFiles: state.files.length, completedFiles, cached };
+        const progress = { folderId, folderName: state.name, file: file.relativePath, fragment: index + 1, fragments: file.fragments, total, completed, totalFiles: state.files.length, completedFiles, cached, reusedShared, requests: newRequests };
         await onProgress(`${cached ? '复用已完成' : stoppedError ? '待补读' : resuming ? '补读' : '读取'} ${file.relativePath} · ${index + 1}/${file.fragments}`, progress);
         let locator = `第 ${index + 1} 个片段`;
         try {
@@ -241,21 +277,47 @@ function createMaterialService(profile, folders, notify = () => {}) {
           if (!value) throw new Error('资料片段已过期');
           const item = { ...value, ...fragmentMetadata(folderId, file, index, value) }; locator = item.locator;
           if (!cached) {
+            if (batchFailures.has(index)) throw batchFailures.get(index);
             if (stoppedError) {
               const message = '服务分析已停止，保留待补读：' + stoppedError.message;
               failedFragments.push({ index: index + 1, locator, message, deferred: true });
               errors.push(`${locator}：${message}`);
               continue;
             }
-            let note;
-            try { note = await analyzeFragment(item); }
-            catch (error) { if (!pausedAnalysis(error, signal) && stopsMaterialAnalysis(error)) stoppedError = error; throw error; }
-            if (!validNote(note)) throw Object.assign(new Error('资料片段没有返回有效正文，已保留其他成功笔记，可补读此片段'), { category: 'response' });
-            try { await atomic(notePath, { ...notes, [key]: note }); }
+            const indices = [index], items = [item];
+            if (options.shared && options.batchSize > 1 && item.kind === 'image') {
+              let bytes = item.image.source.length;
+              for (let next = index + 1; next < file.fragments && items.length < Math.min(SOURCE_BATCH_SIZE, options.batchSize); next++) {
+                const value = sourceCache.value.fragments[next];
+                if (value.kind !== 'image' || hasNote(`${file.version}:${next}`)) break;
+                if (bytes + value.image.source.length > 12 * 1024 * 1024) break;
+                indices.push(next); items.push({ ...value, ...fragmentMetadata(folderId, file, next, value) }); bytes += value.image.source.length;
+              }
+            }
+            let results;
+            try {
+              newRequests++;
+              await onProgress(`读取 ${file.relativePath} · ${indices[0] + 1}${items.length > 1 ? '–' + (indices.at(-1) + 1) : ''}/${file.fragments}`, { ...progress, batchSize: items.length, requests: newRequests });
+              const result = await analyzeFragment(items.length > 1 ? items : item);
+              results = items.length > 1 ? result : [result];
+              if (!Array.isArray(results) || results.length !== items.length || results.some(note => !validNote(note))) throw Object.assign(new Error('资料片段没有返回有效正文，已保留其他成功笔记，可补读此片段'), { category: 'response' });
+            } catch (error) {
+              indices.forEach(i => batchFailures.set(i, error));
+              if (!pausedAnalysis(error, signal) && stopsMaterialAnalysis(error)) stoppedError = error;
+              throw error;
+            }
+            const additions = Object.fromEntries(indices.map((i, n) => [`${file.version}:${i}`, results[n]]));
+            try {
+              await atomic(notePath, { ...notes, ...additions });
+              Object.assign(notes, additions);
+              if (options.shared) for (let n = 0; n < indices.length; n++) {
+                // Only explicitly pure observations can escape project scope.
+                if (results[n]?.protocol === SOURCE_PROTOCOL) await atomic(factPath(file, indices[n]), { protocol: SOURCE_PROTOCOL, digest: hash(results[n]), note: results[n] });
+              }
+            }
             catch (error) { stoppedError = Object.assign(new Error('阅读结果未能保存到本机，已停止后续请求：' + error.message), { code: 'CACHE_WRITE_FAILED', category: 'storage' }); throw stoppedError; }
-            notes[key] = note;
-            completed++;
-            const count = cachedCounts.get(file.version) + 1; cachedCounts.set(file.version, count);
+            completed += indices.length;
+            const count = cachedCounts.get(file.version) + indices.length; cachedCounts.set(file.version, count);
             if (count === file.fragments) completedFiles++;
           }
           output.push({ source: `${file.relativePath} [${index + 1}]`, ...fragmentMetadata(folderId, file, index, item), note: notes[key] }); done++;
@@ -312,6 +374,6 @@ function createMaterialService(profile, folders, notify = () => {}) {
     }
     return { file, sourceData: bytes.toString('base64'), content: parsed.fragments.filter(row => row.kind === 'text').map(row => row.text).join(''), locations: parsed.locations || [], textFragments: parsed.fragments.flatMap((item, index) => item.kind === 'text' ? [{ ...item, ...fragmentMetadata(folderId, file, index, item) }] : []), images };
   }
-  return { preflight, prepare, analyze, fragment, extract, status: folderId => read(manifestPath(folderId)), stop: folderId => stopped.add(id(folderId)) };
+  return { preflight, prepare, analyze, fragment, fragments, extract, status: folderId => read(manifestPath(folderId)), stop: folderId => stopped.add(id(folderId)) };
 }
 module.exports = { createMaterialService, materialObservationKey, PARSER_VERSION };

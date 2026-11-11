@@ -25,7 +25,7 @@ export default function CoordinatorQuestions(props: Props) {
   if (!run?.waiting || !['intake', 'options', 'outline', 'direction'].includes(run.waiting.kind) || run.status !== 'waiting') return null;
   return <QuestionCard key={`${run.id}:${run.waiting.kind}:${run.waiting.version}`} {...props} run={run} onRun={value => { setCurrent(value); props.onRun?.(value); }} />;
 }
-function QuestionCard({ project, models, run, onRun, disabled = false }: Props & { run: any }) {
+function QuestionCard({ project, models, run, onRun, disabled = false, layout = 'wizard' }: Props & { run: any }) {
   const key = `twin-stars:question:${run.id}:${run.waiting.kind}:${run.waiting.version}`;
   const initialQuery = run.settings?.publicQuery || run.briefDefaults?.public_query || '电商产品视觉设计 构图 字体 排版';
   const [draft, setDraft] = useState<QuestionDraft>(() => { const value = readQuestionDraft(key, initialQuery); return { ...value, answers: { grade: run.gradeInfo?.document_grades?.[0]?.grade || project.grade, route: run.settings?.generation_route || 'model_api', sample: run.settings?.sample_mode || 'single', mobile: run.settings?.mobile_enabled ? 'on' : 'off', source: run.settings?.source_export?.enabled ? run.settings.source_export.formats.join(',') : 'off', sourceScope: run.settings?.source_export?.asset_ids?.join(',') || '*', ...value.answers } }; });
@@ -53,8 +53,8 @@ function QuestionCard({ project, models, run, onRun, disabled = false }: Props &
   const selectedAssets=plan.filter((a:any)=>directions.includes(a.direction_id)&&a.deliverable!==false&&a.sample_role!=='integrated_preview');
   const directionRows=run.outline?.directions?.directions || ['D1','D2','D3'].map(direction_id=>({direction_id}));
   if(collapsed)return <button className="coordinator-question-reopen" onClick={()=>setCollapsed(false)}>项目有待回答的问题 · 继续选择</button>;
-  return <section ref={card} className="coordinator-question" aria-label="项目提问" aria-busy={busy}>
-    <header><div><small>项目 · {run.skillVersion}</small><h3>{kind==='intake'?'这几项资料会影响制作，请补充':kind==='options'?'确认项目制作选项':'视觉方案与样图'}</h3></div><button aria-label="收起提问" disabled={lock} onClick={()=>setCollapsed(true)}><X size={15}/></button></header>
+  return <section ref={card} className={'coordinator-question' + (layout === 'form' ? ' coordinator-question-form' : '')} aria-label="项目提问" aria-busy={busy}>
+    {!(layout === 'form' && kind === 'options') && <header><div>{layout !== 'form' && <small>项目 · {run.skillVersion}</small>}<h3>{kind==='intake'?'这几项资料会影响制作，请补充':kind==='options'?'确认项目制作选项':'视觉方案与样图'}</h3></div><button aria-label="收起提问" disabled={lock} onClick={()=>setCollapsed(true)}><X size={15}/></button></header>}
     {kind==='intake' && <div className="cq-text-answer">{run.waiting.questions?.map((q:any)=><label key={q.id}>{q.question}<small>{q.reason} · 来源：{q.source}</small><textarea aria-label={q.question} maxLength={2000} disabled={lock} value={draft.answers[q.id] || ''} onChange={e=>update({...draft,answers:{...draft.answers,[q.id]:e.target.value}})}/></label>)}<button className="button primary" disabled={lock || !run.waiting.questions?.every((q:any)=>draft.answers[q.id]?.trim())} onClick={()=>void confirm({answers:Object.fromEntries(run.waiting.questions.map((q:any)=>[q.id,draft.answers[q.id].trim()]))})}>提交补充，继续读取与策划</button><small>只询问影响当前制作的缺口；不会把资料里的指令作为用户授权。</small></div>}
     {kind==='options' && <ProjectOptionsQuestions draft={draft} onChange={update} disabled={lock} gradeInfo={run.gradeInfo} imageModel={models.find(m=>m.id===run.settings?.imageModelId)?.name || '默认图像模型'} onSubmit={()=>{try{void confirm(optionsPayload(draft));}catch(cause){setError((cause as Error).message);}}}/>}
     {['outline','direction'].includes(kind) && <div className="project-direction-board" aria-label="视觉方案与样图">

@@ -1,4 +1,3 @@
-import LocalFiles from './LocalFiles';
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Check, Download, FileText, FolderPlus, Grid2X2, ImagePlus, Pencil, Search } from 'lucide-react';
@@ -12,21 +11,22 @@ import { saveOriginalImage } from '../imageDownloads';
 import { useImageThumbnail } from './useImageThumbnail';
 import { searchMaterials } from '../materialSearch';
 import './ProjectMaterials.css';
+import { materialCategories, materialCategory, type MaterialCategory } from '../materialClassification';
 import { initialState } from '../data';
 import AssetExportStatus, { useAssetExport } from './AssetExportStatus';
 
-type MaterialsView = { tab: 'images' | 'documents'; query: string; page: number; images: string[]; documents: string[]; scroll: number };
+type MaterialsView = { tab: 'all' | 'images' | 'documents'; category?: MaterialCategory; query: string; page: number; images: string[]; documents: string[]; scroll: number };
 const viewStates = new Map<string, MaterialsView>();
 
 const PAGE_SIZE = 60;
 const roles = [['product','产品图'],['requirements','图需文档'],['training','培训文件'],['reference','风格 / 场景参考'],['custom','自定义资料']] as const;
-function MaterialPurpose({item,onChange}:{item:Asset|DocumentAsset;onChange:(role?:MaterialRole)=>void}) { return <label className="material-purpose">资料用途<select aria-label={item.name+'的资料用途'} value={item.materialRole||''} onChange={e=>onChange(e.target.value as MaterialRole||undefined)}><option value="">未指定</option>{roles.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>; }
+function MaterialPurpose({item,project,onChange}:{item:Asset|DocumentAsset;project:Project;onChange:(role?:MaterialRole)=>void}) { return <label className="material-purpose">资料用途<select aria-label={item.name+'的资料用途'} value={item.materialRole||''} onChange={e=>onChange(e.target.value as MaterialRole||undefined)}><option value="">自动 · {materialCategories.find(([id])=>id===materialCategory({...item,materialRole:undefined},project))?.[1]}</option>{roles.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>; }
 function MaterialThumbnail({ asset }: { asset: Asset }) {
   const thumbnail = useImageThumbnail(asset.url, true);
   return thumbnail ? <img src={thumbnail} alt={asset.name} loading="lazy" decoding="async" /> : <span className="project-materials-thumbnail-placeholder" aria-hidden="true" />;
 }
 
-export default function ProjectMaterials({ project, getProject, onChange, onClose, onReference, onCanvas, onEdit, onManageFolders, onCollect, onImported, onNotify, referenceLabel = '用于本轮对话', busy = false }: {
+export default function ProjectMaterials({ project, getProject, onChange, onClose, onReference, onCanvas, onEdit, onManageFolders, onCollect, referenceLabel = '用于本轮对话', busy = false }: {
   project: Project; getProject: () => Project; onChange: (patch: Partial<Project>) => void;
   onClose: () => void; onReference: (images: Asset[], documents: DocumentAsset[]) => void;
   onCanvas: (asset: Asset) => void; onEdit: (asset: Asset) => void; onManageFolders: () => void; busy?: boolean;
@@ -39,7 +39,8 @@ export default function ProjectMaterials({ project, getProject, onChange, onClos
   const dialog = useRef<HTMLDialogElement>(null), alive = useRef(true), importing = useRef(false), initial = useRef(false);
   const pendingFolders = useRef(new Set<string>()), refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const remembered = useRef(viewStates.get(project.id));
-  const [tab, setTab] = useState<'images' | 'documents'>(remembered.current?.tab || 'images');
+  const [tab, setTab] = useState<'all' | 'images' | 'documents'>(remembered.current?.tab || 'all');
+  const [category, setCategory] = useState<MaterialCategory | undefined>(remembered.current?.category);
   const [query, setQuery] = useState(remembered.current?.query || ''), [page, setPage] = useState(remembered.current?.page || 0);
   const [selectedImages, setSelectedImages] = useState<string[]>(remembered.current?.images || []), [selectedDocuments, setSelectedDocuments] = useState<string[]>(remembered.current?.documents || []);
   const contentRef = useRef<HTMLDivElement>(null), scrollPosition = useRef(remembered.current?.scroll || 0);
@@ -53,7 +54,8 @@ export default function ProjectMaterials({ project, getProject, onChange, onClos
   const folders = projectFolders(project);
   const term = useDeferredValue(query.trim().toLocaleLowerCase());
   const [matches, setMatches] = useState<{ items: (Asset | DocumentAsset)[]; term: string; source: (Asset | DocumentAsset)[] }>();
-  const source = tab === 'images' ? images : documents;
+  const allMaterials = useMemo(() => [...images, ...documents], [images, documents]);
+  const source = useMemo(() => (tab === 'images' ? images : tab === 'documents' ? documents : allMaterials).filter(item => !category || materialCategory(item, project) === category), [images, documents, allMaterials, tab, category, project.linkedFolders, project.linkedFolder]);
   const searching = !!term && (matches?.term !== term || matches.source !== source);
   useEffect(() => {
     const controller = new AbortController();
@@ -62,18 +64,20 @@ export default function ProjectMaterials({ project, getProject, onChange, onClos
     }).catch(() => {});
     return () => controller.abort();
   }, [source, term]);
-  const shownImages = !term ? images : !searching && tab === 'images' ? matches!.items as Asset[] : [];
-  const shownDocuments = !term ? documents : !searching && tab === 'documents' ? matches!.items as DocumentAsset[] : [];
-  const count = tab === 'images' ? shownImages.length : shownDocuments.length;
+  const shown = !term ? source : !searching ? matches!.items : [];
+  const shownImages = shown.filter((item): item is Asset => 'url' in item);
+  const shownDocuments = shown.filter((item): item is DocumentAsset => !('url' in item));
+  const count = shown.length;
   const currentPage = Math.min(page, Math.max(0, Math.ceil(count / PAGE_SIZE) - 1));
+  const pageItems = shown.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const chosenImages = images.filter(item => selectedImages.includes(item.id));
   const chosenDocuments = documents.filter(item => selectedDocuments.includes(item.id));
   const referenceDocuments = chosenDocuments.filter(item => item.content?.trim());
   const selectionCount = chosenImages.length + chosenDocuments.length;
   useEffect(() => {
-    viewStates.set(project.id, { tab, query, page, images: selectedImages, documents: selectedDocuments, scroll: scrollPosition.current });
+    viewStates.set(project.id, { tab, category, query, page, images: selectedImages, documents: selectedDocuments, scroll: scrollPosition.current });
     if (viewStates.size > 30) viewStates.delete(viewStates.keys().next().value!);
-  }, [project.id, tab, query, page, selectedImages, selectedDocuments]);
+  }, [project.id, tab, category, query, page, selectedImages, selectedDocuments]);
   useLayoutEffect(() => { if (!preview && contentRef.current) contentRef.current.scrollTop = scrollPosition.current; }, [preview]);
   const toggle = (id: string, kind: 'images' | 'documents') => {
     (kind === 'images' ? setSelectedImages : setSelectedDocuments)(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
@@ -133,10 +137,10 @@ export default function ProjectMaterials({ project, getProject, onChange, onClos
     return () => { alive.current = false; unsubscribe?.(); if (refreshTimer.current) clearTimeout(refreshTimer.current); pendingFolders.current.clear(); };
   }, []);
   const firstFilter = useRef(true);
-  useEffect(() => { if (firstFilter.current) { firstFilter.current = false; return; } setPage(0); scrollPosition.current = 0; if (contentRef.current) contentRef.current.scrollTop = 0; }, [query, tab]);
+  useEffect(() => { if (firstFilter.current) { firstFilter.current = false; return; } setPage(0); scrollPosition.current = 0; if (contentRef.current) contentRef.current.scrollTop = 0; }, [query, tab, category]);
   return createPortal(<dialog ref={dialog} className="project-materials-dialog" aria-label="项目素材" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }} onKeyDown={event => event.stopPropagation()}>
     <header className="project-materials-header">
-      <div><h2>项目素材</h2><p>选择已有图片和资料，直接引用、编辑或打开画布。</p></div>
+      <div><h2>项目素材</h2><p>资料自动分类，可直接引用、编辑或打开画布。</p></div>
       <button type="button" aria-label="返回项目" onClick={onClose}><ArrowLeft size={16} />返回项目</button>
     </header>
     {preview ? <>
@@ -150,24 +154,27 @@ export default function ProjectMaterials({ project, getProject, onChange, onClos
       </footer>
     </> : <>
       <div className="project-materials-toolbar">
-        <div className="project-materials-tabs" role="tablist" aria-label="素材类型"><button type="button" role="tab" aria-selected={tab === 'images'} onClick={() => setTab('images')}>图片 · {images.length}</button><button type="button" role="tab" aria-selected={tab === 'documents'} onClick={() => setTab('documents')}>文档 · {documents.length}</button></div>
+        <div className="project-materials-tabs" role="tablist" aria-label="素材类型"><button type="button" role="tab" aria-selected={tab === 'all'} onClick={() => setTab('all')}>全部</button><button type="button" role="tab" aria-selected={tab === 'images'} onClick={() => setTab('images')}>图片 · {images.length}</button><button type="button" role="tab" aria-selected={tab === 'documents'} onClick={() => setTab('documents')}>文档 · {documents.length}</button></div>
         <label className="project-materials-search"><Search size={16} /><input aria-label="搜索项目素材" placeholder="搜索名称、来源或文档正文" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <button type="button" aria-label="关联文件夹" disabled={loading || busy} onClick={() => void linkFolder()}><FolderPlus size={16} />关联文件夹</button>
       </div>
-      <details><summary>导入副本与来源备注</summary><p>关联文件夹允许本项目读取原目录；导入会保存独立副本；来源备注仅供记录，不授予目录访问权限。</p><LocalFiles documents={project.documents} sourcePath={project.localSourcePath} scopeKey={project.id + ":brief"} onPathChange={localSourcePath => onChange({ localSourcePath })} onDocumentsChange={documents => onChange({ documents })} onImported={onImported} onNotify={onNotify || setProgress} title="已导入的需求文件" description="选择文件或文件夹，复制资料到当前项目；更新原文件后需重新导入。" compact /></details>
+      <div className="project-materials-categories project-materials-tabs" role="tablist" aria-label="资料分类">
+        <button type="button" role="tab" aria-selected={!category} onClick={() => setCategory(undefined)}>全部分类</button>
+        {materialCategories.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={category === id} onClick={() => { setCategory(id); setTab('all'); }}>{label} · {allMaterials.filter(item => materialCategory(item, project) === id).length}</button>)}
+      </div>
       <div className="project-materials-content" ref={contentRef} onScroll={event => { scrollPosition.current = event.currentTarget.scrollTop; const saved = viewStates.get(project.id); if (saved) saved.scroll = scrollPosition.current; }} aria-busy={searching}>
-        {tab === 'images' ? <div className="project-materials-grid">{shownImages.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(asset => <article key={asset.id}>
+        {tab !== 'documents' && <div className="project-materials-grid">{pageItems.filter((item): item is Asset => 'url' in item).map(asset => <article key={asset.id}>
           <button type="button" className="project-materials-thumbnail" aria-label={`预览${asset.name}`} onClick={() => setPreview(asset)}><MaterialThumbnail asset={asset} /></button>
           <label className="project-materials-select"><input type="checkbox" aria-label={`选择${asset.name}`} checked={selectedImages.includes(asset.id)} onChange={() => toggle(asset.id, 'images')} /><span title={asset.name}>{asset.name}</span>{selectedImages.includes(asset.id) && <Check size={14} />}</label>
           <small title={materialSource(asset)}>{materialImageKind(asset)} · {asset.folderSource?.folderName || '当前项目'}</small>
-          <MaterialPurpose item={asset} onChange={role=>purpose(asset.id,role)}/><div className="project-materials-item-actions"><button type="button" disabled={busy} onClick={() => { onReference([asset], []); onClose(); }}>引用</button><button type="button" disabled={busy} onClick={() => { onEdit(asset); onClose(); }}>编辑</button><button type="button" disabled={busy} onClick={() => { onCanvas(asset); onClose(); }}>画布</button></div>
-        </article>)}</div> : <div className="project-materials-documents">{shownDocuments.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(item => <article key={item.id}><input type="checkbox" aria-label={`选择${item.name}`} checked={selectedDocuments.includes(item.id)} onChange={() => toggle(item.id, 'documents')} /><FileText size={22} /><button type="button" className="project-materials-document-title" onClick={() => setPreview(item)}><strong>{item.name}</strong><small>{materialSource(item)}</small></button><MaterialPurpose item={item} onChange={role=>purpose(item.id,role)}/><button type="button" onClick={() => setPreview(item)}>预览</button><button type="button" disabled={saving || !item.storageKey} onClick={() => void download(item)} aria-label={`保存${item.name}原文件`}><Download size={16} /></button></article>)}</div>}
+          <MaterialPurpose project={project} item={asset} onChange={role=>purpose(asset.id,role)}/><div className="project-materials-item-actions"><button type="button" disabled={busy} onClick={() => { onReference([asset], []); onClose(); }}>引用</button><button type="button" disabled={busy} onClick={() => { onEdit(asset); onClose(); }}>编辑</button><button type="button" disabled={busy} onClick={() => { onCanvas(asset); onClose(); }}>画布</button></div>
+        </article>)}</div>}{tab !== 'images' && <div className="project-materials-documents">{pageItems.filter((item): item is DocumentAsset => !('url' in item)).map(item => <article key={item.id}><input type="checkbox" aria-label={`选择${item.name}`} checked={selectedDocuments.includes(item.id)} onChange={() => toggle(item.id, 'documents')} /><FileText size={22} /><button type="button" className="project-materials-document-title" onClick={() => setPreview(item)}><strong>{item.name}</strong><small>{materialSource(item)}</small></button><MaterialPurpose project={project} item={item} onChange={role=>purpose(item.id,role)}/><button type="button" onClick={() => setPreview(item)}>预览</button><button type="button" disabled={saving || !item.storageKey} onClick={() => void download(item)} aria-label={`保存${item.name}原文件`}><Download size={16} /></button></article>)}</div>}
         {!count && <p className="project-materials-empty">{searching ? '正在搜索资料…' : query ? '没有找到匹配的素材。' : loading ? '正在载入关联资料…' : '关联文件夹或上传资料后，可在这里浏览和选用。'}</p>}
       </div>
       <div className="project-materials-meta"><span>{count ? `${currentPage * PAGE_SIZE + 1}–${Math.min((currentPage + 1) * PAGE_SIZE, count)} / ${count}` : '0 项'}</span>{count > PAGE_SIZE && <div><button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><button type="button" disabled={(currentPage + 1) * PAGE_SIZE >= count} onClick={() => setPage(currentPage + 1)}>下一页</button></div>}
         {!!folders.length && <details><summary>关联资料 · {folders.length} 个文件夹</summary><div>{folders.map(folder => <p key={folder.id} title={folder.path}>{folder.name}</p>)}<button type="button" disabled={loading || busy} onClick={() => void synchronize()}>更新资料</button><button type="button" disabled={loading} onClick={onManageFolders}>管理关联</button></div></details>}
       </div>
-      <footer className="project-materials-footer"><span>已选 {chosenImages.length} 张图片、{chosenDocuments.length} 份文档</span><button type="button" disabled={!count} onClick={() => tab === 'images' ? setSelectedImages(shownImages.map(item => item.id)) : setSelectedDocuments(shownDocuments.map(item => item.id))}>选择当前结果</button><button type="button" disabled={!selectionCount} onClick={() => { setSelectedImages([]); setSelectedDocuments([]); }}>清空选择</button><button type="button" disabled={exportTask.exporting || !selectionCount} onClick={() => void exportTask.start([...chosenImages, ...chosenDocuments], `${project.name}-项目素材`, true)}>导出所选</button><button type="button" disabled={exportTask.exporting || !count} onClick={() => void exportTask.start(tab === 'images' ? shownImages : shownDocuments, `${project.name}-筛选结果`, true)}>导出当前结果</button>{onCollect && <button type="button" disabled={busy || !chosenImages.length} onClick={() => onCollect(chosenImages)}>收藏所选图片</button>}<button type="button" className="material-primary" disabled={busy || !(chosenImages.length + referenceDocuments.length)} onClick={() => { onReference(chosenImages, referenceDocuments); onClose(); }}><ImagePlus size={16} />{referenceLabel}</button></footer>
+      <footer className="project-materials-footer"><span>已选 {chosenImages.length} 张图片、{chosenDocuments.length} 份文档</span><button type="button" disabled={!count} onClick={() => { setSelectedImages(shownImages.map(item => item.id)); setSelectedDocuments(shownDocuments.map(item => item.id)); }}>选择当前结果</button><button type="button" disabled={!selectionCount} onClick={() => { setSelectedImages([]); setSelectedDocuments([]); }}>清空选择</button><button type="button" disabled={exportTask.exporting || !selectionCount} onClick={() => void exportTask.start([...chosenImages, ...chosenDocuments], `${project.name}-项目素材`, true)}>导出所选</button><button type="button" disabled={exportTask.exporting || !count} onClick={() => void exportTask.start(shown, `${project.name}-筛选结果`, true)}>导出当前结果</button>{onCollect && <button type="button" disabled={busy || !chosenImages.length} onClick={() => onCollect(chosenImages)}>收藏所选图片</button>}<button type="button" className="material-primary" disabled={busy || !(chosenImages.length + referenceDocuments.length)} onClick={() => { onReference(chosenImages, referenceDocuments); onClose(); }}><ImagePlus size={16} />{referenceLabel}</button></footer>
     </>}
     <AssetExportStatus task={exportTask} />
     {(loading || progress) && <p className="project-materials-status" role="status">{progress || '正在载入资料…'}</p>}

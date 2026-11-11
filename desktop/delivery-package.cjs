@@ -3,15 +3,16 @@ const { createReadStream } = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { atomic, id, within } = require('./service-storage.cjs');
+const { boundedMap } = require('./bounded-work.cjs');
 
 async function digest(file) {
   const hasher = crypto.createHash('sha256');
   for await (const chunk of createReadStream(file)) hasher.update(chunk);
   return hasher.digest('hex');
 }
-async function verifiedPath(root, binding) {
+async function verifiedPath(root, binding, knownRoot) {
   if (!binding?.path || !/^[a-f0-9]{64}$/.test(binding.sha256)) throw new Error('交付记录缺少有效的文件指纹');
-  const file = within(root, binding.path), realRoot = await fs.realpath(root), realFile = await fs.realpath(file);
+  const file = within(root, binding.path), realRoot = knownRoot || await fs.realpath(root), realFile = await fs.realpath(file);
   within(realRoot, realFile);
   if (!(await fs.stat(realFile)).isFile() || await digest(realFile) !== binding.sha256) throw new Error('交付文件已改变或损坏：' + path.basename(file));
   return realFile;
@@ -61,15 +62,18 @@ function createDeliveryPackage(controller, guard = async () => {}) {
     if (value.issues.length) throw new Error(value.issues.join('；'));
     await guard(runId, value.data);
     const root = controller.root(runId), names = new Set(['delivery-manifest.json']);
-    const files = [];
-    for (const binding of [...value.data.assets, ...(value.data.support_files || [])]) {
+    const bindings = [...value.data.assets, ...(value.data.support_files || [])];
+    for (const binding of bindings) {
       const name = path.basename(binding.path);
       if (names.has(name.toLowerCase())) throw new Error('交付文件名冲突：' + name);
       names.add(name.toLowerCase());
-      const file = await verifiedPath(root, binding);
-      within(await fs.realpath(path.join(root, 'outputs')), file);
-      files.push({ name, sha256: binding.sha256, file });
     }
+    const realRoot = await fs.realpath(root), outputsRoot = await fs.realpath(path.join(root, 'outputs'));
+    const files = await boundedMap(bindings, 4, async binding => {
+      const file = await verifiedPath(root, binding, realRoot);
+      within(outputsRoot, file);
+      return { name: path.basename(binding.path), sha256: binding.sha256, file };
+    });
     return { ...value, files, directory: path.dirname(files[0].file) };
   }
   async function exportTo(runId, directory, expectedVersion) {
@@ -80,11 +84,11 @@ function createDeliveryPackage(controller, guard = async () => {}) {
     // Never overwrite an existing delivery or unrelated user file.
     const staging = await fs.mkdtemp(path.join(parent, '.twin-stars-incomplete-'));
     try {
-      for (const file of value.files) {
+      await boundedMap(value.files, 3, async file => {
         const target = path.join(staging, file.name);
         await fs.copyFile(file.file, target, require('node:fs').constants.COPYFILE_EXCL);
         if (await digest(target) !== file.sha256) throw new Error('交付文件在复制时发生改变：' + file.name);
-      }
+      });
       // Reject a concurrent revision while the native folder picker/copy was open.
       const latest = await manifest(runId);
       if (!latest || latest.binding.sha256 !== value.binding.sha256 || latest.issues.length) throw new Error('复制期间项目已修订，请重新导出当前版本');
@@ -111,10 +115,14 @@ function createDeliveryPackage(controller, guard = async () => {}) {
     const value = await inspect(runId, expectedVersion);
     const asset = value.data.assets.find(a => a.asset_id === assetId);
     if (!asset) throw new Error('图片不在当前交付范围');
-    const file = await verifiedPath(controller.root(runId), asset);
+    const file = value.files.find(row => row.name === path.basename(asset.path)).file;
     const bytes = await fs.readFile(file);
     if (crypto.createHash('sha256').update(bytes).digest('hex') !== asset.sha256) throw new Error('读取期间图片已改变');
-    await inspect(runId, expectedVersion);
+    // Recheck the current scope, rules and bytes being returned. Other support
+    // files were already verified by inspect; none are included in this reply.
+    const latest = await manifest(runId);
+    if (!latest || latest.binding.sha256 !== value.binding.sha256 || latest.issues.length) throw new Error('读取期间交付版本已更新，请重新下载');
+    await guard(runId, latest.data);
     const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }[path.extname(file).toLowerCase()];
     if (!mime) throw new Error('当前交付图片格式不支持单张下载，请导出完整交付包');
     return { name: path.basename(file), source: `data:${mime};base64,${bytes.toString('base64')}` };

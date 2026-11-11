@@ -316,9 +316,13 @@ export function buildProjectContext(
       imageIds: m.assetIds,
     });
   const full = history.map((m) => serialize(m)).join("\n");
+  // Keep approved controls whole; only bound optional history. Selection is local,
+  // so reducing context never needs a second model call or a stale AI summary.
+  const asksForHistory = /(?:全部|完整|所有).{0,8}(?:历史|对话|讨论)|(?:历史|对话|讨论).{0,8}(?:全部|完整)|full\s+(?:history|conversation)/i.test(query);
+  const historyLimit = Math.min(limit - 800, used + (asksForHistory ? 11000 : purpose === 'image' ? 3200 : 4500));
   if (
     used + estimatedTokens("完整项目对话记录\n" + full + "\n\n") <=
-    limit - 500
+    historyLimit
   ) {
     add("完整项目对话记录", full);
   } else {
@@ -327,6 +331,8 @@ export function buildProjectContext(
       `本项目共保留 ${history.length} 条有效对话原文，涵盖主对话、子对话和各画布。以下为本轮相关片段与近期记录，并非全部原文；不能声称读过未提供的内容。`,
     );
     const keys = terms(query);
+    const selectedKeys = new Set<string>();
+    const recent = history.slice(-6);
     const relevant = history
       .flatMap((m, index) => {
         const pieces: {
@@ -337,6 +343,7 @@ export function buildProjectContext(
           score: number;
         }[] = [];
         for (let offset = 0; offset < m.text.length; offset += 1000) {
+          if (recent.includes(m) && offset < 2200) continue;
           const text = m.text.slice(offset, offset + 1200),
             score = relevance(text, keys);
           if (score) pieces.push({ m, index, offset, text, score });
@@ -349,26 +356,34 @@ export function buildProjectContext(
     for (const { m, text, offset } of relevant) {
       const line = serialize(m, text, offset);
       if (
-        used - retrievalStart + estimatedTokens(line) > 5000 ||
-        used + estimatedTokens(line) > limit - 3000
+        used - retrievalStart + estimatedTokens(line) > 2000 ||
+        used + estimatedTokens(line) > historyLimit - 1800
       )
         continue;
       add("相关历史原文片段", line);
+      if (offset === 0 && text.length === m.text.length) selectedKeys.add(m.key);
     }
     const selected: string[] = [];
     const recentTitle =
       "近期对话（按时间排列；图片 ID 是索引，不是图片内容）\n";
     used += estimatedTokens(recentTitle) + 30;
-    for (const m of history.slice(-12).reverse()) {
+    for (const m of recent.slice().reverse()) {
+      if (selectedKeys.has(m.key)) continue;
       const line = serialize(m, excerpt(m.text, 2200));
       const cost = estimatedTokens(line + "\n");
-      if (used + cost > limit - 800) continue;
+      if (used + cost > historyLimit) continue;
       selected.unshift(line);
+      selectedKeys.add(m.key);
       used += cost;
     }
     if (selected.length) chunks.push(recentTitle + selected.join("\n"));
-    for (const line of historyDigest(project).split("\n").reverse())
-      add("较早用户要求摘录（可能已被后续要求替代）", line);
+    const digestStart = used;
+    for (const m of history.slice(0, -6).filter(m => m.role === 'user' && !selectedKeys.has(m.key)).slice(-12).reverse()) {
+      const line = serialize(m, excerpt(m.text, 280));
+      const title = "较早用户要求摘录（可能已被后续要求替代）";
+      const cost = estimatedTokens(title + '\n' + line + '\n\n');
+      if (used + cost <= historyLimit && used - digestStart + cost <= 600) add(title, line);
+    }
   }
   // Folder notes are injected only by the reader after live source-version validation.
   const scope = projectFolders(project).length ? undefined : project.id;

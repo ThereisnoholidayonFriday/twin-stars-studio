@@ -103,6 +103,7 @@ it('rejects a concurrent duplicate and reports an interrupted request as uncerta
   await atomic(path.join(profile, 'call-ledger', 'bad.json'), { callId: 'bad' });
   expect(await ledger.list('r')).toMatchObject({ total: 1, issues: ['bad.json'] });
   expect(normalizedUsage({ input_tokens: -1, total_tokens: '99', output_tokens: 4, apiKey: 'secret' })).toEqual({ outputTokens: 4 });
+  expect(normalizedUsage({ prompt_tokens:100,completion_tokens:50,prompt_tokens_details:{cached_tokens:80},completion_tokens_details:{reasoning_tokens:30} })).toEqual({inputTokens:100,outputTokens:50,cachedInputTokens:80,reasoningTokens:30});
 });
 
 it('counts each truncated text segment separately and keeps unsupported usage unknown', async () => {

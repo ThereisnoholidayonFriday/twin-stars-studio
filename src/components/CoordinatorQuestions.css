@@ -16,3 +16,4 @@
 .project-revision-dialog [role=alert] { color: #bd3e3e; }
 .cq-sample-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .cq-sample-actions button { font-size: 12px; }
+.coordinator-question.coordinator-question-form { max-width: none; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; }

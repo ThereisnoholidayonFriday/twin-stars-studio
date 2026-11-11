@@ -405,7 +405,7 @@ export const OPERATIONS: OperationDefinition[] = [
   define({
     id: "migrate",
     label: "产品迁移",
-    description: "将自己的产品迁入目标画面，继承场景布局。",
+    description: "替换产品并匹配场景受光、投影与接触阴影，保留产品结构。",
     category: "edit",
     inputs: [{ ...product, multiple: true, maxItems: 8 }, { ...input("target", "迁移目标画面", "image", true, true), maxItems: 12 }, input("mask", "迁移选区", "mask", false)],
     output: "image",
@@ -415,7 +415,7 @@ export const OPERATIONS: OperationDefinition[] = [
         ["preserve", "保留产品原始姿态"],
         ["adapt", "适配目标姿态"],
       ]),
-      toggle("matchLight", "匹配目标光影", true),
+      toggle("matchLight", "按场景重建真实光影", true),
       protect,
     ],
     buttonLabel: "迁移产品",

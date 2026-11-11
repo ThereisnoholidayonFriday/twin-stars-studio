@@ -1,4 +1,4 @@
-import { it, expect, afterEach } from "vitest";
+import { it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -38,6 +38,32 @@ const input = {
   scope: { projectId: "p", channel: "canvas", sessionId: "canvas-1" },
   input: { model: { id: "model" }, action: "chat", payload: { messages: [] } },
 };
+it('polls large task metadata without repeatedly parsing source images and invalidates changed state', async () => {
+  const spy = vi.spyOn(fs, 'readFile');
+  try {
+    const { tasks, profile } = await fixture();
+    const task = await tasks.submit({ ...input, input: { ...input.input, originalPixels: 'x'.repeat(4 * 1024 * 1024) } });
+    await tasks.wait(task.id, 'p');
+    const file = path.join(profile, 'agent-tasks', task.id + '.json');
+    const stored = JSON.parse(await fs.readFile(file, 'utf8'));
+    spy.mockClear();
+    for (let i = 0; i < 30; i++) {
+      const [shown, list] = await Promise.all([tasks.get(task.id, 'p'), tasks.list('p')]);
+      expect(shown).not.toHaveProperty('input'); expect(shown).not.toHaveProperty('result');
+      expect(JSON.stringify(shown).length).toBeLessThan(3000);
+      expect(list.tasks[0].status).toBe('complete');
+      shown.status = 'client-only-mutation';
+    }
+    expect(spy.mock.calls.filter(([name]) => name === file)).toHaveLength(1);
+    await expect(tasks.get(task.id, 'different-project')).rejects.toThrow('不属于');
+    await atomic(file, { ...stored, status: 'paused' });
+    expect((await tasks.get(task.id, 'p')).status).toBe('paused');
+    expect((await tasks.list('p')).tasks[0].status).toBe('paused');
+    await fs.rm(file);
+    await expect(tasks.get(task.id, 'p')).rejects.toThrow('不存在');
+    expect((await tasks.list('p')).tasks).toEqual([]);
+  } finally { spy.mockRestore(); }
+});
 it("deduplicates concurrent submissions, persists result and rejects changed input or project scope", async () => {
   let calls = 0;
   const { tasks, profile } = await fixture(async () => {

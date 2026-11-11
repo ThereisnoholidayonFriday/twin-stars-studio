@@ -1,0 +1,149 @@
+/* Theme the contents of shared/portaled surfaces, not just their outer shell.
+   This opt-in layer covers both appearances without changing artwork or exports. */
+:root[data-browser-ui="ios"] :is(body, .studio-shell.apple-ui) {
+  :is(.ma-dialog.ma-reference-layout,.editor-shell,.canvas-mask-dialog,.asset-collection-dialog,.lf-preview,.project-memory-dialog) {
+    background: var(--ios-surface); color: var(--ios-text); border-color: var(--ios-line);
+    color-scheme: var(--ios-color-scheme); border-radius: 24px;
+  }
+  :is(.ma-dialog,.editor-shell,.canvas-mask-dialog,.asset-collection-dialog,.lf-preview,.project-memory-dialog,.settings-shell,.settings-modal,.resource-dialog) {
+    :is(input,textarea,select) { color-scheme: var(--ios-color-scheme); }
+    :is(button,summary,a,input,select,textarea,[tabindex]):focus-visible { outline: 2px solid var(--ios-accent); outline-offset: 3px; }
+    :is(input,textarea)::placeholder { color: var(--ios-muted); opacity: 1; }
+    input:is([type=checkbox],[type=range]) { accent-color: var(--ios-accent); }
+  }
+  :is(.ma-dialog,.asset-collection-dialog,.project-memory-dialog)::backdrop { background: #0008; backdrop-filter: blur(6px); }
+
+  /* Multi-angle: source, controls, segmented control, numeric values and sliders. */
+  .ma-source-panel { background: var(--ios-ground); }
+  .ma-source-heading button { min-height: 30px; border-radius: 12px; padding: 4px 8px; }
+  .ma-control-panel { background: var(--ios-surface); color: var(--ios-text); }
+  :is(.ma-source-heading,.ma-source-upload,.ma-preview-note,.ma-advanced,.ma-footer small) { color: var(--ios-muted); }
+  .ma-header button { color: var(--ios-muted); border-radius: 50%; width: 30px; height: 30px; }
+  .ma-header button:hover { color: var(--ios-text); background: var(--ios-inset); }
+  .ma-tabs { background: var(--ios-ground); }
+  .ma-tabs button { color: var(--ios-muted); }
+  .ma-tabs button.active { background: var(--ios-inset); border-color: var(--ios-line); color: var(--ios-text); }
+  .ma-orbit-pad { background: var(--ios-ground); }
+  .ma-orbit-sphere { stroke: var(--ios-muted); }
+  .ma-camera-marker { background: var(--ios-inset); color: var(--ios-text); border-color: var(--ios-line); }
+  .ma-subject-cube>div { background: color-mix(in srgb, var(--ios-surface) 45%, transparent); border-color: var(--ios-muted); color: var(--ios-text); }
+  .ma-simple-control { color: var(--ios-text); }
+  .ma-simple-control input[type=number] { color: var(--ios-text); border-radius: 6px; }
+  .ma-simple-control output { color: var(--ios-muted); }
+  .ma-simple-control .ma-range { border-radius: 3px; background: linear-gradient(to right,var(--ios-accent) 0 var(--range-fill),var(--ios-line) var(--range-fill) 100%); }
+  .ma-range::-webkit-slider-thumb { border-color: var(--ios-accent); background: var(--ios-text); }
+  .ma-range::-moz-range-thumb { border-color: var(--ios-accent); background: var(--ios-text); }
+  .ma-framing select { background: var(--ios-inset); color: var(--ios-text); border-color: var(--ios-line); border-radius: 8px; }
+  .ma-error { color: var(--ios-danger); }
+  .ma-footer button { border-radius: 18px; min-height: 36px; }
+  .ma-cancel { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; }
+  .ma-apply { background: var(--ios-accent); color: var(--ios-on-accent); border-color: transparent; }
+
+  /* Image editor chrome; the artboard and mask pixel data remain unchanged. */
+  .editor-shell { color: var(--ios-text); }
+  .editor-art-container { background: var(--ios-ground); }
+  .editor-tools button.active { background: var(--ios-soft); color: var(--ios-accent); box-shadow: none; }
+  .editor-tools button:hover { background: var(--ios-inset); }
+  .editor-tools>div { background: var(--ios-line); }
+  .editor-layer-item.selected { background: var(--ios-soft); border-color: transparent; }
+  .editor-layer-item:hover { background: var(--ios-inset); }
+  :is(.editor-save,.editor-primary):is(button,button:hover:not(:disabled)) { background: var(--ios-accent); color: var(--ios-on-accent); border-color: transparent; }
+  :is(.editor-properties input:not([type=color]):not([type=range]),.editor-properties textarea,.editor-properties select,.editor-export-format) { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 10px; }
+  .editor-job { background: var(--ios-soft); color: var(--ios-accent); }
+  .editor-job-error { background: var(--ios-danger-soft); color: var(--ios-danger); }
+  :is(.editor-primary,.editor-secondary,.editor-download,.editor-save,.editor-close-confirm button) { border-radius: 16px; }
+  .editor-close-confirm section { background: var(--ios-surface); color: var(--ios-text); border-radius: 22px; }
+  .canvas-mask-dialog p { color: var(--ios-muted); }
+  .canvas-mask-dialog button { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 16px; }
+  .canvas-mask-dialog button[aria-pressed=true] { background: var(--ios-soft); color: var(--ios-accent); }
+  .canvas-mask-dialog footer button:last-child { background: var(--ios-accent); color: var(--ios-on-accent); }
+  :is(.canvas-node-sidebar .cns-summary img,.canvas-node-sidebar .cns-image-row img) { background: var(--ios-inset); }
+  .canvas-node-sidebar :is(.cns-tabs button[aria-selected=true],.cns-segments button[aria-pressed=true],.cns-image-row button.is-current) { background: var(--ios-soft); color: var(--ios-accent); border-color: var(--ios-accent); }
+  .canvas-node-sidebar button.cns-primary { background: var(--ios-accent); color: var(--ios-on-accent); border-color: transparent; }
+  :is(.cf-output-panel,.cf-model-panel) button.active:hover { background: var(--ios-soft); color: var(--ios-accent); }
+  .cf-model-panel input { background: var(--ios-inset); color: var(--ios-text); border-color: var(--ios-line); border-radius: 10px; }
+  .cf-model-panel input::placeholder { color: var(--ios-muted); opacity: 1; }
+  kbd { background: var(--ios-inset); color: var(--ios-text); border-color: var(--ios-line); }
+  .canvas-bottom-bar button[aria-pressed=true] { background: var(--ios-soft); color: var(--ios-accent); }
+
+  /* Settings subpages use the same semantic palette, including expanded details. */
+  :is(.wx-settings,.tool-connection,.lf-library) { color: var(--ios-text); }
+  :is(.wx-intro h2,.wx-card h3,.wx-status strong,.tool-connection h3,.lf-file-name strong,.lf-path>span) { color: var(--ios-text); }
+  :is(.wx-intro p,.wx-note,.wx-status span,.wx-status small,.wx-card>header>span,.wx-guide li p,.wx-log time,.wx-log>div>span,.wx-command button,.lf-heading p,.lf-heading>span:last-child,.lf-path small,.lf-actions>span,.lf-directory,.lf-directory>span,.lf-file>svg,.lf-file-name span,.lf-storage-note,.lf-preview header p,.lf-preview-empty,.lf-preview-empty p) { color: var(--ios-muted); }
+  :is(.wx-intro a,.wx-guide li a,.wx-actions a) { color: var(--ios-accent); }
+  .wx-status { background: var(--ios-line); }
+  .wx-status>div { background: var(--ios-surface); color: var(--ios-text); }
+  .wx-status .wx-connected { color: var(--ios-success); }
+  :is(.wx-card,.lf-library,.lf-preview) { background: var(--ios-surface); border-color: var(--ios-line); }
+  :is(.wx-feedback,.wx-command,.wx-guide pre,.lf-feedback,.lf-heading-icon) { background: var(--ios-inset); color: var(--ios-text); border-color: var(--ios-line); }
+  :is(.wx-details,.wx-log>div,.lf-file,.lf-preview header,.lf-preview footer) { border-color: var(--ios-line); }
+  :is(.wx-details summary,.wx-guide>summary) { color: var(--ios-text); }
+  :is(.tool-connection,.tool-connection fieldset,.wx-actions a) { border-color: var(--ios-line); border-radius: 14px; }
+  :is(.tool-connection button,.lf-actions button,.lf-preview footer button) { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 18px; }
+  .lf-actions button:first-child { background: var(--ios-accent); color: var(--ios-on-accent); border-color: transparent; }
+  :is(.tool-connection input:not([type=checkbox]),.tool-connection textarea,.tool-connection select,.lf-library .lf-path input) { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 12px; }
+  :is(.lf-preview header button,.lf-file>button:not(.lf-file-name)) { color: var(--ios-muted); }
+  .lf-file>button:not(.lf-file-name):hover:not(:disabled) { background: var(--ios-inset); color: var(--ios-text); }
+  :is(.skill-heading small,.skill-entry small,.skill-samples small,.skill-direction dt) { color: var(--ios-muted); }
+  :is(.skill-confirm,.skill-hub pre,.skill-run pre,.skill-samples img) { background: var(--ios-inset); color: var(--ios-text); border-color: var(--ios-line); }
+  :is(.skill-badge,.skill-notice) { background: var(--ios-soft); color: var(--ios-accent); border-color: transparent; }
+  .skill-error { background: var(--ios-danger-soft); color: var(--ios-danger) !important; border-color: transparent; }
+  :is(.skill-entry,.skill-table th,.skill-table td) { border-color: var(--ios-line); }
+  :is(.coordinator-assignments label,.coordinator-resources) { background: var(--ios-inset); color: var(--ios-text); border-color: var(--ios-line); }
+  .coordinator-assignments select { background: var(--ios-surface); color: var(--ios-text); border-color: var(--ios-line); }
+  :is(.coordinator-assignments small,.coordinator-note,.coordinator-model-settings>summary) { color: var(--ios-muted); }
+  .settings-content .field { color: var(--ios-text); }
+  .runtime-diagnostics li:is([data-status=failed],[data-status=missing]) span { color: var(--ios-warning); }
+  .runtime-diagnostics li[data-status=passed] span { color: var(--ios-success); }
+  :is(.api-capabilities legend span,.api-capabilities p,.api-capability-checks p,.api-capability-status,.api-category button) { color: var(--ios-muted); }
+  .api-capabilities label:has(input:checked) { background: var(--ios-soft); color: var(--ios-accent); border-color: transparent; }
+  .api-capability-status[data-status=verified],.model-test-result { color: var(--ios-success); }
+  .api-capability-status[data-status=failed],.api-capability-checks [role=alert],.model-test-result.is-error { color: var(--ios-danger); }
+  :is(.api-category button[aria-pressed=true],.settings-modal:has(.api-setup) .settings-modal-footer) { background: var(--ios-surface); color: var(--ios-text); }
+
+  /* Shared resource, collection and memory dialogs can open from the canvas. */
+  :is(.resource-dialog header,.resource-reader-toolbar,.project-memory-dialog header,.project-memory-dialog details,.project-memory-footer,.project-memory-history-list article) { border-color: var(--ios-line); }
+  :is(.resource-dialog header p,.resource-actions span,.resource-footnote,.resource-folder small,.resource-folder p,.resource-results small,.resource-empty,.resource-sources,.resource-location,.project-memory-dialog p,.project-memory-dialog small,.project-memory-entry button,.asset-collection-dialog p,.asset-collection-dialog small) { color: var(--ios-muted); }
+  :is(.resource-reader-toolbar,.resource-folder) { background: var(--ios-surface); border-color: var(--ios-line); }
+  :is(.resource-sources button,.resource-image-grid img,.resource-image-grid span,.project-memory-empty,.asset-collection-preview img) { background: var(--ios-inset); color: var(--ios-muted); }
+  .resource-warning { color: var(--ios-warning) !important; }
+  .project-memory-dialog .project-memory-error { color: var(--ios-danger); }
+  :is(.project-memory-entry textarea,.project-memory-history-tools input,.asset-collection-dialog input,.asset-collection-dialog select) { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 12px; }
+  .asset-collection-dialog button { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 18px; }
+  :is(.asset-collection-dialog button[type=submit],.resource-dialog .resource-primary) { background: var(--ios-accent); color: var(--ios-on-accent); }
+
+  .browser-project-status { display: flex; align-items: center; gap: 6px; }
+  .browser-project-status>button { width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--ios-inset); color: var(--ios-text); }
+  .browser-project-status>button:hover { background: var(--ios-soft); color: var(--ios-accent); }
+  .canvas-workspace>.browser-project-rail { position: absolute; top: 80px; right: 16px; bottom: 16px; z-index: 45; margin: 0; border: 1px solid var(--ios-line); box-shadow: 0 16px 45px #0004; background: var(--ios-surface); }
+  .canvas-workspace .browser-rail-row { background: var(--ios-inset); }
+  :is(.project-member,.project-members-menu,.asset-folder-picker) { background: var(--ios-surface); color: var(--ios-text); border-color: var(--ios-line); }
+  .project-members-menu :is(header,label strong) { color: var(--ios-text); }
+  .project-members-menu :is(small,p) { color: var(--ios-muted); }
+  .project-members-menu label { border-color: var(--ios-line); }
+  .project-members button:hover { background: var(--ios-soft); color: var(--ios-accent); }
+  :is(.project-members-filter,.folder-picker-search,.folder-picker-list article,.asset-folder-picker footer) { border-color: var(--ios-line); }
+  .project-members-filter { background: var(--ios-inset); color: var(--ios-text); }
+  :is(.asset-folder-picker>p,.asset-folder-picker footer,.folder-picker-info small,.folder-picker-info span,.folder-picker-unlink) { color: var(--ios-muted); }
+  .folder-picker-preview { background: var(--ios-inset); }
+  .asset-folder-picker [role=alert] { color: var(--ios-danger); }
+  :is(.lifecycle-confirm,.material-dialog) { background: var(--ios-surface); color: var(--ios-text); border-color: var(--ios-line); border-radius: 24px; }
+  :is(.material-files,.material-dialog button) { border-color: var(--ios-line); }
+  :is(.material-files small,.model-call-details,.model-call-details small) { color: var(--ios-muted); }
+  :is(.model-call-details pre,.asset-export-status) { background: var(--ios-inset); color: var(--ios-text); border-color: var(--ios-line); }
+  :is(.model-call-details button,.asset-export-status button) { background: var(--ios-surface); color: var(--ios-accent); border-color: var(--ios-line); }
+  .asset-export-status li { border-color: var(--ios-line); }
+  :is(.material-dialog pre,.asset-export-status li[data-status=failed]) { color: var(--ios-danger); }
+  .quick-detail-modal {
+    :is(.qd-notice,.qd-source-status,.qd-reparse-undo,.qd-plan-source-note,.qd-output-note,.qd-target-preview,.detail-plan-row,.detail-upload) { background: var(--ios-inset); color: var(--ios-text); border-color: var(--ios-line); border-radius: 16px; }
+    :is(.qd-autosave,.qd-parse-note,.qd-source-status p,.qd-target-preview>small,.qd-auto-rule,.qd-manual-size>span,.detail-source,.detail-plan-toolbar,.detail-upload span,.detail-upload small,.eyebrow,.muted) { color: var(--ios-muted); }
+    :is(.qd-source-status strong,.qd-output-note strong,.qd-output-note span,.qd-manual-size label,.detail-upload b,.field,.detail-row-index) { color: var(--ios-text); }
+    :is(.qd-target-preview.is-conflict>small,.qd-row-error) { color: var(--ios-warning); }
+    .detail-title-input { color: var(--ios-text) !important; }
+    .detail-progress { border-color: var(--ios-line); }
+    .detail-progress>span { color: var(--ios-muted); }
+    .detail-progress b { background: var(--ios-inset); color: var(--ios-text); }
+    .detail-progress>.active,.detail-progress>.active b { background: var(--ios-soft); color: var(--ios-accent); border-radius: 12px; }
+    .detail-progress>i { background: var(--ios-line); }
+  }
+}

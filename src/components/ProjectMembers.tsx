@@ -73,7 +73,11 @@ export default function ProjectMembers({
     };
     const scrolled = (event: Event) => { if (!panel.contains(event.target as Node)) place(); };
     place();
-    const observer = new ResizeObserver(place);
+    // Positioning writes layout; defer observer-driven writes to the next frame.
+    let placementFrame = 0;
+    const observer = new ResizeObserver(() => {
+      if (!placementFrame) placementFrame = requestAnimationFrame(() => { placementFrame = 0; place(); });
+    });
     observer.observe(trigger);
     observer.observe(menuRef.current!.parentElement!);
     observer.observe(panel);
@@ -83,6 +87,7 @@ export default function ProjectMembers({
     window.visualViewport?.addEventListener('scroll', place);
     return () => {
       observer.disconnect();
+      cancelAnimationFrame(placementFrame);
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', scrolled, true);
       window.visualViewport?.removeEventListener('resize', place);

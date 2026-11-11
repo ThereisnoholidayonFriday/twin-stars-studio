@@ -1,4 +1,6 @@
 import { retainedCanvasUndo } from '../canvasUndo';
+import { browserRedesignEnabled } from '../browserAppearance';
+import BrowserProjectRail from './BrowserProjectRail';
 import ProjectMaterials from './ProjectMaterials';
 import { ResourceLibrary } from './ProjectResources';
 import { newCanvasMaterials } from '../projectMaterials';
@@ -52,6 +54,7 @@ import {
   Copy,
   FileText,
   FolderOpen,
+  Users,
   Focus,
   Group,
   ImagePlus,
@@ -473,6 +476,8 @@ const nodeTypes = {
 function CanvasWorkspace({
   project: savedProject,
   models,
+  availableModels = models,
+  onBrand,
   onChange,
   onEdit,
   onNotify,
@@ -516,6 +521,7 @@ function CanvasWorkspace({
   const fileInput = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [materialsOpen, setMaterialsOpen] = useState(false);
+  const [projectRailOpen, setProjectRailOpen] = useState(false);
   const [materialFoldersOpen, setMaterialFoldersOpen] = useState(false);
   const selectionBeforeClickRef = useRef<{
     nodeId: string;
@@ -552,6 +558,7 @@ function CanvasWorkspace({
   const [assistantOpen, setAssistantOpen] = useState(true);
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [nodeSidebarOpen, setNodeSidebarOpen] = useState(false);
+  useEffect(() => { if (nodeSidebarOpen || inspectorOpen || assistantOpen) setProjectRailOpen(false); }, [nodeSidebarOpen, inspectorOpen, assistantOpen]);
   const [zoom, setZoom] = useState(() =>
     Math.round((project.viewport?.zoom || 1) * 100),
   );
@@ -3387,6 +3394,15 @@ function CanvasWorkspace({
         }
       }}
     >
+      {browserRedesignEnabled && projectRailOpen && <BrowserProjectRail
+        mode="canvas" project={project} models={availableModels}
+        references={project.assets.filter(asset => isActiveItem(asset) && project.nodes.some(node => node.data.kind === 'image' && (node.data.assetId === asset.id || node.data.url === asset.url)))}
+        busy={runBusy || assistantBusy || pendingImports > 0} onChange={patchMaterials}
+        onModels={onSettings} onMaterials={() => setMaterialsOpen(true)}
+        onFolders={() => setMaterialFoldersOpen(true)} onUpload={() => setMaterialsOpen(true)}
+        onPreview={onEdit} onBrand={onBrand} onClose={() => setProjectRailOpen(false)}
+        onOptions={() => { setProjectRailOpen(false); setInspectorOpen(true); setAssistantOpen(false); setNodeSidebarOpen(false); }}
+      />}
       {visible && materialsOpen && <ProjectMaterials
         project={project} getProject={() => projectRef.current} onChange={patchMaterials}
         onClose={() => setMaterialsOpen(false)} onReference={addProjectMaterials}
@@ -3411,8 +3427,11 @@ function CanvasWorkspace({
       <div className="canvas-header">
         <div>
           <button aria-label="选取项目素材" title="选取项目图片和文档，添加到当前画布" onClick={() => setMaterialsOpen(true)}>
-            <FolderOpen size={15} />项目素材
+            <FolderOpen size={15} />{!browserRedesignEnabled && '项目素材'}
           </button>
+          {browserRedesignEnabled && <button aria-label="项目资料与成员" title="项目资料与模型成员" aria-expanded={projectRailOpen} onClick={() => {
+            setProjectRailOpen(open => !open); setInspectorOpen(false); setAssistantOpen(false); setNodeSidebarOpen(false);
+          }}><Users size={17}/></button>}
           <button
             aria-label="查找节点"
             title="查找节点 Ctrl+F"
@@ -3425,6 +3444,7 @@ function CanvasWorkspace({
             aria-label="切换参数面板"
             onClick={() => {
               setInspectorOpen((v) => !v);
+              setProjectRailOpen(false);
               setAssistantOpen(false);
               setNodeSidebarOpen(false);
             }}
@@ -3436,6 +3456,7 @@ function CanvasWorkspace({
             aria-expanded={assistantOpen}
             onClick={() => {
               setAssistantOpen((v) => !v);
+              setProjectRailOpen(false);
               setInspectorOpen(false);
               setNodeSidebarOpen(false);
             }}
