@@ -12,7 +12,7 @@ export default function RunConversationContent({ project, models, run, busy, err
   project: Project; models: ModelConfig[]; run: any; busy: boolean; error: string;
   pendingAction: string; onRun: (run: any) => void; perform: (action: string, payload?: any) => Promise<boolean>;
 }) {
-  if (!run) return <p role="status">正在恢复项目记录…</p>;
+  if (!run) return <p role={error ? 'alert' : 'status'}>{error || '正在恢复项目记录…'}</p>;
   const blocked = busy || run.storage?.state === 'failed' || run.failure?.kind === 'model_unknown';
   const view = runConversationView(run, pendingAction);
   const leader = run.coordinator?.roles?.find((role: any) => role.key === 'analysisModelId')?.name
@@ -27,7 +27,7 @@ export default function RunConversationContent({ project, models, run, busy, err
     <RunRecovery key={`${run.id}:${run.failure?.kind}:${run.failure?.requestId}`} run={run} busy={busy} perform={perform} compact/>
     {['blocked', 'paused'].includes(run.status) && <button className="button secondary" disabled={busy || run.workerActive || run.storage?.state === 'failed' || run.failure?.kind === 'model_unknown' && !run.inFlight} onClick={() => void perform('runs.resume')}>{run.inFlight ? '查询原请求并恢复' : run.failure?.kind === 'parse' ? '补读未完成资料' : '继续执行'}</button>}
     {run.waiting?.kind === 'stage' && <WorkflowSteps run={run} busy={blocked} perform={perform} compact/>}
-    <CoordinatorQuestions project={project} models={models} run={run} onRun={onRun} layout="form" disabled={blocked}/>
+    <CoordinatorQuestions project={project} models={models} run={run} onRun={onRun} layout="form" disabled={blocked || run.workerActive}/>
     {!['outline','direction'].includes(run.waiting?.kind) && <RunDeliverables run={run} busy={blocked} compact onPartial={() => void perform('runs.control', { action: 'export-partial' })} onProbe={asset => void perform('runs.control', { action: 'authorize-probe', value: { assetId: asset.assetId, version: asset.probeVersion } })}/>}
     {run.waiting?.kind === 'source' && <SourceConfirmation run={run} disabled={blocked} perform={perform}/>}
     <BudgetConfirmation key={run.budgetVersion} run={run} disabled={blocked || run.workerActive} perform={perform}/>

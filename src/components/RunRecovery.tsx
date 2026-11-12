@@ -11,7 +11,7 @@ export default function RunRecovery({ run, busy, perform, compact = false }: { r
   const message = compact && failure?.kind === 'parse' && unread.length
     ? `${unread.length} 个文件未读完，已保留完成的内容。请检查文件后补读。`
     : failure?.message || '最近一次写入尚未提交。当前显示最后确认保存的进度。';
-  if (compact && !storage && failure?.kind === 'parse') return <section className="coordinator-recovery coordinator-recovery-compact" aria-label="问题与处理方案"><p role="alert">{message}</p><small>{[...new Set(unread.map(row => row.file))].slice(0, 3).join('、')}{unread.length > 3 ? ' 等' : ''}</small></section>;
+  if (compact && !storage && failure?.kind === 'parse') return <section className="coordinator-recovery coordinator-recovery-compact" aria-label="问题与处理方案"><p role="alert">{message}</p><small>{[...new Set(unread.map(row => row.file))].slice(0, 3).join('、')}{unread.length > 3 ? ' 等' : ''}</small>{unread.some(row => row.warnings.some(warning => warning.startsWith('附件为空'))) && <p>请在项目素材中移除空附件或上传有效文件，然后发送“更新资料”。</p>}</section>;
   return <section className={'coordinator-recovery' + (compact ? ' coordinator-recovery-compact' : '')} aria-label="问题与处理方案">
     <h3>{storage ? labels.storage : labels[failure.kind] || '流程需要处理'}</h3>
     <p role="alert">{compact ? message.slice(0, 240) + (message.length > 240 ? '…（完整原因见项目设置的执行记录）' : '') : message}</p>

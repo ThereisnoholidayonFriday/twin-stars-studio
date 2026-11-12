@@ -16,6 +16,7 @@ export function wantsProjectWorkflow(project: Project, text: string, options: { 
   if (/(?:不要|不用|无需|别|先不|禁止).{0,8}(?:主导|接手|执行|开始|启动|完整流程|生成|制作|生图|出图)|(?:只|仅)(?:需|要|想)?(?:聊天|问答|解释|讨论|分析|总结|写|给|提供|策划|方案|提示词)|(?:提示词|prompt).{0,10}(?:怎么|如何)|(?:怎么|如何).{0,20}(?:主导|流程)|[？?]$/i.test(request)) return false;
   if (/^(?:请|帮我)?(?:解释|讨论|分析|总结|翻译|比较|对比|介绍|怎么|如何|为什么|能否)/.test(request) && !/(?:然后|接着|再|并).{0,10}(?:开始|执行|制作)/.test(request)) return false;
   // A named workflow is an explicit request even before any material is uploaded.
+  if (/^(?:请|帮我)?(?:按|根据|结合|读取|读完|分析)[^。！？?\r\n]{0,120}(?:开始|启动|进入|执行|运行)(?:项目的?|一遍|一套)?(?:完整|整套|全套|Max|Twin\s*Stars)流程/i.test(request)) return true;
   if (/^(?:请|帮我)?(?:开始|启动|进入|运行|按|走)(?:这个|项目的|项目|一遍|一套)?(?:完整|整套|全套|整个|Max|Twin\s*Stars).{0,8}(?:流程|制作)|^(?:请)?(?:开始|启动)(?:项目|制作流程)[。！!]?$/i.test(request)) return true;
   const hasSources = !!(projectFolders(project).length || project.documents?.length || project.assets.some(a => !a.deletedAt && !a.archivedAt) || project.requirements.length);
   const delegated = /^(?:请|帮我)?(?:(?:这次|这个项目|整套|整个项目)[，,：:]?)?(?:你|由你|交给你)(?:来|全程|负责|全权)?(?:主导|接手|统筹|安排)(?:[，,。！!\s]|$)|^(?:请|帮我)?按(?:项目|现有|这些|当前|以上|这个)?资料(?:开始|进行|完成)(?:制作|完整流程)/.test(request);

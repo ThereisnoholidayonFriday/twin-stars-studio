@@ -40,7 +40,7 @@ export async function executeProjectCommand(
   const run = await studioCall("runs.get", { id: project.skillRunId });
   if (command === "status") return run.label || "正在读取当前任务状态";
   if (command === "pause" || command === "resume") {
-    if (command === "resume" && run.waiting)
+    if (command === "resume" && run.waiting && run.status === "waiting")
       return "当前需要完成对话中的确认卡，确认后项目会自动继续。";
     const next = await studioCall(
       command === "pause" ? "runs.pause" : "runs.resume",

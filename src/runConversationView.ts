@@ -5,6 +5,12 @@ export function runConversationView(run: any, pendingAction = '') {
   const stage = run.stages?.find((step: any) => ['active', 'waiting', 'blocked'].includes(step.status));
   const titles: Record<string, string> = { options: '确认制作选项', intake: '需要补充资料', outline: '确认视觉方案', direction: '选择样图方向', source: '确认源文件范围', stage: '确认本步结果' };
   let title = titles[run.waiting?.kind] || stage?.title || run.label || '准备项目';
+  if (run.status === 'running' && !run.waiting && stage?.key === 'intake') {
+    const activity = run.activity?.label || run.label || '';
+    if (/汇总已完成/.test(activity)) title = '整理资料结论与制作选项';
+    else if (/扫描并解析/.test(activity)) title = '解析项目资料';
+    else title = '读取与分析资料';
+  }
   if (pendingAction === 'runs.pause' || run.status === 'paused' && run.workerActive) title = '正在暂停';
   else if (pendingAction === 'runs.resume') title = '正在恢复进度';
   else if (run.storage?.state === 'failed') title = '保存待恢复';

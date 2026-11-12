@@ -326,7 +326,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
         }
         if (brandResourceIds.has(document.id) && !hasVisual && !parsed.content?.trim()) notes.push({ source: document.name, original, note: '品牌原始资源已保存，内容未解析。不能仅凭文件名推断字体或标志内容；视觉规则以用户确认的品牌规范为准。' });
       }
-      if (!document.content) { if (!hasVisual && !(brandResourceIds.has(document.id) && document.sourceData)) { row.readError = true; row.warnings.push('附件原文件不可读取，请检查原文件或关联路径'); } }
+      if (!document.content) { if (!hasVisual && !(brandResourceIds.has(document.id) && document.sourceData)) { row.readError = true; row.warnings.push(document.size === 0 && !document.sourceData ? '附件为空：请在项目素材中移除空附件或重新上传有效文件；文件夹请使用关联文件夹。' : '附件原文件不可读取，请检查原文件或关联路径'); } }
       for (let offset = 0; offset < (document.content || '').length; offset += 12000) {
         const fragment = { kind: 'text', materialRole: document.materialRole || 'unspecified', source: `${document.name} 字符 ${offset}`, locator: `${document.name} 字符 ${offset}`, sourceId: `${document.id || document.name}:${offset}`, relativePath: document.name, fileSha256: original?.sha256 || hash(document.content), version: original?.sha256 || hash(document.content), sourceStart: offset, sourceEnd: Math.min(document.content.length, offset + 12000), locations: sourceLocations.filter(location => location.offset < offset + 12000 && location.end > offset), text: document.content.slice(offset, offset + 12000) };
         sourceTexts.push(fragment); row.total++;
@@ -1055,7 +1055,7 @@ ${correction}`;
         check(job);
       }
       catch (e) { job.status = flags.get(runId) === 'cancelled' ? 'cancelled' : e.message === 'STUDIO_PAUSED' || flags.get(runId) ? 'paused' : 'blocked'; job.label = job.status === 'cancelled' ? '已取消后续执行，结果和预算保留' : job.status === 'paused' ? '已暂停，进度已保存' : '需要处理具体问题'; job.error = job.status === 'blocked' ? e.message : ''; job.failure = job.status === 'blocked' ? runFailure(e) : null; if (e.category === 'storage') failures.set(runId, runFailure(e)); await save(job); }
-    })).catch(error => { const failure = runFailure(error); failures.set(runId, failure); notify({ service: 'runs', id: runId, error: failure.message, failure }); throw error; }).finally(() => running.delete(runId));
+    })).catch(error => { const failure = runFailure(error); failures.set(runId, failure); notify({ service: 'runs', id: runId, error: failure.message, failure }); throw error; }).finally(() => { running.delete(runId); notify({ service: 'runs', id: runId }); });
     // The execution is background work; consumers may also await whenIdle.
     task.catch(() => {}); running.set(runId, task);
     await queued;
@@ -1268,7 +1268,20 @@ ${correction}`;
     } else throw new Error('该确认需要对应的源文件交付操作');
     job.waiting = null; await save(job); await launch(runId); return get(runId);
   }
-  async function resume(runId) { const job = await readJob(runId); if (!job) throw new Error('运行不存在'); if (job.waiting) return get(runId); if (!['complete', 'cancelled', 'delivered_unreviewed'].includes(job.status)) await launch(runId); return get(runId); }
+  async function resume(runId) {
+    const job = await readJob(runId); if (!job) throw new Error('运行不存在');
+    if (job.waiting) {
+      // Pausing retains the question. Restore its visibility, never its approval.
+      if (!running.has(runId) && ['paused', 'blocked'].includes(job.status)) {
+        await assertMutationReady(job);
+        flags.delete(runId); job.error = ''; job.failure = null;
+        await mark(job, '请完成当前确认，确认后自动继续', job.waiting);
+      }
+      return get(runId);
+    }
+    if (!['complete', 'cancelled', 'delivered_unreviewed'].includes(job.status)) await launch(runId);
+    return get(runId);
+  }
   async function pause(runId, cancelled = false) {
     id(runId); flags.set(runId, cancelled || flags.get(runId) === 'cancelled' ? 'cancelled' : 'paused');
     await serial('job:' + runId, async () => {
@@ -1452,6 +1465,14 @@ ${correction}`;
     job.pendingInputRefresh = true; job.refreshBaseline = baseline; job.evidence = null; job.waiting = null;
     await save(job);
     await intake(job);
+    if (!job.optionsSource) {
+      // Initial intake recovery must reach the same decision gate as a new run.
+      // Do not spend on product-control authoring before the first options choice.
+      job.requirementsRefresh = true; job.outlineDraft = null; job.outlineSource = null; job.compiled = false;
+      job.pendingInputRefresh = false; delete job.refreshBaseline;
+      job.waiting = null; job.error = ''; await save(job);
+      return;
+    }
     // Re-author with old IDs as constraints; the canonical binder calculates actual affected assets.
     await author(job, ['product_master', 'requirements', 'copy_master'], '根据更新后的实际资料修订控制。保留没有变化的记录与 ID，不得重命名已有需求或逻辑资产来清零次数；未变记录必须逐字沿用。当前控制是上一版本，仅用新证据更新真实差异。');
     const current = await controller.snapshot(runId);

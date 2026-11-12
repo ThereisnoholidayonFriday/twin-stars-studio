@@ -4,6 +4,7 @@ import {
   isReadableText,
   normalizeRelativePath,
   localFileLimit,
+  importLocalDocuments,
   type LocalDirectoryHandle,
 } from "./localLibrary";
 const file = (name: string, content = "test") => ({
@@ -24,6 +25,12 @@ const folder = (name: string, entries: unknown[]): LocalDirectoryHandle => ({
   },
 });
 describe("local directory intake", () => {
+  it('rejects empty uploads before creating unreadable project attachments', async () => {
+    const result = await importLocalDocuments([new File([], '00_原生PNG'), new File([], '空图需.xlsx')]);
+    expect(result.files).toEqual([]); expect(result.documents).toEqual([]);
+    expect(result.warnings).toHaveLength(2);
+    expect(result.warnings[0]).toContain('关联文件夹');
+  });
   it('allows image-heavy Office files while retaining limits for other formats', async () => {
     const entry = (name: string, size: number) => ({ kind: 'file', name, getFile: async () => ({ name, size }) });
     const result = await collectDirectoryFiles(folder('资料', [entry('图需.xlsx', 87 * 1024 * 1024), entry('培训.pptx', 60 * 1024 * 1024), entry('过大.xlsx', localFileLimit('过大.xlsx') + 1), entry('普通.txt', 51 * 1024 * 1024)]));

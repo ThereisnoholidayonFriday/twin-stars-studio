@@ -10,7 +10,7 @@ const stages = [
 ];
 function workflowStages(job, snapshot) {
   const done = { ...Object.fromEntries(Object.keys(job.milestones || {}).map(k => [k, true])), outline: !!job.outlineSource, samples: !!snapshot.state.approvals?.production?.valid, delivery: job.status === 'complete' };
-  const waiting = job.waiting?.stage || ({ options: 'intake', outline: 'outline', direction: 'samples', source: 'delivery' }[job.waiting?.kind]);
+  const waiting = job.waiting?.stage || ({ intake: 'intake', options: 'intake', outline: 'outline', direction: 'samples', source: 'delivery' }[job.waiting?.kind]);
   const current = waiting || stages.find(([key]) => !done[key])?.[0] || 'delivery';
   return stages.map(([key, title, next]) => ({ key, title, next, status: key === current && job.status !== 'complete' ? job.status === 'blocked' ? 'blocked' : job.status === 'waiting' ? 'waiting' : 'active' : done[key] ? 'complete' : 'pending', completedAt: job.milestones?.[key]?.completedAt }));
 }

@@ -34,3 +34,7 @@ it('keeps required choices visible even when automatic progress is enabled',()=>
   const state=workflowStages({status:'waiting',milestones:{intake:{completedAt:'now'}},waiting:{kind:'options'}},{state:{}});
   expect(state[0].status).toBe('waiting');expect(state[1].status).toBe('pending');
 });
+it('keeps missing-material questions at intake even after the reading milestone', () => {
+  const state = workflowStages({ status: 'waiting', milestones: { intake: { completedAt: 'now' } }, waiting: { kind: 'intake' } }, { state: {} });
+  expect(state[0].status).toBe('waiting'); expect(state[1].status).toBe('pending');
+});

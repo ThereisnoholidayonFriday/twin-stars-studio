@@ -153,6 +153,10 @@ export async function importLocalDocuments(
       "file" in input
         ? input
         : { file: input, relativePath: input.webkitRelativePath };
+    if (file.size === 0) {
+      warnings.push(`${file.name} 未导入：文件为空，无法作为制作资料；如需读取文件夹，请使用“关联文件夹”。`);
+      continue;
+    }
     if (bytes + file.size > LOCAL_BATCH_LIMIT) {
       warnings.push(`${file.name} 未导入：本次资料超过 ${LOCAL_BATCH_LIMIT / 1024 / 1024} MB。`);
       continue;
