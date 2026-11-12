@@ -125,7 +125,7 @@ it('resumes only unfinished text subparts after restart and retains completed fr
   expect(resumedProgress.filter(row => ['00-product.png', '01-summary.txt'].includes(row.file)).every(row => row.cached)).toBe(true);
   const finalNotes = await read(path.join(h.root('r'), 'inputs/reading-notes.json'));
   expect(finalNotes.notes.filter(row => row.source?.includes('00-product.png'))).toHaveLength(1);
-});
+}, 30000); // Real image decoding, durable checkpoints and two Windows folder-reader sessions.
 
 it('reuses an existing complete checkpoint from the original unsplit prompt', async () => {
   const h = await fixture(), session = await h.openSession();

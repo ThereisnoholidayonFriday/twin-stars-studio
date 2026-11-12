@@ -28,7 +28,7 @@ it('discovers real HTTP MCP tools, scopes reads, and requires explicit execution
   await expect(f.call('studio_task_resume')).rejects.toThrow('发现清单');
   await expect(f.service.execute({ connector: { ...f.connector, endpoint: f.connection.url + '/' }, confirmed: true, arguments: {} })).rejects.toThrow('配置已改变');
   expect(f.runner.pause).not.toHaveBeenCalled();
-});
+}, 30000); // Cold MCP SDK imports and real loopback HTTP handshake on Windows.
 it('deduplicates write receipts, prevents reuse for another operation and permits only paused resume', async () => {
   const f = await fixture(true); await f.service.connect({ connector: f.connector, token: f.connection.token });
   expect((await f.call('studio_task_resume', { requestId: 'resume-early' })).isError).toBe(true);

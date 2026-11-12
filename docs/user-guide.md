@@ -2,7 +2,7 @@
 
 适用：Windows x64 桌面版，按 2026-11-11 集成版本整理。界面入口以实际安装版本为准。软件简介见 [首页](../README.md)，安装包见 [最新版本](https://github.com/ThereisnoholidayonFriday/twin-stars-studio-releases/releases/latest)。
 
-本页对应 0.1.64，包括统一项目流程、资料分类与复用、多方向确认、项目资料包、后台 PSD 编码、工具连接器和小型联网安装器。版本信息见[更新说明](release-notes.md)。
+本页对应 0.1.65，包括统一项目流程、资料分类与复用、多方向确认、项目资料包、后台 PSD 编码、工具连接器和小型联网安装器。版本信息见[更新说明](release-notes.md)。
 
 ## 安装与准备
 

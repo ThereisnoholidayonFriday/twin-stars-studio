@@ -10,8 +10,17 @@ import { fixture, promptFixture, template } from './maxFixture.mjs';
 import { createDeliveryPackage } from '../desktop/delivery-package.cjs';
 import { createAgentLearning } from '../desktop/agent-learning.cjs';
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-runner-'));
-const testProfiles = [profile], learningStores = [];
-afterAll(async () => { for (const store of learningStores) store.close(); for (const folder of testProfiles) { if (path.dirname(folder) !== path.resolve(os.tmpdir()) || !path.basename(folder).startsWith('studio-runner-')) throw new Error('Unexpected cleanup path'); await fs.rm(folder, { recursive: true, force: true }); } });
+const testProfiles = [profile], learningStores = [], runners = [], releaseGates = [];
+afterAll(async () => {
+  // Release synthetic transport gates before draining workers, including on assertion failure.
+  for (const release of releaseGates) release();
+  for (const runner of runners) await runner.shutdown();
+  for (const store of learningStores) store.close();
+  for (const folder of testProfiles) {
+    if (path.dirname(folder) !== path.resolve(os.tmpdir()) || !path.basename(folder).startsWith('studio-runner-')) throw new Error('Unexpected cleanup path');
+    await fs.rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}, 30000);
 it.each(['unparsed', 'scan-failure'])('keeps intake blocked before summary when materials have %s gaps', async kind => {
   const controller = createMaxController(profile), runId = 'intake-gap-' + kind;
   let modelCalls = 0;
@@ -19,6 +28,7 @@ it.each(['unparsed', 'scan-failure'])('keeps intake blocked before summary when 
     analyze: async () => ({ notes: [], coverage: kind === 'unparsed' ? [{ file: '图需.xlsx', total: 0, analyzed: 0, readError: true, warnings: ['读取失败'] }] : [], warnings: kind === 'scan-failure' ? ['图需.xlsx：ENOENT'] : [] }),
     status: async () => ({ files: [] }),
   } });
+  runners.push(runner);
   await runner.start({ coordinator: true, project: { id: runId, skillRunId: runId, assets: [], linkedFolders: [{ id: 'source', name: '产品资料' }] }, models: [], settings: {}, prompt: '读取项目资料' });
   await runner.whenIdle(runId);
   const state = await runner.get(runId);
@@ -51,6 +61,7 @@ it.each([false, true])('automatically advances the real control plane only after
   let releaseReading, readingStarted, firstReading = true;
   const readingGate = new Promise(resolve => { releaseReading = resolve; });
   const readingRequest = new Promise(resolve => { readingStarted = resolve; });
+  releaseGates.push(releaseParallel, releaseImage, releaseReading);
   const models = {
     summarize: async (_m, notes) => JSON.stringify(notes),
     call: async (_m, action, payload) => { if (action === 'image') { generated++; if (generated === (enabled ? 7 : 5)) { expect(payload.images).toHaveLength(2); expect(payload.prompt).toContain('第一张是当前完整画布'); } if (generated === 1) { firstImageStarted(); await firstGate; } if (generated === 4) throw Object.assign(new Error('Synthetic connection lost after submission'), { taskId: 'paid-task-4' }); if (enabled && [5, 6].includes(generated)) { const ordinal = generated; if (generated === 6) { const job = JSON.parse(await fs.readFile(path.join(controller.root(runId), 'studio-job.json'), 'utf8')); parallelFlights = Object.keys(job.inFlights).length; releaseParallel(); } await parallelGate; if (ordinal === 5) throw Object.assign(new Error('Synthetic parallel reply lost'), { taskId: 'paid-task-5' }); } return { ok: true, images: [generatedImage] }; } return { ok: true }; },
@@ -105,6 +116,7 @@ it.each([false, true])('automatically advances the real control plane only after
     if (input.tool === 'view_webpage') webViews++;
     return { url: input.url, title: 'Synthetic source', text: 'Synthetic fixture source', image, nextOffset: null, fetchedAt: new Date().toISOString() };
   } } });
+  runners.push(runner);
   const model = { id: 'fixture', modelId: 'fixture', baseUrl: 'https://example.com', protocol: 'openai', concurrency: enabled ? 2 : 1, capabilities: ['chat', 'vision', 'image', 'edit'] };
   const input = { coordinator: true, project: { id: 'test-project', category: 'quick', skillBinding: { id: 'custom-copy-skill', version: 'custom-v1' }, skillRunId: runId, assets: [{ name: 'Product', url: image, origin: 'import' }] }, prompt: '制作两张测试图', models: [model, { ...model, id: 'reviewer' }], settings: { analysisModelId: model.id, visionModelId: model.id, imageModelId: model.id, reviewModelId: 'reviewer' } };
   const results = await Promise.all([runner.start(input), runner.start(input)]);
@@ -234,4 +246,4 @@ it.each([false, true])('automatically advances the real control plane only after
     expect(learning.history({ project: input.project }).filter(row => row.kind === 'check').length).toBeGreaterThan(5);
     expect(saved.learningReviewPending).toBe(false);
   }
-}, 60000);
+}, 180000); // Full real-Python lifecycle, including cold Windows CI filesystem work; all assertions remain required.
