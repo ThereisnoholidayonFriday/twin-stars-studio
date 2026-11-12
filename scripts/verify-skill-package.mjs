@@ -24,6 +24,7 @@ await verifyTree('dist');
 // Verify the new shared capability module as well as all packaged adapters.
 const serverFiles = asar.listPackage(archive).map(file => file.replace(/\\/g, '/').replace(/^\//, '')).filter(file => /^server\/.*\.mjs$/.test(file));
 assert(serverFiles.includes('server/modelCapabilities.mjs'), 'Missing packaged model capabilities');
+assert(serverFiles.includes('server/materialRole.mjs'), 'Missing packaged material classification shared by desktop intake');
 const archiveFiles = asar.listPackage(archive).map(file => file.replace(/\\/g, '/'));
 assert(!archiveFiles.some(file => /\/onnxruntime-node\/bin\/napi-v6\/(linux|darwin|win32\/arm64)\//.test(file)), 'Non-Windows-x64 ONNX binaries inflate the installer');
 assert(archiveFiles.some(file => /\/onnxruntime-node\/bin\/napi-v6\/win32\/x64\/onnxruntime\.dll$/.test(file)), 'Windows x64 ONNX runtime missing');

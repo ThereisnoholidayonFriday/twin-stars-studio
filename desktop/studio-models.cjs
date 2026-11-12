@@ -125,7 +125,7 @@ function createStudioModels(credentials, injected, ledger, beforeImage) {
           } catch (error) {
             signal?.throwIfAborted();
             if (error.outputTruncated) {
-              if (!error.partialText?.trim()) throw Object.assign(new Error('模型在输出正文前已耗尽单次额度，无法续写。已保留完成的资料；请增大该模型输出上限或调整其推理设置，再继续已保存进度。'), { code: 'TEXT_NO_BODY', outputTruncated: true });
+              if (!error.partialText?.trim()) throw Object.assign(new Error('模型服务达到单次输出长度上限，但尚未返回正文，无法续写。已保留完成的资料；请检查模型的输出或推理设置。采用服务默认上限时仍受服务端限制，这不是项目费用额度耗尽。'), { code: 'TEXT_NO_BODY', outputTruncated: true });
               partial += error.partialText; parts++;
               await onProgress?.({ stage: 'continuing', partialText: partial, parts });
               break;

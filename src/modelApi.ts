@@ -163,7 +163,7 @@ export function clearModelKey(id: string) {
 export function modelFingerprint(model: ModelConfig, token: string) {
   return JSON.stringify([
     modelCapabilityIdentity(model),
-    model.maxOutputTokens ?? 8192,
+    model.maxOutputTokens || "provider-default",
     token.trim(),
     modelCapabilities(model),
   ]);

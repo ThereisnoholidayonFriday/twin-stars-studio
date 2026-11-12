@@ -38,11 +38,11 @@ describe("model transport contracts", () => {
     expect(() => buildModelRequest({ ...request, config: { ...request.config, protocol: "gemini" } })).toThrow("尚未接入原生蒙版");
     expect(() => buildModelRequest({ ...request, config: { ...request.config, imageAdapter: "evolink-gpt" } })).toThrow("尚未接入原生蒙版");
   });
-  it("uses a larger default answer budget and preserves partial text without marking it complete", async () => {
+  it("uses the provider answer budget and preserves partial text without marking it complete", async () => {
     const request = buildModelRequest(
       input({ action: "chat", messages: [{ role: "user", content: "hello" }] }),
     );
-    expect(JSON.parse(request.options.body).max_tokens).toBe(8192);
+    expect(JSON.parse(request.options.body)).not.toHaveProperty('max_tokens');
     const result = await forwardModel(input(), async () =>
       json({
         choices: [
@@ -55,6 +55,27 @@ describe("model transport contracts", () => {
     expect(result.partialText).toBe("Partial answer");
     expect(result.text).toBeUndefined();
     expect(result.error).toContain("长度上限");
+  });
+  it.each(['openai', 'responses', 'gemini'])('omits optional %s output limits for automatic mode', protocol => {
+    for (const maxOutputTokens of [undefined, null, 0]) {
+      const request = buildModelRequest(input({ action: 'chat', config: { ...input().config, protocol, maxOutputTokens }, messages: [{ role: 'user', content: 'hello' }] }));
+      const body = JSON.parse(request.options.body);
+      expect(body).not.toHaveProperty('max_tokens');
+      expect(body).not.toHaveProperty('max_completion_tokens');
+      expect(body).not.toHaveProperty('max_output_tokens');
+      expect(body.generationConfig || {}).not.toHaveProperty('maxOutputTokens');
+    }
+  });
+  it('preserves explicit large limits, including the native MiMo completion parameter', () => {
+    for (const [protocol, modelId, field] of [['openai','mimo-v2.6-pro','max_completion_tokens'], ['openai','gpt-5','max_completion_tokens'], ['openai','custom','max_tokens'], ['responses','custom','max_output_tokens'], ['anthropic','custom','max_tokens'], ['gemini','custom','maxOutputTokens']]) {
+      const body = JSON.parse(buildModelRequest(input({ config: { ...input().config, protocol, modelId, maxOutputTokens: 131072 } })).options.body);
+      expect((protocol === 'gemini' ? body.generationConfig : body)[field]).toBe(131072);
+    }
+    const body = JSON.parse(buildModelRequest(input({ config: { ...input().config, protocol: 'anthropic' } })).options.body);
+    expect(body.max_tokens).toBe(8192); // Required by this protocol, not an optional unlimited field.
+    for (const maxOutputTokens of [-1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => buildModelRequest(input({ config: { ...input().config, maxOutputTokens } }))).toThrow('整数');
+    }
   });
   it.each([
     "https://example.com",

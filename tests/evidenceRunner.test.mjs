@@ -12,13 +12,18 @@ afterEach(async () => {
   for (const directory of directories.splice(0)) await fs.rm(directory, { recursive: true, force: true });
 });
 
-it('authors from all saved original packets, repairs a bad quote, and resumes completed control packets without replay', async () => {
+it.each(['transport', 'syntax', 'semantics', 'binding'])('authors all original packets and resumes a %s failure without replaying accepted packets', async failure => {
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-evidence-runner-'));
   directories.push(profile);
   const controller = createMaxController(profile), runId = 'evidence-runner';
   const { choices, png } = await fixture(controller, runId);
   const original = Array.from({ length: 250 }, (_, i) => `原文 ${i}：固定尺寸128×128，保留蓝色产品形状；这句必须保留为准确文案 COPY-${i}。`).join('\n') + '\n最终文案 ORIGINAL-TAIL-DO-NOT-LOSE';
   const packetCalls = new Map(); let outage = true, repaired = false;
+  const command = controller.command.bind(controller);
+  controller.command = async (id, action, value, ...rest) => {
+    if (failure === 'binding' && outage && action === 'bind-bundle' && value?.product_master && value?.requirements && value?.copy_master) throw new Error('Synthetic final bundle validation failure');
+    return command(id, action, value, ...rest);
+  };
   const models = {
     summarize: async () => '仅供导航：摘要故意不含原文和末尾文案。',
     text: async (_config, prompt) => {
@@ -26,7 +31,8 @@ it('authors from all saved original packets, repairs a bad quote, and resumes co
       if (!prompt.includes('必须返回仅含')) return '简短观察，不替代原文。';
       const packetIndex = Number(prompt.match(/本次资料包 (\d+)\//)[1]);
       packetCalls.set(packetIndex, (packetCalls.get(packetIndex) || 0) + 1);
-      if (packetIndex === 2 && outage) throw new Error('Synthetic second-packet timeout');
+      if (packetIndex === 2 && outage && failure === 'transport') throw new Error('Synthetic second-packet timeout');
+      if (packetIndex === 2 && outage && failure === 'syntax') return '{"requirements":{"requirements":[{"text":"truncated';
       const records = JSON.parse(prompt.split('本包来源记录JSON:')[1].split('\n来源记录结束。')[0]);
       const sourcePath = prompt.match(/source.path 写 (inputs\/evidence\/[^，]+)，/)[1];
       const record = records.find(row => row.kind === 'original_text') || records.find(row => row.kind === 'user_request');
@@ -37,6 +43,7 @@ it('authors from all saved original packets, repairs a bad quote, and resumes co
         repaired = true;
         requirement.source.quote = 'THIS QUOTE DOES NOT EXIST';
       }
+      if (packetIndex === 2 && outage && failure === 'semantics') requirement.source.quote = 'THIS QUOTE DOES NOT EXIST';
       const entries = tail ? [{ copy_id: 'TAIL-COPY', text: 'ORIGINAL-TAIL-DO-NOT-LOSE', language: 'en', origin: 'user_file', status: 'confirmed', requirement_id: reqId, occurrences: 1, source: { path: sourcePath, locator: tail.id, quote: '最终文案 ORIGINAL-TAIL-DO-NOT-LOSE' }, claim_evidence_ids: [] }] : [];
       const views = records.flatMap(row => row.image ? [{ ...row.image }] : row.images || []);
       return JSON.stringify({
@@ -65,14 +72,16 @@ it('authors from all saved original packets, repairs a bad quote, and resumes co
   await runner.confirm(runId, { ...state.waiting });
   await runner.whenIdle(runId); state = await runner.get(runId);
   expect(state.status).toBe('blocked');
-  expect(state.error).toContain('second-packet timeout');
+  expect(state.error).toContain(failure === 'transport' ? 'second-packet timeout' : failure === 'syntax' ? '结果格式仍不完整' : failure === 'binding' ? 'final bundle validation' : '来源引文');
+  if (failure !== 'transport') expect(state.failure.kind).toBe('validation');
   const firstCalls = packetCalls.get(1);
-  expect(firstCalls).toBe(2); // Original response + bounded quote repair.
+  if (failure === 'binding') expect(firstCalls).toBeGreaterThanOrEqual(2);
+  else expect(firstCalls).toBe(2); // Original response + bounded quote repair.
   expect((await controller.snapshot(runId)).controls.requirements).toBeUndefined();
   outage = false;
   await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId);
   expect(state.waiting?.stage, state.error).toBe('requirements');
-  expect(packetCalls.get(1)).toBe(firstCalls);
+  expect(packetCalls.get(1)).toBe(firstCalls + (failure === 'binding' ? 1 : 0));
   expect(state.copies.find(row => row.copy_id === 'TAIL-COPY').text).toBe('ORIGINAL-TAIL-DO-NOT-LOSE');
   const audit = JSON.parse(await fs.readFile(path.join(controller.root(runId), 'inputs/source-control-coverage.json'), 'utf8'));
   expect(new Set(audit.sources.map(row => row.source_id)).size).toBe(state.evidencePackage.records);

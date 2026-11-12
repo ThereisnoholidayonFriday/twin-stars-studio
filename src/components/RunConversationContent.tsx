@@ -6,14 +6,17 @@ import RunRecovery from './RunRecovery';
 import RunDeliverables from './RunDeliverables';
 import WorkflowSteps from './WorkflowSteps';
 import { runConversationView } from '../runConversationView';
+import RunLiveProgress from './RunLiveProgress';
 
 /** The real run owns every transition. Internal records live in project settings. */
-export default function RunConversationContent({ project, models, run, busy, error, pendingAction, onRun, perform }: {
+export default function RunConversationContent({ project, models, run, busy, error, pendingAction, onRun, perform, receivedAt = 0 }: {
   project: Project; models: ModelConfig[]; run: any; busy: boolean; error: string;
   pendingAction: string; onRun: (run: any) => void; perform: (action: string, payload?: any) => Promise<boolean>;
+  receivedAt?: number;
 }) {
   if (!run) return <p role={error ? 'alert' : 'status'}>{error || '正在恢复项目记录…'}</p>;
   const blocked = busy || run.storage?.state === 'failed' || run.failure?.kind === 'model_unknown';
+  const refreshRequired = run.failure?.recovery === 'refresh-inputs';
   const view = runConversationView(run, pendingAction);
   const leader = run.coordinator?.roles?.find((role: any) => role.key === 'analysisModelId')?.name
     || models.find(model => model.id === (run.settings?.analysisModelId || project.coordinator?.analysisModelId || project.activeChatModelId))?.name;
@@ -23,9 +26,10 @@ export default function RunConversationContent({ project, models, run, busy, err
       {['running', 'queued'].includes(run.status) && <button className="button secondary" disabled={busy} onClick={() => void perform('runs.pause')}>{pendingAction === 'runs.pause' ? '正在暂停…' : '暂停'}</button>}
     </div>
     {view.progress && <p className="project-progress-count">{view.progress}</p>}
+    <RunLiveProgress run={run} receivedAt={receivedAt}/>
     {(error || !run.failure && run.error) && <p role="alert">{error || run.error}</p>}
     <RunRecovery key={`${run.id}:${run.failure?.kind}:${run.failure?.requestId}`} run={run} busy={busy} perform={perform} compact/>
-    {['blocked', 'paused'].includes(run.status) && <button className="button secondary" disabled={busy || run.workerActive || run.storage?.state === 'failed' || run.failure?.kind === 'model_unknown' && !run.inFlight} onClick={() => void perform('runs.resume')}>{run.inFlight ? '查询原请求并恢复' : run.failure?.kind === 'parse' ? '补读未完成资料' : '继续执行'}</button>}
+    {['blocked', 'paused'].includes(run.status) && <button className="button secondary" disabled={busy || run.workerActive || run.storage?.state === 'failed' || refreshRequired && !!run.inFlight || run.failure?.kind === 'model_unknown' && !run.inFlight} onClick={() => void (refreshRequired ? perform('runs.refresh', { project, models }) : perform('runs.resume'))}>{refreshRequired ? '更新资料并恢复' : run.inFlight ? '查询原请求并恢复' : run.failure?.kind === 'parse' ? '补读未完成资料' : '继续执行'}</button>}
     {run.waiting?.kind === 'stage' && <WorkflowSteps run={run} busy={blocked} perform={perform} compact/>}
     <CoordinatorQuestions project={project} models={models} run={run} onRun={onRun} layout="form" disabled={blocked || run.workerActive}/>
     {!['outline','direction'].includes(run.waiting?.kind) && <RunDeliverables run={run} busy={blocked} compact onPartial={() => void perform('runs.control', { action: 'export-partial' })} onProbe={asset => void perform('runs.control', { action: 'authorize-probe', value: { assetId: asset.assetId, version: asset.probeVersion } })}/>}

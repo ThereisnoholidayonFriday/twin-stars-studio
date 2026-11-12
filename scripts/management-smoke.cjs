@@ -32,7 +32,10 @@ async function textButton(text, scope = "document", prefix = false) {
 }
 async function manage(name, action) {
   await click(`summary[aria-label="管理${name}"]`);
-  await textButton(action, `document.querySelector('details[open]')`);
+  // Project menus can be portaled to body to avoid clipping in the sidebar.
+  const menu = `[aria-label="${name}管理操作"]`;
+  await waitFor(`!!document.querySelector(${JSON.stringify(menu)})`);
+  await textButton(action, `document.querySelector(${JSON.stringify(menu)})`);
 }
 async function flush() {
   await evaluate(

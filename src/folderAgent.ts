@@ -269,7 +269,7 @@ export async function requestFolderAgent(
             : "");
       }
     }
-    let outputBudget = model.maxOutputTokens || 8192;
+    let outputBudget = model.maxOutputTokens || undefined;
     let outputRetries = 0;
     let formatRepairs = 0;
     let currentSources: ResourceSource[] = [];
@@ -347,11 +347,14 @@ export async function requestFolderAgent(
       }
       if (
         (!reply.ok || !reply.text?.trim()) &&
+        outputBudget !== undefined &&
         outputRetries < 1 &&
         (reply.outputTruncated || reply.error === "模型未返回正文。")
       ) {
         outputRetries++;
-        outputBudget = Math.min(32768, Math.max(8192, outputBudget * 2));
+        // Remove the application cap on this one recovery request; never turn
+        // provider-default mode back into a smaller fixed allowance.
+        outputBudget = undefined;
         onProgress?.("正在重新获取完整回答…");
         continue;
       }

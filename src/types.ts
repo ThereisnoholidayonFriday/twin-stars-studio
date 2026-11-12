@@ -316,6 +316,7 @@ export type ModelConfig = {
   protocol?: "openai" | "responses" | "anthropic" | "gemini";
   /** Legacy saved setting; model calls now wait until completion or explicit stop. */
   timeoutSeconds?: number;
+  /** Absent or zero: no application cap (provider default); required-limit protocols need a numeric fallback. */
   maxOutputTokens?: number;
   chatPath?: string;
   modelsPath?: string;

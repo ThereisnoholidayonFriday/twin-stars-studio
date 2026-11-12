@@ -97,8 +97,16 @@ async function finishSmoke(report, code) {
 const hasInstanceLock = smoke || app.requestSingleInstanceLock();
 if (!hasInstanceLock || (!smoke && process.argv.includes("--quit"))) app.quit();
 else {
+  const diagnostics = require('./crash-diagnostics.cjs').createCrashDiagnostics({ profile: profilePath, version: app.getVersion(), app });
+  try {
+    const crashPath = path.join(profilePath, 'diagnostics', 'crash-dumps');
+    require('node:fs').mkdirSync(crashPath, { recursive: true });
+    app.setPath('crashDumps', crashPath);
+    require('electron').crashReporter.start({ uploadToServer: false, compress: true });
+  } catch (error) { diagnostics.record('crash-reporter-unavailable', error); }
   app.on("second-instance", (_event, argv) => {
     if (argv.includes("--quit")) {
+      diagnostics.record('quit-command');
       app.quit();
       return;
     }
@@ -550,10 +558,13 @@ else {
         reload: () => mainWindow.webContents.reload(), report: error => errors.push('recovery:' + error.message),
       });
       mainWindow.webContents.on("render-process-gone", (_event, details) => {
+        diagnostics.record('renderer-process-gone', details);
         errors.push(`renderer:${details.reason}`);
         if (smoke) void finishSmoke({ ok: false }, 1);
         else if (!['clean-exit', 'killed'].includes(details.reason)) void recoverRenderer(details);
       });
+      mainWindow.on('unresponsive', () => diagnostics.record('window-unresponsive'));
+      mainWindow.on('responsive', () => diagnostics.record('window-responsive'));
       mainWindow.webContents.on(
         "did-fail-load",
         (_event, code, description, _url, isMainFrame) => {
@@ -665,7 +676,8 @@ else {
       });
       await mainWindow.loadURL(smoke ? `${APP_URL}?qa=desktop-smoke` : APP_URL);
     })
-    .catch(async () => {
+    .catch(async (error) => {
+      diagnostics.record('startup-failed', error);
       if (smoke)
         await finishSmoke({ ok: false, error: "desktop startup failed" }, 1);
       else {

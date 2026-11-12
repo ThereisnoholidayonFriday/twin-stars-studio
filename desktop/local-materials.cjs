@@ -9,6 +9,7 @@ const { fileSizeIssue, assertMaterialSize } = require('./material-limits.cjs');
 const { officeArchive } = require('./office-archive.cjs');
 const IMAGE = /\.(png|jpe?g|webp|tiff?|bmp|gif)$/i;
 const OFFICE = /\.(xlsx|pptx|docx)$/i;
+const OFFICE_TEXT_VERSION = 'office-xml-text-1';
 const TEXT = /\.(txt|md|csv|json|ya?ml)$/i;
 const FONT = /\.(otf|ttf)$/i;
 const supported = (name) =>
@@ -19,6 +20,10 @@ const xml = new XMLParser({
   ignoreAttributes: false,
   parseTagValue: false,
   processEntities: true,
+  // Enable numeric XML references without adding HTML named entities. This
+  // also preserves a literal &amp;#10; as text rather than decoding it twice.
+  htmlEntities: {},
+  trimValues: false,
 });
 function plain(value) {
   if (value == null) return "";
@@ -212,6 +217,15 @@ function officeText(entries, extension) {
     .join("\n");
 }
 function textLocations(content, extension) {
+  if (extension === '.xlsx') {
+    const marks = [...content.matchAll(/(^工作表 [^\n]*)|(?:^| \| )([A-Z]+\d+): |(^\[读取说明[^\n]*)/gm)];
+    let sheet = '';
+    return marks.flatMap((mark, index) => {
+      if (mark[1]) sheet = mark[1];
+      if (!mark[2]) return [];
+      return [{ offset: mark.index, end: marks[index + 1]?.index ?? content.length, label: `${sheet} · ${mark[2]}` }];
+    });
+  }
   let offset = 0,
     section = "",
     paragraph = 0,
@@ -461,6 +475,7 @@ function createMaterialLibrary() {
   return { scan, read };
 }
 module.exports = {
+  OFFICE_TEXT_VERSION,
   supported,
   createMaterialLibrary,
   parseMaterial,

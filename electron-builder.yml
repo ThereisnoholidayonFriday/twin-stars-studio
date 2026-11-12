@@ -53,6 +53,7 @@ files:
   - server/modelImageResult.mjs
   - server/modelProfile.mjs
   - server/modelCapabilities.mjs
+  - server/materialRole.mjs
   - package.json
 extraMetadata:
   main: desktop/main.cjs

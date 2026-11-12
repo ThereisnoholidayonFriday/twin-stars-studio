@@ -329,7 +329,6 @@ export async function runMaxWorkflow(
       {
         ...textModel!,
         timeoutSeconds: textModel!.timeoutSeconds ?? 300,
-        maxOutputTokens: textModel!.maxOutputTokens ?? 16384,
       },
       "chat",
       {

@@ -15,9 +15,11 @@ const projectId = 'conversation-preview', runId = 'preview-run';
 const model = { id:'preview-leader', name:'GPT-6 Astra', provider:'界面预览', modelId:'preview-only', baseUrl:'https://offline.invalid', capabilities:['text','vision'], category:'reasoning', status:'unverified', concurrency:1 };
 const listeners = new Set<(event: any) => void>();
 let mode = sessionStorage.getItem('conversation-preview-state') || 'blocked';
+const previewStartedAt = new Date().toISOString();
 const run = () => ({ id:runId, projectId, status:mode, label:'读取项目资料', skillVersion:'6.0-commercial-v1-studio.3', updatedAt:mode, workerActive:mode==='running',
   settings:{ analysisModelId:model.id, generation_route:'api', sample_mode:'representative', grade:'A' }, assets:[], assetTasks:[],
-  coverage:Array.from({length:55},(_,i)=>({file:i>=53?'00_原生PNG':'示例资料-'+(i+1),total:1,analyzed:i>=53&&mode!=='waiting'?0:1,readError:i>=53&&mode==='blocked'})),
+  coverage:mode==='running'?[]:Array.from({length:55},(_,i)=>({file:i>=53?'00_原生PNG':'示例资料-'+(i+1),total:1,analyzed:i>=53&&mode!=='waiting'?0:1,readError:i>=53&&mode==='blocked'})),
+  ...(['running','paused'].includes(mode)?{activity:{label:'读取示例图需文档',reading:{folderName:'户外伞（示例）',file:'图需文档/HY21BDC图需.xlsx',completedFiles:12,totalFiles:55,completed:50,total:68},model:{stage:'requesting',startedAt:previewStartedAt}}}:{}),
   stages:[{key:'intake',title:'读取项目资料',status:mode==='blocked'?'blocked':mode==='waiting'?'complete':'active',next:'确认制作选项'}],
   ...(mode==='blocked'?{failure:{kind:'parse',message:'部分文件解析未完成。'}}:{}),
   ...(mode==='waiting'?{waiting:{kind:'options',version:1},gradeInfo:{document_grades:[],document_grade_gap:'missing'},briefDefaults:{product_name:'户外伞'}}:{}),

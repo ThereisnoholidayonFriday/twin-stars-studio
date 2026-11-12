@@ -127,6 +127,18 @@ it("associates WPS DISPIMG cell images with their worksheet and cell", async () 
   expect(result.content).toContain("G9: [内嵌图片");
   expect(result.content).not.toContain("#VALUE!");
 });
+it('preserves numeric XML entities, rich-text spaces and multi-line cell provenance exactly once', async () => {
+  const result = await parseMaterial(zip({
+    'xl/workbook.xml': '<workbook><sheets><sheet name="图需" r:id="r1"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>',
+    'xl/sharedStrings.xml': '<sst><si><r><t xml:space="preserve">Keep </t></r><r><t>spaces&#10;Second&#xA;line &#xAE; &amp; literal &amp;#10;</t></r></si></sst>',
+    'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row><c r="F9" t="s"><v>0</v></c><c r="G9" t="inlineStr"><is><t>next cell</t></is></c></row></sheetData></worksheet>',
+  }), '图需.xlsx', { fullText: true });
+  expect(result.content).toContain('F9: Keep spaces\nSecond\nline ® & literal &#10; | G9: next cell');
+  const cell = result.locations.find(row => row.label === '工作表 图需 · F9');
+  expect(result.content.slice(cell.offset, cell.end)).toBe('F9: Keep spaces\nSecond\nline ® & literal &#10;');
+  expect(result.locations.find(row => row.label.endsWith('G9')).offset).toBe(cell.end);
+});
 it("converts TIFF for vision without altering the original, caps reading image dimensions", async () => {
   const source = await sharp({
     create: { width: 3000, height: 1500, channels: 3, background: "#f00" },

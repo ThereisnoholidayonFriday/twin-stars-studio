@@ -148,7 +148,11 @@ export function buildModelRequest(input) {
     !["localhost", "127.0.0.1", "[::1]"].includes(new URL(base).hostname)
   )
     fail("请先填写 API Key");
-  const maxTokens = integer(config.maxOutputTokens, 8192, 16, 32768);
+  // Optional output limits belong to the provider unless the user sets one.
+  // Zero/null also represent "no application limit" in imported settings.
+  const maxTokens = config.maxOutputTokens == null || config.maxOutputTokens === 0
+    ? undefined
+    : integer(config.maxOutputTokens, undefined, 1, Number.MAX_SAFE_INTEGER);
   const headers = {
     Accept: "application/json",
     "Content-Type": "application/json",
@@ -326,7 +330,7 @@ export function buildModelRequest(input) {
               responseModalities: ["TEXT", "IMAGE"],
               imageConfig: geminiImageConfig(input),
             }
-          : { maxOutputTokens: limit },
+          : (limit === undefined ? {} : { maxOutputTokens: limit }),
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
       };
     } else if (isEvolinkImage(input)) {
@@ -383,7 +387,9 @@ export function buildModelRequest(input) {
       url = route(base, config.chatPath, "/messages");
       body = {
         model,
-        max_tokens: limit,
+        // Anthropic Messages requires a numeric max_tokens; retain its existing
+        // compatibility fallback rather than send an invalid unlimited value.
+        max_tokens: limit ?? 8192,
         system: messages
           .filter((m) => m.role === "system")
           .map((m) => m.content)
@@ -395,14 +401,14 @@ export function buildModelRequest(input) {
       body = {
         model,
         input: textMessages("responses"),
-        max_output_tokens: limit,
+        ...(limit === undefined ? {} : { max_output_tokens: limit }),
         store: false,
       };
     } else {
       url = route(base, config.chatPath, "/chat/completions");
       body = { model, messages: textMessages("openai"), stream: false };
-      body[
-        /^(gpt-[5-9]|o[1-9])/.test(model)
+      if (limit !== undefined) body[
+        /^(gpt-[5-9]|o[1-9]|mimo-)/i.test(model)
           ? "max_completion_tokens"
           : "max_tokens"
       ] = limit;

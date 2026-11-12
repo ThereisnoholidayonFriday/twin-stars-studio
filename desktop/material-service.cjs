@@ -2,12 +2,13 @@ const fs = require('node:fs/promises');
 const { createReadStream } = require('node:fs');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
-const { parseMaterial, supported } = require('./local-materials.cjs');
+const { parseMaterial, supported, OFFICE_TEXT_VERSION } = require('./local-materials.cjs');
 const { fileSizeIssue, assertMaterialSize } = require('./material-limits.cjs');
 const { hash, id, within, atomic, read, pendingWrites } = require('./service-storage.cjs');
 const { readDerivedCache, cacheIssue, buildMaterialCache, fragmentMetadata, fragmentSignatures } = require('./material-cache.cjs');
 const { SOURCE_PROTOCOL, SOURCE_BATCH_SIZE } = require('./source-observer.cjs');
 const PARSER_VERSION = 'studio-materials-3';
+const parserVersion = name => /\.(xlsx|docx|pptx)$/i.test(name) ? PARSER_VERSION + '-' + OFFICE_TEXT_VERSION : PARSER_VERSION;
 // The agent worker proxies materials back to the main process, sharing this
 // queue with chat. Keys include the profile path; unrelated caches run in parallel.
 const analysisQueues = new Map();
@@ -72,7 +73,7 @@ async function fileHash(file) {
 function createMaterialService(profile, folders, notify = () => {}) {
   const base = path.join(profile, 'material-tasks'), running = new Map(), stopped = new Set();
   const sharedRoot = path.join(profile, 'material-cache-v2');
-  const parsedPath = file => path.join(sharedRoot, 'parsed', hash([PARSER_VERSION, file.sha256, file.relativePath]) + '.json');
+  const parsedPath = file => path.join(sharedRoot, 'parsed', hash([parserVersion(file.relativePath), file.sha256, file.relativePath]) + '.json');
   const manifestPath = key => path.join(base, id(key), 'manifest.json');
   async function preflight(folderId, projectId) {
     try {
@@ -109,7 +110,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
               const stat = await fs.stat(actual), relativePath = path.relative(root, actual);
               const sizeIssue = fileSizeIssue(entry.name, stat.size);
               const contentHash = supported(entry.name) && !sizeIssue ? await fileHash(actual) : null;
-              const version = hash([relativePath, contentHash || [stat.size, stat.mtimeMs], PARSER_VERSION]);
+              const version = hash([relativePath, contentHash || [stat.size, stat.mtimeMs], parserVersion(relativePath)]);
               const prior = previous?.files.find(f => f.version === version);
               const old = prior && ['parsed', 'partial'].includes(prior.status) ? prior : null;
               let item = old ? { ...old, sha256: contentHash, size: stat.size } : { id: hash(relativePath), relativePath, version, sha256: contentHash, size: stat.size, status: !supported(entry.name) ? 'unsupported' : sizeIssue ? 'failed' : 'pending', reason: sizeIssue || (supported(entry.name) ? '' : '暂不支持此格式') };
@@ -123,7 +124,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
                   item.cacheSha256 = hash(cached.value); item.fragmentSignatures = fragmentSignatures(cached.value);
                   // Verified legacy parsing is deterministic and contains no
                   // project rules; make it reusable without another Office render.
-                  if (!await fs.stat(parsedPath(item)).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) await atomic(parsedPath(item), { version: PARSER_VERSION, sha256: item.sha256, digest: hash(cached.value), cache: cached.value });
+                  if (!await fs.stat(parsedPath(item)).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) await atomic(parsedPath(item), { version: parserVersion(item.relativePath), sha256: item.sha256, digest: hash(cached.value), cache: cached.value });
                 }
               }
               state.files.push(item);
@@ -146,7 +147,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
           file.sha256 = hash(bytes);
           const shared = await readDerivedCache(parsedPath(file));
           const envelope = shared.value;
-          const reusable = envelope?.version === PARSER_VERSION && envelope.sha256 === file.sha256 && envelope.digest === hash(envelope.cache) && !cacheIssue(envelope.cache, { sha256: file.sha256 });
+          const reusable = envelope?.version === parserVersion(file.relativePath) && envelope.sha256 === file.sha256 && envelope.digest === hash(envelope.cache) && !cacheIssue(envelope.cache, { sha256: file.sha256 });
           const parsed = reusable ? null : await parseMaterial(bytes, file.relativePath, { renderOffice: true, fullText: true });
           const cached = reusable ? envelope.cache : buildMaterialCache(parsed, file);
           const characters = cached.fragments.reduce((sum, item) => sum + (item.text?.length || 0), 0), images = cached.fragments.filter(item => item.kind === 'image').length;
@@ -163,7 +164,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
           delete file.reason;
           delete file.expectedFragmentShape;
           await atomic(path.join(base, folderId, file.version + '.json'), cached);
-          if (!reusable) await atomic(parsedPath(file), { version: PARSER_VERSION, sha256: file.sha256, digest: hash(cached), cache: cached });
+          if (!reusable) await atomic(parsedPath(file), { version: parserVersion(file.relativePath), sha256: file.sha256, digest: hash(cached), cache: cached });
         } catch (e) { if (e.category === 'storage') throw e; file.status = 'failed'; file.reason = e.message; file.fragments = 0; }
         await save(state);
       }

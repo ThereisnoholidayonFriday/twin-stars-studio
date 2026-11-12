@@ -354,7 +354,7 @@ it("repairs malformed tool output without executing it", async () => {
   expect(result.delivery).toBe("complete");
   expect(tool).toHaveBeenCalledOnce();
 });
-it("retries confirmed output exhaustion once and keeps the already read context", async () => {
+it("removes an explicit cap once after confirmed exhaustion and keeps the already read context", async () => {
   const tool = vi.fn().mockResolvedValue({ ok: true, text: "蓝色" });
   vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
   vi.mocked(modelRequest)
@@ -368,7 +368,7 @@ it("retries confirmed output exhaustion once and keeps the already read context"
     })
     .mockResolvedValueOnce(reply("需求.txt：蓝色"));
   const result = await requestFolderAgent(
-    model,
+    { ...model, maxOutputTokens: 8192 },
     folder,
     "颜色？",
     new AbortController().signal,
@@ -376,12 +376,11 @@ it("retries confirmed output exhaustion once and keeps the already read context"
   expect(result.delivery).toBe("complete");
   expect(tool).toHaveBeenCalledOnce();
   const calls = vi.mocked(modelRequest).mock.calls;
-  expect(calls[2][0].maxOutputTokens).toBeGreaterThan(
-    calls[1][0].maxOutputTokens!,
-  );
+  expect(calls[1][0].maxOutputTokens).toBe(8192);
+  expect(calls[2][0].maxOutputTokens).toBeUndefined();
   expect(JSON.stringify(calls[2][2])).toContain("蓝色");
 });
-it("bounds recovery attempts and keeps diagnostics out of the displayed message", async () => {
+it("does not resubmit exhausted provider-default requests with another artificial limit", async () => {
   const tool = vi.fn();
   vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
   vi.mocked(modelRequest).mockResolvedValue({
@@ -400,7 +399,8 @@ it("bounds recovery attempts and keeps diagnostics out of the displayed message"
   expect(result.delivery).toBe("failed");
   expect(result.text).toBe("暂未完成，请重试。");
   expect(result.errorDetail).toContain("额度已耗尽");
-  expect(modelRequest).toHaveBeenCalledTimes(2);
+  expect(modelRequest).toHaveBeenCalledOnce();
+  expect(vi.mocked(modelRequest).mock.calls[0][0].maxOutputTokens).toBeUndefined();
   expect(tool).not.toHaveBeenCalled();
 });
 it("does not retry a timeout automatically or execute multiple suggested actions", async () => {

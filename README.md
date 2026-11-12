@@ -22,7 +22,7 @@ AI 任务需要兼容的服务地址、模型和 API Key，调用费用由服务
 
 ## 第一次使用
 
-1. 在下载页选择安装程序。0.1.68 提供约 0.32 MB 的 `Online-Setup.exe`，安装时下载完整程序；离线安装选择 `Twin-Stars-Studio-版本号-x64-Setup.exe`。
+1. 在下载页选择安装程序。0.1.69 提供约 0.32 MB 的 `Online-Setup.exe`，安装时下载完整程序；离线安装选择 `Twin-Stars-Studio-版本号-x64-Setup.exe`。
 2. 打开 **设置与连接 → 模型服务 → 添加模型**，填写服务信息、勾选能力并保存配置。
 3. 新建项目。直接对话可用 ChatStars；整理节点用无限画布；成套制作可从 Max/项目总管进入。
 4. 上传图片和文档，或关联本机资料文件夹，再输入本次任务。
@@ -46,7 +46,7 @@ AI 任务需要兼容的服务地址、模型和 API Key，调用费用由服务
 
 详细步骤、快捷键、资料恢复和常见故障见 [使用说明](docs/user-guide.md)。
 
-本次集成范围见 [0.1.62 更新内容](docs/release-notes.md) 和 [集成验收口径](docs/release-integration-2026-11-10.md)。历史审计见 [修复与沙盒验收记录](docs/audit-fixes-2026-11-09.md)，下载状态以 Release 为准。
+版本说明见 [更新说明](docs/release-notes.md)。
 
 ## 开发与维护
 
