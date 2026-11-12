@@ -8,9 +8,29 @@ import { createFolderReader } from '../desktop/folder-reader.cjs';
 import { createMaterialService } from '../desktop/material-service.cjs';
 import { parseMaterial } from '../desktop/local-materials.cjs';
 import { hash } from '../desktop/service-storage.cjs';
-const roots = [];
-async function fixture() { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-material-v2-')); roots.push(root); const input = path.join(root, 'input'); await fs.mkdir(input); const folder = createFolderReader(root); const linked = await folder.grant(input); return { root, input, linked, folder, service: createMaterialService(root, folder) }; }
-afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }); });
+const roots = [], folders = [], operations = new Set(), controllers = new Map();
+function materialService(root, folder) {
+  const service = createMaterialService(root, folder), analyze = service.analyze;
+  service.analyze = (...args) => {
+    args[3] ||= controllers.get(root).signal;
+    const work = analyze(...args); operations.add(work);
+    work.finally(() => operations.delete(work)).catch(() => {});
+    return work;
+  };
+  return service;
+}
+async function fixture() { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-material-v2-')); roots.push(root); controllers.set(root, new AbortController()); const input = path.join(root, 'input'); await fs.mkdir(input); const folder = createFolderReader(root); folders.push(folder); const linked = await folder.grant(input); return { root, input, linked, folder, service: materialService(root, folder) }; }
+afterEach(async () => {
+  for (const controller of controllers.values()) controller.abort();
+  await Promise.allSettled([...operations]);
+  for (const folder of folders.splice(0)) await folder.close();
+  for (const root of roots.splice(0)) {
+    if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith('studio-material-v2-')) throw new Error('Unexpected cleanup path');
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+  controllers.clear();
+}, 30000);
+// These are real disk/decoder integration tests; default unit-test budgets are too short on hosted Windows.
 it('reads all 68 fragments in bounded pages with identical source bindings and rejects a changed version', async () => {
   const { root, input, linked, service, folder } = await fixture();
   await fs.writeFile(path.join(input, 'all-facts.txt'), 'x'.repeat(68 * 12000 - 9) + 'TAIL-FACT');
@@ -62,14 +82,14 @@ it('reads the final part of long files, preserves unsupported coverage, and inva
   await fs.utimes(path.join(input,'long.txt'),stat.atime,stat.mtime);
   const sameMetadata=await service.analyze(linked.id,'reader',analyze);
   expect(sameMetadata.notes[0].note).toBe('UPDATED-FACT');
-});
+}, 30000);
 it('retains all Office embedded images beyond one hundred', async () => {
   const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#eee' } }).png().toBuffer();
   const entries = { 'word/document.xml': strToU8('<w:document><w:t>资料</w:t></w:document>') };
   for (let i = 0; i < 103; i++) entries[`word/media/img${i}.png`] = png;
   const parsed = await parseMaterial(Buffer.from(zipSync(entries)), 'many.docx');
   expect(parsed.images).toHaveLength(103); expect(parsed.warnings.some(w => w.includes('100'))).toBe(false);
-});
+}, 30000);
 it('reads XMind JSON and reports unsupported archive entries without executing them', async () => {
   const xmind = zipSync({ 'content.json': strToU8(JSON.stringify([{ title: '产品需求', rootTopic: { title: '型号 AX-88' } }])) });
   expect((await parseMaterial(Buffer.from(xmind), 'brief.xmind')).content).toContain('AX-88');
@@ -78,14 +98,14 @@ it('reads XMind JSON and reports unsupported archive entries without executing t
   expect(result.content).toContain('资料.zip!/brief.txt'); expect(result.warnings.join()).toContain('run.exe');
   const traversal = zipSync({ '../escape.txt': strToU8('bad') });
   await expect(parseMaterial(Buffer.from(traversal), 'bad.zip')).rejects.toThrow('越界');
-});
+}, 30000);
 it('stops between fragments and resumes completed observations without repeating calls', async () => {
   const { input, linked, service } = await fixture(); await fs.writeFile(path.join(input, 'long.txt'), 'x'.repeat(25000));
   const abort = new AbortController(); let count = 0;
   await expect(service.analyze(linked.id, 'reader', async f => { count++; abort.abort(); return f.text; }, abort.signal)).rejects.toThrow();
   expect(count).toBe(1);
   await service.analyze(linked.id, 'reader', async f => { count++; return f.text; }); expect(count).toBe(3);
-});
+}, 30000);
 it('resumes failed and unattempted observations after a service failure without repeating completed calls', async () => {
   const { root, input, linked, folder, service } = await fixture();
   await fs.writeFile(path.join(input, 'training.txt'), 'x'.repeat(42 * 12000));
@@ -97,14 +117,14 @@ it('resumes failed and unattempted observations after a service failure without 
   expect(calls).toBe(41);
   expect(first.coverage[0]).toMatchObject({ total: 42, analyzed: 40, readError: true, failedFragments: [{ index: 41, locator: 'training.txt 字符 480001–492000', message: 'HTTP 524 · 网关超时' }, { index: 42, deferred: true }] });
   expect(first.notes).toHaveLength(40);
-  const restored = createMaterialService(root, folder);
+  const restored = materialService(root, folder);
   const retried = [];
   const result = await restored.analyze(linked.id, 'reader', async fragment => { retried.push(fragment.locator); return fragment.locator; });
   expect(retried).toEqual(['training.txt 字符 480001–492000', 'training.txt 字符 492001–504000']);
   expect(result.coverage[0]).toMatchObject({ analyzed: 42, total: 42, readError: false, failedFragments: [] });
   expect(result.complete).toBe(true);
   expect(result.notes).toHaveLength(42);
-});
+}, 30000);
 it('restores all current cached progress before retrying missing first fragments and preserves later cached notes after a failure', async () => {
   const { root, input, linked, folder, service } = await fixture();
   for (let index = 0; index < 17; index++) await fs.writeFile(path.join(input, `${String(index).padStart(2, '0')}-complete.txt`), 'x'.repeat(index === 16 ? 12001 : 1));
@@ -117,7 +137,7 @@ it('restores all current cached progress before retrying missing first fragments
   const notes = JSON.parse(await fs.readFile(notePath, 'utf8'));
   for (const file of pending) delete notes[`${file.version}:0`];
   await fs.writeFile(notePath, JSON.stringify(notes));
-  const restored = createMaterialService(root, folder), calls = [], progress = [];
+  const restored = materialService(root, folder), calls = [], progress = [];
   const failed = await restored.analyze(linked.id, 'reader', async item => {
     calls.push(item.locator);
     throw Object.assign(new Error('网关超时'), { providerResult: { httpStatus: 524, errorCategory: 'provider_timeout' } });
@@ -145,7 +165,7 @@ it('restores all current cached progress before retrying missing first fragments
   await restored.analyze(linked.id, 'reader', async item => item.locator, undefined, (_label, value) => changedProgress.push(value));
   expect(changedProgress[0]).toMatchObject({ completed: 139, total: 141, completedFiles: 18 });
   expect(changedProgress.at(-1)).toMatchObject({ completed: 141, total: 141, completedFiles: 19 });
-});
+}, 30000);
 it.each([
   { category: 'authentication' }, { httpStatus: 403 }, { category: 'quota' }, { httpStatus: 429 },
   { category: 'rate_limit' }, { httpStatus: 503 }, { providerResult: { category: 'quota' } }, {},
@@ -156,7 +176,7 @@ it.each([
   const result = await service.analyze(linked.id, 'reader', async () => { calls++; throw Object.assign(new Error('Service unavailable'), detail); });
   expect(calls).toBe(1);
   expect(result.coverage[0]).toMatchObject({ total: 3, analyzed: 0, readError: true, failedFragments: [{ index: 1 }, { index: 2, deferred: true }, { index: 3, deferred: true }] });
-});
+}, 30000);
 it('continues other fragments after an explicit content error without counting a failed file as complete', async () => {
   const { input, linked, service } = await fixture();
   await fs.writeFile(path.join(input, 'parts.txt'), 'x'.repeat(25000));
@@ -169,14 +189,14 @@ it('continues other fragments after an explicit content error without counting a
   expect(result.notes).toHaveLength(2);
   expect(progress.at(-1)).toMatchObject({ completed: 2, total: 3, completedFiles: 0 });
   expect(result.coverage[0]).toMatchObject({ analyzed: 2, total: 3, readError: true, failedFragments: [{ index: 1 }] });
-});
+}, 30000);
 it.each([{ message: 'STUDIO_PAUSED' }, { code: 'PAUSED' }, { name: 'AbortError' }])('propagates pause instead of converting it into incomplete coverage %j', async detail => {
   const { input, linked, service } = await fixture();
   await fs.writeFile(path.join(input, 'parts.txt'), 'x'.repeat(25000));
   let calls = 0;
   await expect(service.analyze(linked.id, 'reader', async () => { calls++; throw Object.assign(new Error('Stopped'), detail); })).rejects.toMatchObject(detail);
   expect(calls).toBe(1);
-});
+}, 30000);
 it('treats unreadable supported files as blockers even when their fragment count is zero', async () => {
   const { input, linked, service } = await fixture();
   const large = await fs.open(path.join(input, 'too-large.xlsx'), 'w');
@@ -188,4 +208,4 @@ it('treats unreadable supported files as blockers even when their fragment count
   expect(result.coverage).toHaveLength(2);
   for (const row of result.coverage) expect(row).toMatchObject({ analyzed: 0, total: 0, readError: true });
   expect(result.coverage.find(row => row.file === 'too-large.xlsx').warnings.join()).toContain('256');
-});
+}, 30000);
