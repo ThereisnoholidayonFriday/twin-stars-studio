@@ -33,7 +33,9 @@ export async function studioCall<T = any>(action: string, input?: unknown): Prom
   return result.data as T;
 }
 export async function extractMaxProject(project: Project, prompt: string, onChange: (patch: Partial<Project>) => void, onProgress?: (message: string) => void, getProject?: () => Project) {
-  const linkedFolders = await studioCall<Project['linkedFolders']>('materials.projectFolders', { project, prompt });
+  const linkedFolders = await studioCall<Project['linkedFolders']>('materials.projectFolders', {
+    project: { id: project.id, linkedFolders: project.linkedFolders, linkedFolder: project.linkedFolder }, prompt,
+  });
   let latest: Project = { ...project, linkedFolders, linkedFolder: undefined };
   onChange({ linkedFolders, linkedFolder: undefined });
   let external = getProject?.();

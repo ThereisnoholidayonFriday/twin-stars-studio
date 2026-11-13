@@ -2,6 +2,8 @@
 export function runLiveProgress(run: any, receivedAt: number, now: number) {
   if (!run || !['running', 'queued', 'paused', 'blocked'].includes(run.status)) return null;
   const activity = run.activity;
+  const controls = activity?.phase === 'source_controls';
+  const phase = activity?.phaseLabel || (controls ? '资料控制与准确文案校验' : activity?.phase === 'reading' ? '资料读取' : '');
   const reading = activity?.reading;
   const model = activity?.model;
   const running = run.status === 'running';
@@ -12,10 +14,10 @@ export function runLiveProgress(run: any, receivedAt: number, now: number) {
   const files = count(reading?.completedFiles) && count(reading?.totalFiles) && reading.totalFiles > 0 && reading.completedFiles <= reading.totalFiles
     ? `文件 ${reading.completedFiles}/${reading.totalFiles}` : '';
   const scope = reading?.folderName ? `${reading.folderName} · ` : '';
-  const detail = reading?.file ? `当前文件：${reading.file}` : active ? activity?.label || '正在准备项目资料' : '';
-  const total = measured ? reading.total as number : undefined;
+  const detail = controls ? activity?.label || '正在核对产品事实、图需与准确文案' : reading?.file ? `当前文件：${reading.file}` : active ? activity?.label || '正在准备项目资料' : '';
+  const total = measured && !controls ? reading.total as number : undefined;
   const completed = measured ? reading.completed as number : undefined;
-  const counts = [files, measured ? `已读片段 ${completed}/${total}` : ''].filter(Boolean).join(' · ');
+  const counts = [files, measured ? `已读片段 ${completed}/${reading.total}` : ''].filter(Boolean).join(' · ');
   const part = reading?.textPart;
   const subparts = count(part?.completed) && count(part?.total) && part.total > 0 && part.completed <= part.total
     ? `文字子段 ${part.completed}/${part.total}` : '';
@@ -36,5 +38,5 @@ export function runLiveProgress(run: any, receivedAt: number, now: number) {
       }
     }
   }
-  return { active, detail, counts: counts ? scope + counts : '', subparts, completed, total, status, timing };
+  return { active, detail, counts: counts ? scope + counts : '', subparts, completed, total, status, timing, phase, controls };
 }

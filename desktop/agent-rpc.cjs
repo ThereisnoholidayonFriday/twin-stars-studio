@@ -5,24 +5,39 @@ const crypto = require('node:crypto');
 function createAgentRpc(send, methods = {}) {
   const pending = new Map(), callbacks = new Map();
   let closed = false;
-  function encode(value, owned) {
+  function encode(value, owned, seen = new WeakMap()) {
+    if (value && (typeof value === 'object' || typeof value === 'function') && seen.has(value)) return seen.get(value);
     if (typeof value === 'function') {
       const key = crypto.randomUUID(); callbacks.set(key, value); owned.push(key);
-      return { __rpcCallback: key };
+      const reference = { __rpcCallback: key }; seen.set(value, reference); return reference;
     }
-    if (Array.isArray(value)) return value.map(v => encode(v, owned));
     if (value && typeof value === 'object') {
       if (Object.hasOwn(value, '__rpcCallback')) throw new Error('保留的进程消息字段');
       if (Buffer.isBuffer(value) || value instanceof Uint8Array) return value;
-      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, encode(v, owned)]));
+      // Project assets are shared by canvases and undo snapshots. Preserve that
+      // graph so Electron's structured clone can transmit each object once.
+      // Recursively rebuilding a tree expanded the real refresh input to >1 GiB.
+      const result = Array.isArray(value) ? new Array(value.length) : {};
+      seen.set(value, result);
+      for (const [key, child] of Object.entries(value)) Object.defineProperty(result, key, { value: encode(child, owned, seen), enumerable: true, writable: true, configurable: true });
+      return result;
     }
     return value;
   }
-  function decode(value) {
-    if (value && typeof value === 'object' && Object.hasOwn(value, '__rpcCallback')) return (...args) => call('@callback', [value.__rpcCallback, ...args]);
-    if (Array.isArray(value)) return value.map(decode);
-    if (value instanceof Uint8Array) return Buffer.from(value);
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, decode(v)]));
+  function decode(value, seen = new WeakMap()) {
+    if (value && typeof value === 'object') {
+      if (seen.has(value)) return seen.get(value);
+      if (Object.hasOwn(value, '__rpcCallback')) {
+        const callback = (...args) => call('@callback', [value.__rpcCallback, ...args]); seen.set(value, callback); return callback;
+      }
+      if (value instanceof Uint8Array) {
+        const buffer = Buffer.from(value); seen.set(value, buffer); return buffer;
+      }
+      const result = Array.isArray(value) ? new Array(value.length) : {};
+      seen.set(value, result);
+      for (const [key, child] of Object.entries(value)) Object.defineProperty(result, key, { value: decode(child, seen), enumerable: true, writable: true, configurable: true });
+      return result;
+    }
     return value;
   }
   function call(method, args = []) {
@@ -55,7 +70,7 @@ function createAgentRpc(send, methods = {}) {
     } catch (error) {
       // Keep model recovery metadata across both calls and callbacks without
       // serializing arbitrary error properties (configuration, credentials, stack).
-      reply = { error: Object.fromEntries(['message', 'code', 'requestId', 'stage', 'recoverable', 'taskId', 'outputTruncated', 'partialText', 'parts', 'httpStatus', 'status', 'category', 'errorCategory', 'providerResult'].filter(k => error[k] !== undefined).map(k => [k, error[k]])) };
+      reply = { error: Object.fromEntries(['message', 'code', 'requestId', 'stage', 'recoverable', 'taskId', 'outputTruncated', 'partialText', 'parts', 'httpStatus', 'status', 'category', 'errorCategory', 'providerResult', 'ownerRunId', 'ownerProjectId', 'consumerRunId', 'consumerProjectId', 'sourceTextKey', 'recoveryOwnerOnly'].filter(k => error[k] !== undefined).map(k => [k, error[k]])) };
     }
     if (!closed) { try { send({ type: 'reply', requestId: message.requestId, ...reply }); } catch { /* exit handler rejects callers */ } }
   }

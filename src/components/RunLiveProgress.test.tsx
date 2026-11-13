@@ -76,3 +76,10 @@ it('does not show invalid measurements or NaN timers from legacy records', () =>
   expect(view.counts).toBe('');
   expect(view.timing).toBe('');
 });
+it('separates complete file reading from unfinished controls and does not show a completed progress bar for controls', () => {
+  const current = { ...run, activity: { phase: 'source_controls', phaseLabel: '整理产品控制与准确文案', label: '核对第 2 个资料包', reading: { ...reading, completedFiles: 34, totalFiles: 34, completed: 68, total: 68 } } };
+  const html = renderToStaticMarkup(<RunLiveProgress run={current} receivedAt={now}/>);
+  expect(html).toContain('文件 34/34'); expect(html).toContain('整理产品控制与准确文案');
+  expect(html).toContain('文件读完不代表'); expect(html).not.toContain('<progress');
+  expect(html).toContain('核对第 2 个资料包'); expect(html).not.toContain('当前文件：');
+});

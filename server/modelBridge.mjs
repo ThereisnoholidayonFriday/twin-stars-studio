@@ -6,6 +6,7 @@ import {
   runYishangImage,
 } from "./yishangImages.mjs";
 import { modelFetch } from "./modelFetch.mjs";
+import { readLimitedBody } from "./limitedBody.cjs";
 import {
   describeModelRequest,
   describeModelResponse,
@@ -26,7 +27,10 @@ import {
   evolinkImagePayload,
   runEvolinkImage,
 } from "./evolinkImages.mjs";
-export const MODEL_RESPONSE_LIMIT = 2400 * 1024 * 1024;
+// Limits apply to decoded bytes, including transparently decompressed responses.
+// 80 MiB permits one 50 MiB image encoded as base64 without nearing Node's string limit.
+export const MODEL_RESPONSE_LIMITS = Object.freeze({ models: 4 * 1024 * 1024, text: 16 * 1024 * 1024, image: 80 * 1024 * 1024 });
+export const MODEL_RESPONSE_LIMIT = MODEL_RESPONSE_LIMITS.image;
 const protocols = new Set(["openai", "responses", "anthropic", "gemini"]);
 const fail = (message, status = 400) => {
   throw Object.assign(new Error(message), { status });
@@ -426,31 +430,11 @@ export function buildModelRequest(input) {
     },
   };
 }
-async function readJson(response) {
-  if (Number(response.headers.get("content-length")) > MODEL_RESPONSE_LIMIT) {
-    await response.body?.cancel();
-    fail("模型响应超过 2400 MB 限制", 502);
-  }
-  const reader = response.body?.getReader();
-  if (!reader) fail("模型服务返回空响应", 502);
-  const chunks = [];
-  let bytes = 0;
+export async function readModelJson(response, { action = 'chat', signal } = {}) {
+  const maxBytes = action === 'image' ? MODEL_RESPONSE_LIMITS.image : action === 'models' ? MODEL_RESPONSE_LIMITS.models : MODEL_RESPONSE_LIMITS.text;
+  const bytes = await readLimitedBody(response, { maxBytes, signal, label: '模型响应', code: 'MODEL_RESPONSE_TOO_LARGE' });
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > MODEL_RESPONSE_LIMIT) {
-        await reader.cancel();
-        fail("模型响应超过 2400 MB 限制", 502);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(bytes.toString("utf8"));
   } catch (error) {
     if (error instanceof RangeError)
       fail("响应超过当前进程可解析的内存容量，请使用返回图片链接的接口。", 502);
@@ -556,6 +540,7 @@ export async function forwardModel(
     }
     // Old timeoutSeconds settings deliberately do not impose a model deadline.
     const signal = externalSignal || new AbortController().signal;
+    const readJson = response => readModelJson(response, { action: input.action, signal });
     if (input?.action === "image") onProgress?.({ stage: "preparing" });
     input = await resolveReferenceImages(
       input,

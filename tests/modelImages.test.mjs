@@ -368,16 +368,16 @@ it("reads and saves an actual generated PNG larger than the previous response an
   const size = await sharp(saved.bytes).metadata();
   expect([size.width, size.height]).toEqual([3072, 3072]);
 }, 20000);
-it("rejects a response declared above 2400 MB before buffering", async () => {
+it("rejects a text response declared above 16 MB before buffering", async () => {
   const cancel = vi.fn();
   const result = await forwardModel(
     request("openai"),
     async () =>
       new Response(new ReadableStream({ cancel }), {
-        headers: { "content-length": String(2401 * 1024 * 1024) },
+        headers: { "content-length": String(17 * 1024 * 1024) },
       }),
   );
   expect(result.ok).toBe(false);
-  expect(result.error).toContain("2400 MB");
+  expect(result.error).toContain("16 MB");
   expect(cancel).toHaveBeenCalledOnce();
 });

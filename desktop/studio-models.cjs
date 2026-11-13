@@ -113,7 +113,7 @@ function createStudioModels(credentials, injected, ledger, beforeImage) {
           try {
             // Every continuation/retry is a separately recorded request, even if
             // the caller supplied an ID for the initial request.
-            const requestTrace = attempts++ === 0 ? trace : { ...trace, callId: undefined };
+            const requestTrace = attempts++ === 0 ? trace : { ...trace, callId: undefined, retryKind: retries ? 'transport' : 'continuation' };
             const result = await call(config, 'chat', { messages }, signal, onProgress, requestTrace);
             if (result.outputTruncated) throw Object.assign(new Error('输出截断'), { outputTruncated: true, partialText: result.partialText || result.text });
             if (!result.text) throw new Error('模型未返回正文，已保留阅读检查点');

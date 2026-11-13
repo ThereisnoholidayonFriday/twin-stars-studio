@@ -1,8 +1,9 @@
-const { hash, read } = require('./service-storage.cjs');
+const { hash, read, pending, storageError } = require('./service-storage.cjs');
 
 // Repair derived data only. Successful observations live in separate notes
 // files and are deliberately never rewritten by these helpers.
 async function readDerivedCache(file) {
+  if (await pending(file)) throw storageError({ code: 'SAVE_PENDING' }, 'recovery', true);
   try { return { value: await read(file) }; }
   catch (error) {
     if (error instanceof SyntaxError) return { value: null, issue: '解析缓存 JSON 已损坏' };

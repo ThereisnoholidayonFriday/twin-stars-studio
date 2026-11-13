@@ -21,17 +21,43 @@ function createDeliveryPackage(controller, guard = async () => {}) {
   async function manifest(runId) {
     const { state } = await controller.snapshot(runId);
     const candidates = [];
-    for (const binding of [state.delivery, state.unreviewed_delivery, state.partial_delivery].filter(Boolean)) {
-      const file = await verifiedPath(controller.root(runId), binding);
-      const data = JSON.parse(await fs.readFile(file, 'utf8'));
-      const revision = Math.max(0, ...[binding.path, ...(data.assets || []).map(a => a.path)].map(name => Number(name.replaceAll('\\', '/').match(/(?:^|\/)(?:(?:partial|delivered_unreviewed)-)?r(\d+)(?:\/|$)/)?.[1] || 0)));
-      candidates.push({ binding, data, revision });
+    const revisionOf = name => Number(String(name || '').replaceAll('\\', '/').match(/(?:^|\/)(?:(?:partial|delivered_unreviewed)-)?r(\d+)(?:\/|$)/)?.[1] || 0);
+    for (const [kind, binding] of Object.entries({ delivery: state.delivery, unreviewed_delivery: state.unreviewed_delivery, partial_delivery: state.partial_delivery }).filter(([, value]) => value)) {
+      let data = null, metadataError;
+      // Inspect only ordering metadata here. A broken historical manifest must
+      // not prevent inspection of a newer candidate. This data is never used
+      // for acceptance until the chosen binding has passed its hash check.
+      try {
+        const file = within(controller.root(runId), binding.path);
+        const realRoot = await fs.realpath(controller.root(runId)), realFile = await fs.realpath(file);
+        within(realRoot, realFile);
+        const bytes = await fs.readFile(realFile);
+        data = JSON.parse(bytes.toString('utf8'));
+        // Revisionless legacy complete manifests need authentic contents to
+        // rank their output revision. Untrusted historical JSON cannot claim
+        // an arbitrarily high revision and supersede a newer bound package.
+        if (crypto.createHash('sha256').update(bytes).digest('hex') !== binding.sha256) throw new Error('历史或当前交付清单已改变或损坏：' + path.basename(file));
+      } catch (error) { metadataError = error; }
+      const revision = revisionOf(binding.path) || (!metadataError ? Math.max(0, ...(Array.isArray(data?.assets) ? data.assets.map(a => revisionOf(a.path)) : [0])) : 0);
+      candidates.push({ binding, data, revision, metadataError, kind });
     }
     if (!candidates.length) return null;
     // Revisions may retain historical complete packages. A later partial export
     // must be usable without confusing it with that old complete delivery.
-    candidates.sort((a, b) => b.revision - a.revision || String(b.data.created_at || '').localeCompare(String(a.data.created_at || '')));
-    const { binding, data } = candidates[0];
+    candidates.sort((a, b) => b.revision - a.revision || String(b.data?.created_at || '').localeCompare(String(a.data?.created_at || '')));
+    // The complete manifest historically has a revisionless path. If corrupt
+    // while the controller is complete it is the current result, never fall
+    // back to an older partial. A non-complete state proves that old complete
+    // package is superseded, so a revisioned newer export may stand alone.
+    const brokenComplete = candidates.find(row => row.kind === 'delivery' && !row.revision && row.metadataError);
+    const selected = state.state === 'complete' && brokenComplete ? brokenComplete : candidates[0];
+    if (!selected.revision && selected.metadataError) throw selected.metadataError;
+    const binding = selected.binding;
+    const verified = await verifiedPath(controller.root(runId), binding);
+    const bytes = await fs.readFile(verified);
+    if (crypto.createHash('sha256').update(bytes).digest('hex') !== binding.sha256) throw new Error('交付清单在读取期间已改变');
+    const data = JSON.parse(bytes.toString('utf8'));
+    const historicalIssues = candidates.filter(row => row !== selected && row.metadataError).map(row => ({ path: row.binding.path, message: row.metadataError.message }));
     const approval = state.approvals.production;
     const issues = [];
     if (!['complete', 'partial', 'delivered_unreviewed'].includes(data.status) || !data.assets?.length) issues.push('交付清单无效');
@@ -43,16 +69,16 @@ function createDeliveryPackage(controller, guard = async () => {}) {
       if (!approval?.asset_ids.includes(asset.asset_id) || attempt?.image?.sha256 !== asset.sha256) issues.push(asset.asset_id + ' 的当前版本已改变');
       if (data.status !== 'delivered_unreviewed' && (!review?.passed || review.stale || review.attempt_id !== attempt?.attempt_id || review.image?.sha256 !== asset.sha256 || review.reviewer_id === attempt?.producer_id)) issues.push(asset.asset_id + ' 需要重新审核');
     }
-    return { binding, data, issues };
+    return { binding, data, issues, historicalIssues };
   }
   async function summary(runId) {
     try {
       const value = await manifest(runId);
       if (!value) return null;
-      const { binding, data, issues } = value;
+      const { binding, data, issues, historicalIssues } = value;
       const support = (data.support_files || []).map(row => path.basename(row.path));
       const contents = ['成图', ...[['完整提示词', name => name.endsWith('.prompt.txt')], ['产品身份图', name => name.includes('.product-reference.')], ['质量记录', name => name.endsWith('.review.json')], ['套图总览', name => name === 'overview.html'], ['风格规范', name => name === 'style-guide.md'], ['版本记录', name => name === 'version-record.json']].filter(([, matches]) => support.some(matches)).map(([label]) => label)];
-      return { version: binding.sha256, status: data.status, createdAt: data.created_at, assetIds: data.assets.map(a => a.asset_id), unfinished: data.unfinished_assets || [], contents, fileCount: data.assets.length + support.length + 1, stale: issues.length > 0, issues };
+      return { version: binding.sha256, status: data.status, createdAt: data.created_at, assetIds: data.assets.map(a => a.asset_id), unfinished: data.unfinished_assets || [], contents, fileCount: data.assets.length + support.length + 1, stale: issues.length > 0, issues, historicalIssues };
     } catch (error) { return { stale: true, issues: [error.message] }; }
   }
   async function inspect(runId, expectedVersion) {

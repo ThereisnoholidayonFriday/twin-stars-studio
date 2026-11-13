@@ -37,7 +37,13 @@ function createCallLedger(profile) {
     }
     // Once a call crossed this boundary it may have been billed. Never replay it.
     if (active.has(callId) || await read(file)) throw new Error('该外部调用已登记，请查询原请求；不会重复提交');
+    if (action === 'chat' && runId) await require('./analysis-budget.cjs').reserveAnalysis(profile, runId, callId, {
+      // Deliberately conservative scheduling allowance, not a provider token or money guarantee.
+      tokens: (trace.requestShape?.textCharacters || 0) + (trace.requestShape?.images || 0) * 8192 + (Number.isSafeInteger(config?.maxOutputTokens) && config.maxOutputTokens > 0 ? config.maxOutputTokens : 32768),
+      retry: !!trace.retryKind,
+    });
     const row = { callId, runId, attemptId, action, role: String(trace.role || action).slice(0, 80), model: String(config?.modelId || 'lovart').slice(0, 200), providerKey: hash(String(config?.baseUrl || 'lovart')), startedAt: new Date().toISOString(), status: 'requesting', usage: null, cost: null };
+    if (trace.retryKind) row.retryKind = String(trace.retryKind).slice(0, 40);
     if (trace.requestShape && /^[a-f0-9]{64}$/.test(trace.requestShape.fingerprint)) {
       row.requestShape = { fingerprint: trace.requestShape.fingerprint };
       for (const key of ['messages', 'textCharacters', 'images']) if (Number.isSafeInteger(trace.requestShape[key]) && trace.requestShape[key] >= 0) row.requestShape[key] = trace.requestShape[key];
@@ -63,6 +69,7 @@ function createCallLedger(profile) {
       row.status = result?.ok === false ? 'uncertain' : 'completed';
       row.usage = normalizedUsage(result?.usage);
       row.cost = normalizedCost(result?.cost);
+      if (action === 'chat' && runId) await require('./analysis-budget.cjs').recordAnalysis(profile, runId, callId, row.usage);
       return result;
     } catch (error) {
       await writes.catch(() => {});

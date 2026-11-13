@@ -9,6 +9,11 @@ const { readDerivedCache, cacheIssue, buildMaterialCache, fragmentMetadata, frag
 const { SOURCE_PROTOCOL, SOURCE_BATCH_SIZE } = require('./source-observer.cjs');
 const PARSER_VERSION = 'studio-materials-3';
 const parserVersion = name => /\.(xlsx|docx|pptx)$/i.test(name) ? PARSER_VERSION + '-' + OFFICE_TEXT_VERSION : PARSER_VERSION;
+function sharedMaterialPaths(profile, files, { protocol, modelKey } = {}) {
+  const root = path.join(profile, 'material-cache-v2');
+  return files.flatMap(file => [path.join(root, 'parsed', hash([parserVersion(file.relativePath), file.sha256, file.relativePath]) + '.json'), ...Array.from({length:file.fragments || 0}, (_,index)=>path.join(root, 'facts', hash([protocol,modelKey,PARSER_VERSION,file.sha256,file.fragmentSignatures?.[index],index])+'.json'))]);
+}
+const recoveryMetadata = error => Object.fromEntries(['code','requestId','ownerRunId','ownerProjectId','consumerRunId','consumerProjectId','sourceTextKey','details'].filter(key=>error?.[key]!==undefined).map(key=>[key,error[key]]));
 // The agent worker proxies materials back to the main process, sharing this
 // queue with chat. Keys include the profile path; unrelated caches run in parallel.
 const analysisQueues = new Map();
@@ -220,9 +225,9 @@ function createMaterialService(profile, folders, notify = () => {}) {
   }
   async function analyzeNow(folderId, notePath, analyzeFragment, signal, onProgress, options) {
     if ((await pendingWrites(path.join(base, id(folderId)))).length) throw Object.assign(new Error('资料缓存存在待提交结果，请先恢复本地保存；不会重新调用模型。'), { category: 'storage', code: 'SAVE_PENDING' });
-    if (options.shared && (await pendingWrites(sharedRoot)).length) throw Object.assign(new Error('共享资料缓存存在待提交结果，请先恢复本地保存；不会重新调用模型。'), { category: 'storage', code: 'SAVE_PENDING' });
     const state = await prepare(folderId);
     if (state.status !== 'ready') throw new Error('资料解析已暂停');
+    require('./material-version-binding.cjs').assertMaterialVersionBinding(state, options.expectedManifest);
     let notes;
     try { notes = await read(notePath, {}); }
     catch (error) { if (error instanceof SyntaxError) throw new Error('阅读笔记缓存已损坏，原记录保留；未重新发送已完成的模型请求'); throw error; }
@@ -325,7 +330,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
           await onProgress(`${cached ? '已复用' : '已读取'} ${file.relativePath} · ${index + 1}/${file.fragments}`, { ...progress, completed, completedFiles });
         } catch (e) {
           if (pausedAnalysis(e, signal)) throw e;
-          failedFragments.push({ index: index + 1, locator, message: e.message, category: e.category || e.errorCategory, code: e.code, httpStatus: e.httpStatus, requestId: e.requestId });
+          failedFragments.push({ index: index + 1, locator, message: e.message, category: e.category || e.errorCategory, httpStatus: e.httpStatus, ...recoveryMetadata(e) });
           errors.push(`${locator}：${e.message}`);
         }
       }
@@ -333,7 +338,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
       const coverageStatus = file.status === 'unsupported' ? 'unsupported' : file.status === 'failed' ? 'parse_failed' : empty ? 'empty' : failedFragments.length ? (failedFragments.every(row => row.deferred) ? 'deferred' : 'analysis_failed') : file.status === 'partial' ? 'partial' : done === file.fragments ? 'analyzed' : 'pending';
       coverage.push({ folderId, fileId: file.id, fileSha256: file.sha256, version: file.version, file: file.relativePath, relativePath: file.relativePath, total: file.fragments || 0, analyzed: done, failedFragments, readError: file.status === 'failed' || empty || errors.length > 0, parseStatus: file.status, coverageStatus, status: file.status === 'parsed' && done === file.fragments && !empty ? 'analyzed' : 'partial', warnings: [...(file.warnings || []), ...(file.reason ? [file.reason] : empty ? ['未提取到可读取的正文或图片'] : []), ...errors] });
     }
-    return { notes: output, coverage, warnings: state.warnings, failure: coverage.flatMap(row => row.failedFragments || []).find(row => !row.deferred), ...(stoppedError ? { analysisStopped: { message: stoppedError.message, category: stoppedError.category || stoppedError.errorCategory || stoppedError.providerResult?.errorCategory, httpStatus: stoppedError.httpStatus || stoppedError.providerResult?.httpStatus, code: stoppedError.code, requestId: stoppedError.requestId } } : {}), complete: !state.warnings.length && coverage.every(f => f.status === 'analyzed') };
+    return { notes: output, coverage, warnings: state.warnings, failure: coverage.flatMap(row => row.failedFragments || []).find(row => !row.deferred), ...(stoppedError ? { analysisStopped: { message: stoppedError.message, category: stoppedError.category || stoppedError.errorCategory || stoppedError.providerResult?.errorCategory, httpStatus: stoppedError.httpStatus || stoppedError.providerResult?.httpStatus, ...recoveryMetadata(stoppedError) } } : {}), complete: !state.warnings.length && coverage.every(f => f.status === 'analyzed') };
   }
   // Export only an authorized, version-checked file. One file per IPC request keeps
   // a large folder from becoming one unbounded base64 payload.
@@ -377,4 +382,4 @@ function createMaterialService(profile, folders, notify = () => {}) {
   }
   return { preflight, prepare, analyze, fragment, fragments, extract, status: folderId => read(manifestPath(folderId)), stop: folderId => stopped.add(id(folderId)) };
 }
-module.exports = { createMaterialService, materialObservationKey, PARSER_VERSION };
+module.exports = { createMaterialService, materialObservationKey, PARSER_VERSION, sharedMaterialPaths };

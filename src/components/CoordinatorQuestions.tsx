@@ -9,21 +9,14 @@ import ProjectRevisionEditor from './ProjectRevisionEditor';
 import ProjectOptionsQuestions from './ProjectOptionsQuestions';
 import DirectionDetails from './DirectionDetails';
 import './CoordinatorQuestions.css';
+import { runSubscriptions, useRunSubscription } from '../runSubscription';
 
 type Props = { project: Project; models: ModelConfig[]; run?: any; onRun?: (run: any) => void; layout?: 'wizard' | 'form'; disabled?: boolean };
 export default function CoordinatorQuestions(props: Props) {
-  const [current, setCurrent] = useState<any>();
-  useEffect(() => {
-    if (props.run || !props.project.skillRunId) return;
-    let alive = true, pending = false;
-    const refresh = async () => { if (pending) return; pending = true; try { const next = await studioCall('runs.get', { id: props.project.skillRunId }); if (alive) setCurrent(next); } catch { /* Parent shows connection errors. */ } finally { pending = false; } };
-    void refresh(); const timer = setInterval(() => void refresh(), 3000);
-    const unsubscribe = window.studioDesktop?.services?.onEvent(event => { if (event.id === props.project.skillRunId) void refresh(); });
-    return () => { alive = false; clearInterval(timer); unsubscribe?.(); };
-  }, [props.project.skillRunId, !!props.run]);
+  const { run: current } = useRunSubscription(props.run ? undefined : props.project.skillRunId);
   const run = props.run || current;
   if (!run?.waiting || !['intake', 'options', 'outline', 'direction'].includes(run.waiting.kind) || run.status !== 'waiting') return null;
-  return <QuestionCard key={`${run.id}:${run.waiting.kind}:${run.waiting.version}`} {...props} run={run} onRun={value => { setCurrent(value); props.onRun?.(value); }} />;
+  return <QuestionCard key={`${run.id}:${run.waiting.kind}:${run.waiting.version}`} {...props} run={run} onRun={value => { runSubscriptions.publish(run.id, value); props.onRun?.(value); }} />;
 }
 function QuestionCard({ project, models, run, onRun, disabled = false, layout = 'wizard' }: Props & { run: any }) {
   const key = `twin-stars:question:${run.id}:${run.waiting.kind}:${run.waiting.version}`;

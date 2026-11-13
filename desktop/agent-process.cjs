@@ -2,8 +2,8 @@ const path = require('node:path');
 const { id } = require('./service-storage.cjs');
 const { createAgentRpc } = require('./agent-rpc.cjs');
 const TASK_METHODS = ['submit', 'get', 'wait', 'list', 'control', 'recover', 'events', 'detail', 'record'];
-const RUN_METHODS = ['start', 'forProject', 'get', 'confirm', 'pause', 'cancel', 'resume', 'retrySave', 'recover', 'image', 'control', 'refreshInputs', 'sourceDelivery', 'events', 'whenIdle', 'shutdown', ...TASK_METHODS.map(name => 'task' + name[0].toUpperCase() + name.slice(1))];
-const SERVICES = { models: ['call', 'text', 'sourceText', 'retrySourceText', 'summarize', 'query'], materials: ['analyze', 'status', 'fragment', 'fragments', 'preflight'], registry: ['content'], web: ['tool'], lovart: ['status', 'generate', 'query'], memory: ['context'], learning: ['capture', 'context', 'assert', 'review', 'delivery'] };
+const RUN_METHODS = ['start', 'forProject', 'get', 'confirm', 'pause', 'cancel', 'resume', 'retrySave', 'recover', 'image', 'control', 'refreshInputs', 'previewInputs', 'sourceDelivery', 'events', 'whenIdle', 'shutdown', ...TASK_METHODS.map(name => 'task' + name[0].toUpperCase() + name.slice(1))];
+const SERVICES = { models: ['call', 'text', 'sourceText', 'retrySourceText', 'summarize', 'query'], materials: ['analyze', 'status', 'fragment', 'fragments', 'preflight', 'prepare'], registry: ['content'], web: ['tool'], lovart: ['status', 'generate', 'query'], memory: ['context'], learning: ['capture', 'context', 'assert', 'review', 'delivery'] };
 
 function createAgentProcess(options) {
   let current, starting, closed = false, lastExit = null;

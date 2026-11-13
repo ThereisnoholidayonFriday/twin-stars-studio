@@ -111,6 +111,40 @@ function verifyEvidenceCoverage(records, coverage, bundle) {
 function verifySourceQuotes(bundle, records) {
   const byId = new Map(records.map(row => [row.id, row]));
   const checks = [], proposed = [];
+  function sourceLocations(source) {
+    if (!source) return [];
+    const locations = [...(source.locations || [])], groups = new Map();
+    for (const row of records) {
+      if (row.kind !== 'source_metadata' || row.metadataType !== 'locations' || row.metadataEncoding !== 'json' || !sameSource(row, source)) continue;
+      const key = row.metadataHash;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    for (const [expectedHash, parts] of groups) {
+      let text = '', end = 0;
+      for (const part of parts.sort((a, b) => a.start - b.start)) {
+        if (part.start < end) continue;
+        if (part.start !== end || part.end - part.start !== part.text.length) break;
+        text += part.text; end = part.end;
+      }
+      try { const parsed = JSON.parse(text); if (Array.isArray(parsed) && hash(parsed) === expectedHash) locations.push(...parsed); } catch {}
+    }
+    const start = source.sourceStart ?? source.start, end = source.sourceEnd ?? source.end;
+    return [...new Map(locations.filter(item => !Number.isInteger(item.offset) || !Number.isInteger(item.end) || !Number.isInteger(start) || !Number.isInteger(end) || item.offset < end && item.end > start).map(item => [JSON.stringify(item), item])).values()];
+  }
+  function mismatch(message, row, source) {
+    const expected = source?.text || '', actual = row.text || row.source?.quote || '';
+    const locations = sourceLocations(source);
+    let firstDifference = 0;
+    while (firstDifference < Math.min(expected.length, actual.length) && expected[firstDifference] === actual[firstDifference]) firstDifference++;
+    const details = { id: row.copy_id || row.requirement_id, sourceId: source?.id || row.source?.source_id || row.source?.locator,
+      file: source?.relativePath || source?.source || source?.fileId, locator: source?.locator, locations: locations.slice(0, 100), locationCount: locations.length, locationsTruncated: locations.length > 100,
+      sourceReference: row.source?.path, sourceStart: source?.sourceStart, sourceEnd: source?.sourceEnd,
+      expected: expected.slice(0, 12000), actual: actual.slice(0, 12000), quote: row.source?.quote,
+      firstDifference, truncated: expected.length > 12000 || actual.length > 12000,
+      instruction: '只修复该来源关联条目；逐字保留原句、数字、单位和换行。修复后重新执行同一严格校验。' };
+    return Object.assign(new Error(message + '：' + details.id + '；来源：' + (details.file || details.sourceId) + (details.locator ? ' · ' + details.locator : '')), { category: 'validation', code: 'COPY_SOURCE_MISMATCH', details });
+  }
   const quoteRecords = (source, quote) => {
     if (!['original_text', 'user_request', 'observation', 'visual_observation'].includes(source.kind)) return [];
     // Real file offsets permit quotes across both package and parent-cache
@@ -134,12 +168,12 @@ function verifySourceQuotes(bundle, records) {
       if (row.origin === 'agent_proposal') continue;
       const sourceId = row.source?.source_id || row.source?.locator;
       const source = byId.get(sourceId);
-      if (!source || source.kind === 'source_metadata') throw new Error('资料要求或文案缺少有效来源 ID：' + (row.requirement_id || row.copy_id));
+      if (!source || source.kind === 'source_metadata') throw mismatch('资料要求或文案缺少有效来源 ID', row, source);
       const quote = row.source?.quote;
       const cited = typeof quote === 'string' && quote.trim() ? quoteRecords(source, quote) : [];
-      if (!cited.length) throw new Error('来源引文与保存的原文不一致：' + (row.copy_id || row.requirement_id));
+      if (!cited.length) throw mismatch('来源引文与保存的原文不一致', row, source);
       const exact = ['original_text', 'user_request'].includes(source.kind);
-      if (role === 'copy_master' && (typeof row.text !== 'string' || !row.text.trim() || exact && !quote.includes(row.text))) throw new Error('准确文案与来源原句不一致：' + row.copy_id);
+      if (role === 'copy_master' && (typeof row.text !== 'string' || !row.text.trim() || exact && !quote.includes(row.text))) throw mismatch('准确文案与来源原句不一致', row, source);
       if (role === 'copy_master' && !exact) proposed.push(row);
       checks.push({ id: row.copy_id || row.requirement_id, source_id: source.id, source_ids: cited.map(row => row.id), quoteVerified: true, originalText: exact, ...(role === 'copy_master' && !exact ? { requiresVisualConfirmation: true } : {}) });
     }

@@ -5,6 +5,9 @@ const hash = value => crypto.createHash('sha256').update(typeof value === 'strin
 const id = value => { if (typeof value !== 'string' || !/^[\w.-]{1,160}$/.test(value) || value === '.' || value === '..') throw new Error('无效标识'); return value; };
 const within = (root, relative) => { const target = path.resolve(root, relative); const rel = path.relative(root, target); if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('路径超出授权范围'); return target; };
 const writes = new Map();
+const storageListeners = new Set();
+const changed = file => { for (const listener of storageListeners) { try { listener(file); } catch {} } };
+function onStorageChange(listener) { storageListeners.add(listener); return () => storageListeners.delete(listener); }
 const pendingSuffix = '.pending-write.json';
 const storageError = (cause, stage, recoverable = false) => Object.assign(new Error(`任务资料未能保存（${cause.code || 'IO_ERROR'}）。原文件已保留；请核对可写性、磁盘空间或文件占用，再重试保存。`, { cause }), { code: cause.code || 'IO_ERROR', category: 'storage', stage, recoverable });
 async function fileHash(file) { try { return hash(await fs.readFile(file)); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } }
@@ -58,7 +61,7 @@ function atomicBytes(file, bytes) {
   // Serialize writes to the same checkpoint; an older write must never replace a newer one.
   const next = (writes.get(key) || Promise.resolve()).catch(() => {}).then(() => writeBytes(target, bytes));
   writes.set(key, next);
-  const cleanup = () => { if (writes.get(key) === next) writes.delete(key); };
+  const cleanup = () => { changed(target); if (writes.get(key) === next) writes.delete(key); };
   next.then(cleanup, cleanup);
   return next;
 }
@@ -93,6 +96,6 @@ async function retryPending(file) {
     }
     await fs.rm(temp, { force: true }); await fs.rm(target + pendingSuffix, { force: true }); return true;
   });
-  writes.set(key, task); const cleanup = () => { if (writes.get(key) === task) writes.delete(key); }; task.then(cleanup, cleanup); return task;
+  writes.set(key, task); const cleanup = () => { changed(target); if (writes.get(key) === task) writes.delete(key); }; task.then(cleanup, cleanup); return task;
 }
-module.exports = { hash, id, within, atomic, atomicBytes, read, pendingWrites, retryPending, storageError };
+module.exports = { hash, id, within, atomic, atomicBytes, read, pending, pendingWrites, retryPending, storageError, onStorageChange };

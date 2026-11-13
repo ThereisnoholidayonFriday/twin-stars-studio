@@ -13,6 +13,7 @@ export type Stage =
   | "review"
   | "complete";
 export type Asset = {
+  runImage?: { runId: string; attemptId: string; sha256: string };
   materialRole?: MaterialRole;
   folderSource?: FolderImportSource;
   sharedAssetId?: string;

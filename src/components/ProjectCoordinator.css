@@ -43,6 +43,8 @@
 .coordinator-recovery { background:#fff8ed; border:1px solid #eed2a9; padding:16px; border-radius:12px; margin:12px 0; overflow-wrap:anywhere; }
 .coordinator-recovery h3 { margin:0; font-size:14px; }
 .coordinator-recovery label,.coordinator-recovery small { display:block; margin:10px 0; }
+.coordinator-recovery pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:280px; overflow:auto; }
+.source-refresh-preview article { margin:12px 0; padding:12px 0; border-top:1px solid var(--line, #eed2a9); }
 .coordinator-scoped-revision { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:16px 0; }
 .coordinator-scoped-revision textarea { flex:1; min-width:220px; min-height:60px; padding:10px; border:1px solid #dce3ef; border-radius:8px; }
 .project-memory-dialog.project-memory-embedded { width:100%; max-height:none; box-shadow:none; margin:16px 0; }

@@ -1,0 +1,15 @@
+{
+  "reviewedOn": "2026-11-13",
+  "model": "mimo-v2.6-pro",
+  "endpoint": "https://token-plan-cn.xiaomimimo.com/v1/chat/completions",
+  "contextUpperTokens": 1048576,
+  "outputRequestLimit": 8192,
+  "reservationBasis": "Full documented multimodal context plus explicit output limit, including reasoning. No estimated per-image token multiplier.",
+  "modelSpecsSource": "https://mimo.mi.com/docs/quick-start/model",
+  "outputContractSource": "https://mimo.mi.com/docs/en-US/quick-start/usage-guide/other/deep-thinking",
+  "subscriptionSource": "https://mimo.mi.com/docs/tokenplan/subscription",
+  "subscriptionUseRestriction": "Official Token Plan terms restrict clearly non-coding automated scripts and custom backends. Applicable permission for this product research test is not established.",
+  "providerPermissionConfirmed": false,
+  "accountBalanceKnown": false,
+  "creditsAreTokens": false
+}

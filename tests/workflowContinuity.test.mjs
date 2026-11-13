@@ -64,9 +64,13 @@ it('exposes and stops the legacy Office validation loop before any new model req
   expect(h.calls).toHaveLength(0);
   // Use the existing explicit refresh path; do not approve old controls or
   // modify evidence in place. With no prior options it must return to options.
-  await h.runner.refreshInputs(h.id, h.input, [h.model], h.job.settings);
+  await expect(h.runner.refreshInputs(h.id, h.input, [h.model], h.job.settings)).rejects.toMatchObject({code:'SOURCE_REFRESH_PREVIEW_REQUIRED'});
+  const preview = await h.runner.previewInputs(h.id, h.input, [h.model], h.job.settings);
+  expect(preview.canConfirm).toBe(true);
+  await h.runner.refreshInputs(h.id, h.input, [h.model], h.job.settings, preview.version);
   await h.runner.whenIdle(h.id);
   expect(await h.runner.get(h.id)).toMatchObject({ status: 'waiting', waiting: { kind: 'options' }, failure: null });
+  expect((await h.runner.get(h.id)).failureChain.some(row=>row.message.includes('COPY-tilt'))).toBe(true);
 }, 60000);
 
 it.each(['storage', 'text-request', 'image-request'])('legacy Office recovery preserves the %s protection and makes no new call', async protection => {

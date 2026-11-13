@@ -10,17 +10,40 @@
 .direction-board article > small { display: block; }
 .direction-board .direction-preview-pending { min-height: 90px; display: grid; place-items: center; text-align: center; color: var(--muted,#69788c); background: var(--panel,#f1f4f8); border-radius: 6px; padding: 12px; font-size: 12px; }
 .direction-board .cq-sample-actions > button { flex: 1; }
-.project-direction-board .direction-board > article {display:grid;grid-template-rows:subgrid;grid-row:span 3;gap:16px;}
-.direction-board .direction-info {min-width:0;}
-.direction-board .direction-info > h4 {line-height:1.5;min-height:1.5em;}
-.direction-board .direction-description > p:first-child {min-height:3.3em;}
-.direction-board .direction-description dl > div {min-height:3.3em;margin:8px 0;}
-.direction-board .direction-media {display:grid;align-content:start;min-width:0;}
+.project-direction-board {container-type:inline-size;}
+/* Shared rows keep each field, revision, preview and action aligned across directions.
+   The information section uses title + nine detail rows + optional revision. */
+.project-direction-board .direction-board {column-gap:16px;row-gap:12px;align-items:stretch;}
+.project-direction-board .direction-board > article {display:grid;grid-template-rows:subgrid;grid-row:span 13;row-gap:12px;}
+.direction-board .direction-info {display:grid;grid-template-rows:subgrid;grid-row:span 11;row-gap:8px;min-width:0;}
+.direction-board .direction-info > h4 {grid-row:1;margin:0;line-height:1.5;}
+.direction-board .direction-description {display:grid;grid-template-rows:subgrid;grid-row:2 / span 9;row-gap:8px;min-width:0;}
+.direction-board .direction-description > .direction-concept {grid-row:1;margin:0;}
+.direction-board .direction-description > dl {display:grid;grid-template-rows:subgrid;grid-row:2 / span 6;row-gap:8px;margin:0;}
+.direction-board .direction-description dl > div {min-width:0;margin:0;}
+.direction-board .direction-description > .direction-protections {grid-row:8;margin:0;}
+.direction-board .direction-description > details {grid-row:9;margin:0;}
+.direction-board .direction-info > .demo-revision-note {grid-row:11;margin:0;align-self:start;}
+.direction-board .direction-media {display:grid;align-content:start;align-self:start;min-width:0;}
 .direction-board .direction-controls {display:grid;align-content:start;gap:8px;min-width:0;}
 .direction-board .direction-controls > small {font-size:12px;color:var(--muted,#687688);}
 .direction-board .direction-controls :is(.demo-actions,.cq-sample-actions) {margin:0;display:grid;grid-template-columns:1fr;gap:8px;}
 .direction-board .direction-controls button {margin:0;min-height:34px;}
+.project-direction-board .demo-samples:where(:has(.demo-preview-button)) > article {grid-row:span 19;}
+.demo-samples.direction-board:where(:has(.demo-preview-button)) .direction-controls {grid-template-rows:subgrid;grid-row:span 7;row-gap:8px;}
+.demo-samples.direction-board:where(:has(.demo-preview-button)) .direction-controls > .demo-actions {grid-template-rows:subgrid;grid-row:span 2;}
+.direction-board :is(.direction-concept,dd,.direction-protections,.demo-revision-note,.direction-controls > small) {overflow-wrap:anywhere;}
+@container(max-width:680px){
+  .project-direction-board .direction-board {grid-template-columns:1fr;}
+  .project-direction-board .direction-board > article {grid-template-rows:auto;grid-row:auto;row-gap:16px;}
+  .direction-board .direction-info,.direction-board .direction-description,.direction-board .direction-description > dl {display:block;grid-row:auto;}
+  .direction-board .direction-info > h4 {margin-bottom:12px;}
+  .direction-board .direction-description > p {margin:8px 0;}
+  .direction-board .direction-description dl > div {margin:8px 0;}
+  .direction-board .direction-description > details {margin-top:8px;}
+  .direction-board .direction-info > .demo-revision-note {margin-top:12px;}
+  .demo-samples.direction-board .direction-controls,.demo-samples.direction-board .direction-controls > .demo-actions {grid-template-rows:none;grid-row:auto;}
+}
 @media(max-width:680px){
   .project-direction-board .direction-board {grid-template-columns:1fr;}
-  .project-direction-board .direction-board>article {grid-template-rows:auto;grid-row:auto;}
 }

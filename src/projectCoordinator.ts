@@ -27,8 +27,8 @@ export const coordinatorStatus: Record<string, string> = {
   queued: '待执行', running: '执行中', waiting: '等你确认', paused: '已暂停',
   blocked: '待处理', complete: '已完成', cancelled: '已取消', delivered_unreviewed: '未审核交付',
 };
-export function currentRunAssetStatus(asset: Asset, records: { attemptId: string; reviewed: boolean }[]): Asset['status'] {
+export function currentRunAssetStatus(asset: Asset, records: { attemptId: string; reviewed: boolean; sha256?: string }[]): Asset['status'] {
   if (!asset.id.startsWith('skill-')) return asset.status;
   const record = records.find(item => asset.id === `skill-${item.attemptId}`);
-  return record?.reviewed ? 'approved' : 'pending';
+  return record?.reviewed && (!record.sha256 || asset.runImage?.sha256 === record.sha256) ? 'approved' : 'pending';
 }
