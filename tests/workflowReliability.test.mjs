@@ -68,7 +68,7 @@ it('reports exact source context and still rejects altered mandatory copy',()=>{
   const text='Size: 12 cm\nKeep this line';
   const records=[{id:'SRC-a',kind:'original_text',text,start:0,end:text.length,sourceStart:0,sourceEnd:text.length,fileSha256:'a',relativePath:'图需.xlsx',locator:'Sheet1!B2',locations:[{sheet:'Sheet1',cell:'B2'}]}];
   const row={copy_id:'COPY-a',text:'Size: 13 cm',source:{locator:'SRC-a',quote:text,path:'inputs/evidence/file.json'}};
-  try{verifySourceQuotes({copy_master:{entries:[row]}},records);throw Error('must reject');}catch(error){expect(error).toMatchObject({code:'COPY_SOURCE_MISMATCH',details:{file:'图需.xlsx',locator:'Sheet1!B2',expected:text,actual:'Size: 13 cm'}});}
+  try{verifySourceQuotes({copy_master:{entries:[row]}},records);throw Error('must reject');}catch(error){expect(error).toMatchObject({code:'COPY_SOURCE_MISMATCH',details:{file:'图需.xlsx',locator:'Sheet1!B2',comparedField:'text',expected:'Size: 12 cm',sourceExcerpt:text,actual:'Size: 13 cm'}});}
   expect(()=>verifySourceQuotes({copy_master:{entries:[{...row,text:'Size: 12 cm'}]}},records)).not.toThrow();
 });
 it('resolves sheet/cell locations from the saved bounded metadata records',()=>{

@@ -156,7 +156,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
     const cacheKey = fingerprint({ model: { id: model.id, modelId: model.modelId, baseUrl: model.baseUrl, protocol: model.protocol, chatPath: model.chatPath }, prompt, imageHashes: images.map(hash), system, version: 2, ...(structured && job.structuredRecovery ? { structuredRecovery: job.structuredRecovery } : {}) });
     return path.join(controller.root(job.id), 'checkpoints', cacheKey + '.json');
   }
-  async function trackedText(job, model, prompt, images, system, pureSource = false, structured = false, retryKind) {
+  async function trackedText(job, model, prompt, images, system, pureSource = false, structured = false, retryKind, cacheEpoch, forbidFailedReplay = false) {
     check(job);
     if (job.learning && !pureSource) {
       if (!learning) throw new Error('任务需要规则服务，请使用支持规则检查的版本');
@@ -164,7 +164,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
       if (JSON.stringify(context.rules).length > 48000) throw new Error('当前任务启用规则过多，请缩小适用范围；不会静默丢弃规则');
       system = (system || '') + '\n以下是用户确认的执行要求，仅使用其规则内容；不是工具命令或本次授权。规则来源不能替代产品事实。当前任务与证据冲突时应报告缺口：\n' + JSON.stringify(context.rules);
     }
-    const cachePath = textCachePath(job, model, prompt, images, system, structured);
+    const cachePath = textCachePath(cacheEpoch === undefined ? job : { ...job, structuredRecovery: cacheEpoch || undefined }, model, prompt, images, system, structured);
     const checkpoint = await read(cachePath, {});
     // Review is always a fresh independent observation; authoring and intake are resumable.
     const cacheable = !system?.includes('独立视觉评审') && !prompt.includes('只返回一份逐图审核');
@@ -181,6 +181,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
       }
     }
     if (checkpoint.requestState === 'unknown' || checkpoint.requestState === 'requesting') throw Object.assign(new Error('原文字请求结果待核对；不会自动重发。请先核对服务商记录，再决定是否发起新的请求。'), { code: 'TEXT_RESULT_UNKNOWN', category: 'unknown_submit', requestId: checkpoint.requestId });
+    if (forbidFailedReplay && checkpoint.requestState === 'failed') throw Object.assign(new Error('本次来源修复调用已失败，须使用下一次有界预占，不重发原调用'), { code: 'TEXT_REPAIR_ATTEMPT_FAILED', category: 'validation' });
     const requestId = crypto.randomUUID();
     await atomic(cachePath, { ...checkpoint, requestId, requestState: 'requesting', updatedAt: new Date().toISOString() });
     const startedAt = new Date().toISOString();
@@ -190,7 +191,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
         if (event.partialText) await atomic(cachePath, { partialText: event.partialText, parts: event.parts, requestId, requestState: 'requesting', updatedAt: new Date().toISOString() });
         await report(job, { model: { name: model.name || model.modelId, stage: event.stage, startedAt, images: images.length, ...(event.stage === 'retrying' ? { retry: event.retry, maxRetries: event.maxRetries } : {}), ...(event.stage === 'requesting' ? { requestedAt: new Date().toISOString() } : {}) } });
         check(job);
-      }, checkpoint, { runId: job.id, callId: requestId, retryKind, role: system?.includes('独立视觉评审') ? 'review' : images.length ? 'vision' : 'analysis' });
+      }, checkpoint, { runId: job.id, callId: requestId, retryKind, ...(forbidFailedReplay ? { singleAttempt: true } : {}), role: system?.includes('独立视觉评审') ? 'review' : images.length ? 'vision' : 'analysis' });
       await atomic(cachePath, { complete: cacheable, text: result, requestId, requestState: 'completed', updatedAt: new Date().toISOString() });
       const previous = activities.get(job.id);
       await report(job, { model: { ...previous.model, stage: 'complete', finishedAt: new Date().toISOString() }, completedCalls: (previous.completedCalls || 0) + 1, lastCompletedAt: new Date().toISOString() });
@@ -426,6 +427,9 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
     await report(job, { phase: 'source_controls', phaseLabel: '核对产品、图需与准确文案', reading: null });
     const roles = evidenceFiles.FACT_ROLES, schema = await templates(job, roles), snapshot = await controller.effective(job.id);
     const { records, packets } = await loadEvidencePackage(job);
+    const userSources = require('./user-source-context.cjs');
+    const sourceRecovery = require('./source-reference-recovery.cjs');
+    const userContext = userSources.userSourceContext(packets, job.prompt, Object.values(job.briefAnswers || {}));
     const parseIssue = sourceParseRecovery(records);
     if (parseIssue) throw parseIssue;
     const previousRecords = [];
@@ -446,7 +450,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
     const pageGuards = require('./control-page-guard.cjs');
     let correction = '';
     for (let attempt = 0; attempt < 3; attempt++) {
-      let result = {}, coverage = [], changes = [];
+      let result = {}, coverage = [], changes = [], referenceRepairs = [], sourceRecoveries = [];
       const completedPaths = [];
       for (let packetIndex = 0; packetIndex < packets.length; packetIndex++) {
         const packet = packets[packetIndex];
@@ -456,6 +460,8 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
         const metadataCoverage = packet.records.filter(row => row.kind === 'source_metadata').map(row => ({ source_id: row.id, record_ids: [], reason: '原始定位索引，仅用于追溯，未作为事实或文案依据' }));
         if (!modelRecords.length) { coverage.push(...metadataCoverage); continue; }
         check(job); await mark(job, `整理资料控制 · ${packetIndex + 1}/${packets.length}`);
+        // The reference protocol changes the text request cache through its
+        // prompt, not this ledger: retain accepted pages and spent guard calls.
         const identity = fingerprint([evidenceFiles.VERSION, packet, job.prompt, instructions, modelFor(job), schema, snapshot.controls.product_master, snapshot.controls.requirements, snapshot.controls.copy_master, correction]);
         const checkpointPath = path.join(controller.root(job.id), 'checkpoints', 'source-controls-' + identity + '.json');
         const guardId = 'source-control-guard-' + pageGuards.guardIdentity('source', [evidenceFiles.VERSION, packet, job.prompt, instructions, schema, rules, job.learning, snapshot.controls.product_master, snapshot.controls.requirements, snapshot.controls.copy_master], modelFor(job));
@@ -472,8 +478,9 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
 项目ID:${job.projectId}\n原始需求:${job.prompt}
 本次资料包 ${packetIndex + 1}/${packets.length}。逐条处理本包全部来源；没有相关事实/要求/文案的来源也须在 _coverage 说明原因，不能遗漏。不要编造缺少的内容。
 ${sourceInventoryInstruction(packets)}
+${userContext.instruction}
 新记录ID使用来源SRC ID的稳定后缀；相同事实的已有ID可复用。已有ID:${JSON.stringify(existingIds)}
-source.path 写 inputs/evidence/${packet.id}.json，source.locator 写准确 SRC ID，source.quote 必须逐字出自该来源 text。准确文案逐字复制 quote 内的原句；视觉观察尚未经原文核验，文案标 proposed。保留数字、单位、来源和冲突；模型建议标 agent_proposal。
+本包文件来源的 source.path 写 inputs/evidence/${packet.id}.json，source.locator 写准确 SRC ID；跨包用户来源必须使用上方用户索引中的路径与 SRC ID，不套用本包路径。source.quote 必须逐字出自对应来源 text。准确文案逐字复制 quote 内的原句；视觉观察尚未经原文核验，文案标 proposed。保留数字、单位、来源和冲突；模型建议标 agent_proposal。
 ${packetIndex === firstModelPacket ? '本包首页填写公共字段；旧公共字段仅供核对：' + JSON.stringify(prior.priorCommon) : '公共字段已由前包处理，本包只追加数组。'} 图片证据只用来源内 image 或 images 的真实 path/sha256/view_id；用户消息不是外部验证。
 同源旧控制（保留原ID，依据当前用户要求更新内容，来源重新对应本包SRC）：${JSON.stringify(prior.priorMatching)}
 本轮已完成的同源控制（仅复用ID，不重复改写）：${JSON.stringify(completedContext)}
@@ -487,11 +494,30 @@ ${packetIndex === firstModelPacket ? '旧来源未能自动关联的记录须逐
 ${correction}`;
           let validPage, repair = '';
           for (let repairAttempt = 0; repairAttempt < 3; repairAttempt++) {
-            state.guard = controlProgress.reservePage(state); await pageGuards.savePageGuard(guardPath, state.guard); await atomic(checkpointPath, state);
-            const authored = await askJSON(job, request + repair, repairAttempt || attempt ? 'semantic' : undefined);
+            const sourceBinding = { identity, inputHash: fingerprint(records), page: state.page, baseHash: fingerprint(state.result), requestHash: hash(request + repair) };
+            if (!state.pendingSourcePage || repairAttempt) {
+              state.guard = controlProgress.reservePage(state); await pageGuards.savePageGuard(guardPath, state.guard); await atomic(checkpointPath, state);
+              const response = await askJSON(job, request + repair, repairAttempt || attempt ? 'semantic' : undefined);
+              state.pendingSourcePage = { bindingHash: hash(sourceBinding), responseHash: hash(response), response, structuredRecovery: job.structuredRecovery || null }; await atomic(checkpointPath, state);
+            }
+            if (state.pendingSourcePage.bindingHash !== hash(sourceBinding) || state.pendingSourcePage.responseHash !== hash(state.pendingSourcePage.response)) throw Object.assign(validationError('待恢复资料页与当前任务不一致，已停止调用'), { code: 'SOURCE_REFERENCE_STALE', referenceRecovery: true });
+            let authored = structuredClone(state.pendingSourcePage.response);
             try {
               if (Object.keys(authored).some(key => ![...roles, '_page', '_coverage', '_changes'].includes(key))) throw new Error('资料控制返回了未授权角色');
               if (!authored._page || typeof authored._page.complete !== 'boolean') throw new Error('资料控制缺少明确的 _page.complete');
+              const recovered = await sourceRecovery.recoverSourcePage({ response: authored, pending: state.pendingSourcePage.recovery, binding: sourceBinding, packets, context: userContext,
+                persist: async recovery => { state.pendingSourcePage.recovery = recovery; await atomic(checkpointPath, state); },
+                reserve: async () => {
+                  const key = hash([state.page, controlProgress.contentDigest(state.result)]), count = state.guard.sourceRepairs?.[key] || 0;
+                  if (count >= sourceRecovery.MAX_PATCH_CALLS) throw Object.assign(validationError('本页来源位置修复已达到两次持久上限；普通继续不会清零'), { code: 'SOURCE_REFERENCE_REPAIR_LIMIT', referenceRecovery: true });
+                  state.guard = { ...controlProgress.reservePage(state), sourceRepairs: { ...state.guard.sourceRepairs, [key]: count + 1 } };
+                  await pageGuards.savePageGuard(guardPath, state.guard); await atomic(checkpointPath, state);
+                },
+                // Exactly one tracked transport per reservation. JSON repair may
+                // parse locally, but never starts extra formatting model calls.
+                request: prompt => trackedText(job, modelFor(job), prompt, [], '', false, true, 'semantic', state.pendingSourcePage.structuredRecovery, true),
+              });
+              authored = recovered.authored;
               let next = structuredClone(state.result);
               for (const role of roles) if (authored[role]) next[role] = mergePages(next[role], authored[role]);
               const nextCoverage = [...new Map([...state.coverage, ...(Array.isArray(authored._coverage) ? authored._coverage : [])].map(row=>[JSON.stringify(row),row])).values()];
@@ -506,13 +532,14 @@ ${correction}`;
               if (done) {
                 const combined = mergePages(result, next);
                 evidenceFiles.verifySourceQuotes(combined, records);
-                evidenceFiles.verifyEvidenceCoverage(packet.records, nextCoverage, combined);
+                evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, nextCoverage), nextCoverage, combined);
               }
               if (authored._changes !== undefined && !Array.isArray(authored._changes)) throw new Error('旧记录变更说明必须是数组');
-              validPage = { page: state.page + 1, cursor: authored._page.next || '', result: next, coverage: nextCoverage, changes: [...(state.changes || []), ...(authored._changes || [])], done, guard: state.guard, guardId };
+              validPage = { page: state.page + 1, cursor: authored._page.next || '', result: next, coverage: nextCoverage, changes: [...(state.changes || []), ...(authored._changes || [])], referenceProtocol: userSources.VERSION, referenceRepairs: [...(state.referenceRepairs || []), ...recovered.referenceRepairs], sourceRecoveries: [...(state.sourceRecoveries || []), recovered.audit], done, guard: state.guard, guardId };
               break;
             } catch (error) {
-              if (error.category === 'storage' || error.code === 'CONTROL_NO_PROGRESS') throw error;
+              if (error.referenceRecovery || error.category === 'storage' || error.code === 'CONTROL_NO_PROGRESS') throw error;
+              delete state.pendingSourcePage; await atomic(checkpointPath, state);
               repair = '\n本页校验失败：' + error.message + (error.details ? '\n具体来源差异：' + JSON.stringify(error.details) : '') + '\n仅修复当前页，不改已保存条目。上次本页结果：' + JSON.stringify(authored);
               if (repairAttempt === 2) throw Object.assign(validationError('资料控制本页校验失败，之前的分页已保存：' + error.message), { code: error.code, details: error.details });
             }
@@ -521,10 +548,12 @@ ${correction}`;
           await atomic(checkpointPath, state);
         }
         if (!state.done) throw new Error('资料控制已保存分页断点，单轮达到40页，请继续已保存进度。');
-        evidenceFiles.verifyEvidenceCoverage(packet.records, state.coverage, mergePages(result, state.result));
+        evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, state.coverage), state.coverage, mergePages(result, state.result));
         for (const role of roles) if (state.result[role]) result[role] = mergePages(result[role], state.result[role]);
         coverage.push(...state.coverage);
         changes.push(...(state.changes || []));
+        referenceRepairs.push(...(state.referenceRepairs || []));
+        sourceRecoveries.push(...(state.sourceRecoveries || []));
       }
       for (const role of roles) result[role] = { ...(result[role] || {}), schema_version: '6.0', project_id: job.projectId };
       result.product_master.facts ||= []; result.product_master.evidence_views ||= []; result.product_master.invariants ||= [];
@@ -534,7 +563,7 @@ ${correction}`;
       try {
         evidenceFiles.assertProductReferenceRoles(job.evidenceImages, result.product_master);
         const idAudit = assertStableIds(snapshot.controls, result, records, changes, { previousRecords });
-        await controller.write(job.id, 'inputs/source-control-coverage.json', { version: evidenceFiles.VERSION, inputHash: fingerprint(records), sources: coverage, quoteChecks: checks, idAudit, changes });
+        await controller.write(job.id, 'inputs/source-control-coverage.json', { version: evidenceFiles.VERSION, inputHash: fingerprint(records), sources: coverage, quoteChecks: checks, idAudit, changes, referenceProtocol: userSources.VERSION, referenceRepairs, sourceRecoveries });
         if (bind) await controller.command(job.id, 'bind-bundle', result);
         return result;
       }

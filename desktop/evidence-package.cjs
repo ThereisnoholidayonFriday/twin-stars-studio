@@ -132,17 +132,21 @@ function verifySourceQuotes(bundle, records) {
     const start = source.sourceStart ?? source.start, end = source.sourceEnd ?? source.end;
     return [...new Map(locations.filter(item => !Number.isInteger(item.offset) || !Number.isInteger(item.end) || !Number.isInteger(start) || !Number.isInteger(end) || item.offset < end && item.end > start).map(item => [JSON.stringify(item), item])).values()];
   }
-  function mismatch(message, row, source) {
-    const expected = source?.text || '', actual = row.text || row.source?.quote || '';
-    const locations = sourceLocations(source);
-    let firstDifference = 0;
-    while (firstDifference < Math.min(expected.length, actual.length) && expected[firstDifference] === actual[firstDifference]) firstDifference++;
+  function mismatch(message, row, source, comparedField = 'source.quote') {
+    const comparison = require('./quote-diagnostics.cjs').quoteDifference(comparedField === 'text' ? row.source?.quote : source?.text, comparedField === 'text' ? row.text : row.source?.quote);
+    const { expected, actual, firstDifference, expectedStart, sourceExcerpt, ...comparisonDetails } = comparison;
+    const quoteStart = comparedField === 'text' ? (source?.text || '').indexOf(row.source?.quote || '') : 0;
+    const differenceSourceOffset = expectedStart !== null && quoteStart >= 0 && source ? (source.sourceStart ?? source.start ?? 0) + quoteStart + expectedStart + firstDifference : null;
+    let locations = sourceLocations(source);
+    const preciseLocations = differenceSourceOffset === null ? [] : locations.filter(item => Number.isInteger(item.offset) && Number.isInteger(item.end) && item.offset <= differenceSourceOffset && differenceSourceOffset < item.end);
+    if (preciseLocations.length) locations = preciseLocations;
     const details = { id: row.copy_id || row.requirement_id, sourceId: source?.id || row.source?.source_id || row.source?.locator,
       file: source?.relativePath || source?.source || source?.fileId, locator: source?.locator, locations: locations.slice(0, 100), locationCount: locations.length, locationsTruncated: locations.length > 100,
       sourceReference: row.source?.path, sourceStart: source?.sourceStart, sourceEnd: source?.sourceEnd,
       expected: expected.slice(0, 12000), actual: actual.slice(0, 12000), quote: row.source?.quote,
-      firstDifference, truncated: expected.length > 12000 || actual.length > 12000,
-      instruction: '只修复该来源关联条目；逐字保留原句、数字、单位和换行。修复后重新执行同一严格校验。' };
+      comparedField, firstDifference, expectedStart, differenceSourceOffset, ...comparisonDetails,
+      sourceExcerpt: sourceExcerpt.slice(0, 12000), recordText: row.text, truncated: expected.length > 12000 || actual.length > 12000 || sourceExcerpt.length > 12000,
+      instruction: `只修复该来源关联条目的 ${comparedField}；recordText 是需求解释，不能用它替代引文。expected 仅为定位上下文，不代表整条需求语义已证实；没有唯一定位时不得猜测。逐字保留原句、数字、单位和换行，修复后重新执行同一严格校验。` };
     return Object.assign(new Error(message + '：' + details.id + '；来源：' + (details.file || details.sourceId) + (details.locator ? ' · ' + details.locator : '')), { category: 'validation', code: 'COPY_SOURCE_MISMATCH', details });
   }
   const quoteRecords = (source, quote) => {
@@ -173,7 +177,7 @@ function verifySourceQuotes(bundle, records) {
       const cited = typeof quote === 'string' && quote.trim() ? quoteRecords(source, quote) : [];
       if (!cited.length) throw mismatch('来源引文与保存的原文不一致', row, source);
       const exact = ['original_text', 'user_request'].includes(source.kind);
-      if (role === 'copy_master' && (typeof row.text !== 'string' || !row.text.trim() || exact && !quote.includes(row.text))) throw mismatch('准确文案与来源原句不一致', row, source);
+      if (role === 'copy_master' && (typeof row.text !== 'string' || !row.text.trim() || exact && !quote.includes(row.text))) throw mismatch('准确文案与来源原句不一致', row, source, 'text');
       if (role === 'copy_master' && !exact) proposed.push(row);
       checks.push({ id: row.copy_id || row.requirement_id, source_id: source.id, source_ids: cited.map(row => row.id), quoteVerified: true, originalText: exact, ...(role === 'copy_master' && !exact ? { requiresVisualConfirmation: true } : {}) });
     }

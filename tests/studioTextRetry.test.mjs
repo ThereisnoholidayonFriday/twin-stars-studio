@@ -10,6 +10,13 @@ const timeout = { ok: false, httpStatus: 524, errorCategory: 'provider_timeout',
 const unavailable = { ok: false, httpStatus: 503, errorCategory: 'provider', error: 'HTTP 503 · service unavailable' };
 const credentials = { list: async () => [] };
 const directories = [];
+
+it.each(['unavailable', 'truncated'])('keeps a reserved field repair to one provider request (%s)', async kind => {
+  let calls = 0;
+  const client = createStudioModels(credentials, async () => { calls++; return kind === 'unavailable' ? unavailable : { ok: false, outputTruncated: true, partialText: '{"source_patches":[' }; });
+  await expect(client.text(config, 'repair source fields', [], undefined, '', undefined, {}, { singleAttempt: true })).rejects.toBeTruthy();
+  expect(calls).toBe(1);
+});
 afterEach(async () => {
   vi.useRealTimers();
   await Promise.all(directories.splice(0).map(directory => fs.rm(directory, { recursive: true, force: true })));

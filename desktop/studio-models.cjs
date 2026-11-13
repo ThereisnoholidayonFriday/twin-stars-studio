@@ -127,10 +127,14 @@ function createStudioModels(credentials, injected, ledger, beforeImage) {
             if (error.outputTruncated) {
               if (!error.partialText?.trim()) throw Object.assign(new Error('模型服务达到单次输出长度上限，但尚未返回正文，无法续写。已保留完成的资料；请检查模型的输出或推理设置。采用服务默认上限时仍受服务端限制，这不是项目费用额度耗尽。'), { code: 'TEXT_NO_BODY', outputTruncated: true });
               partial += error.partialText; parts++;
+              if (trace.singleAttempt === true) {
+                await onProgress?.({ stage: 'failed', partialText: partial, parts });
+                throw Object.assign(new Error('本次字段修复响应被截断，已保存；不会追加续写或自动重试'), { code: 'TEXT_SINGLE_ATTEMPT_TRUNCATED', category: 'validation', outputTruncated: true });
+              }
               await onProgress?.({ stage: 'continuing', partialText: partial, parts });
               break;
             }
-            if (!canRetryText(error) || retries >= 2) throw error;
+            if (trace.singleAttempt === true || !canRetryText(error) || retries >= 2) throw error;
             retries++;
             const delayMs = retries * 500;
             // The workflow callback checks pause/cancel before waiting; call()
