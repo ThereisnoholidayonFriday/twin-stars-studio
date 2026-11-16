@@ -450,7 +450,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
     const pageGuards = require('./control-page-guard.cjs');
     let correction = '';
     for (let attempt = 0; attempt < 3; attempt++) {
-      let result = {}, coverage = [], changes = [], referenceRepairs = [], sourceRecoveries = [];
+      let result = {}, coverage = [], changes = [], referenceRepairs = [], sourceRecoveries = [], savedSourceRecoveries = [], coverageAudits = [];
       const completedPaths = [];
       for (let packetIndex = 0; packetIndex < packets.length; packetIndex++) {
         const packet = packets[packetIndex];
@@ -470,6 +470,17 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
         const cachedPage = await read(checkpointPath, emptyPage);
         const guard = await pageGuards.loadPageGuard(guardPath, identity, cachedPage);
         let state = { ...(cachedPage.invalidReason ? emptyPage : cachedPage), guard, guardId };
+        // Repair only verifiable source aliases in saved pages, before another
+        // request. Keep raw result/cursor intact for old pending cache bindings.
+        let savedReferences = sourceRecovery.recoverSavedSourcePage(state, packets, userContext);
+        evidenceFiles.verifySourceQuotes(mergePages(result, savedReferences.result), records, sourceRecovery.graphOptions(packets, true));
+        if (savedReferences.repairs.length) {
+          const audits = state.savedSourceRecoveries || [];
+          if (!audits.some(audit => audit.beforeHash === savedReferences.audit.beforeHash && audit.inputHash === savedReferences.audit.inputHash)) {
+            state.savedSourceRecoveries = [...audits, savedReferences.audit];
+            await atomic(checkpointPath, state);
+          }
+        }
         completedPaths.push(checkpointPath);
         for (let pagesThisPass = 0; !state.done && pagesThisPass < 40; pagesThisPass++) {
           const existingIds = Object.fromEntries(roles.map(role => [role, Object.values(result[role] || {}).flatMap(value => Array.isArray(value) ? value.map(row => row?.fact_id || row?.requirement_id || row?.copy_id).filter(Boolean) : [])]));
@@ -505,7 +516,7 @@ ${correction}`;
             try {
               if (Object.keys(authored).some(key => ![...roles, '_page', '_coverage', '_changes'].includes(key))) throw new Error('资料控制返回了未授权角色');
               if (!authored._page || typeof authored._page.complete !== 'boolean') throw new Error('资料控制缺少明确的 _page.complete');
-              const recovered = await sourceRecovery.recoverSourcePage({ response: authored, pending: state.pendingSourcePage.recovery, binding: sourceBinding, packets, context: userContext,
+              const recovered = await sourceRecovery.recoverSourcePage({ response: authored, pending: state.pendingSourcePage.recovery, binding: sourceBinding, packets, context: userContext, prior: mergePages(result, savedReferences.result),
                 persist: async recovery => { state.pendingSourcePage.recovery = recovery; await atomic(checkpointPath, state); },
                 reserve: async () => {
                   const key = hash([state.page, controlProgress.contentDigest(state.result)]), count = state.guard.sourceRepairs?.[key] || 0;
@@ -518,24 +529,26 @@ ${correction}`;
                 request: prompt => trackedText(job, modelFor(job), prompt, [], '', false, true, 'semantic', state.pendingSourcePage.structuredRecovery, true),
               });
               authored = recovered.authored;
-              let next = structuredClone(state.result);
+              let next = structuredClone(savedReferences.result);
               for (const role of roles) if (authored[role]) next[role] = mergePages(next[role], authored[role]);
-              const nextCoverage = [...new Map([...state.coverage, ...(Array.isArray(authored._coverage) ? authored._coverage : [])].map(row=>[JSON.stringify(row),row])).values()];
+              let nextCoverage = [...new Map([...savedReferences.coverage, ...(Array.isArray(authored._coverage) ? authored._coverage : [])].map(row=>[JSON.stringify(row),row])).values()];
+              let coverageAudit;
               const done = authored._page.complete;
-              const progress = controlProgress.observePage(state, next, authored._page.next, done);
-              state.guard = progress.guard; await pageGuards.savePageGuard(guardPath, state.guard); await atomic(checkpointPath, state);
-              if (progress.guard.stopped) throw Object.assign(new Error('连续三次没有新增有效控制内容或出现分页循环。已停止调用，请检查当前包和模型响应。'), { category: 'validation', code: progress.guard.stopped });
-              if (!done && (!authored._page.next || !progress.progress)) throw new Error('资料分页没有新增有效记录，覆盖说明和游标变化不算进展');
               // Facts may cite evidence_views returned on a later page. Check
               // textual quotes immediately and the complete fact graph at done.
               evidenceFiles.verifySourceQuotes({ requirements: next.requirements, copy_master: next.copy_master }, records);
               if (done) {
                 const combined = mergePages(result, next);
-                evidenceFiles.verifySourceQuotes(combined, records);
-                evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, nextCoverage), nextCoverage, combined);
+                evidenceFiles.verifySourceQuotes(combined, records, sourceRecovery.graphOptions(packets, true));
+                const checkedCoverage = evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, nextCoverage), nextCoverage, combined, sourceRecovery.graphOptions(packets));
+                nextCoverage = checkedCoverage.coverage; coverageAudit = checkedCoverage.audit;
               }
               if (authored._changes !== undefined && !Array.isArray(authored._changes)) throw new Error('旧记录变更说明必须是数组');
-              validPage = { page: state.page + 1, cursor: authored._page.next || '', result: next, coverage: nextCoverage, changes: [...(state.changes || []), ...(authored._changes || [])], referenceProtocol: userSources.VERSION, referenceRepairs: [...(state.referenceRepairs || []), ...recovered.referenceRepairs], sourceRecoveries: [...(state.sourceRecoveries || []), recovered.audit], done, guard: state.guard, guardId };
+              const progress = controlProgress.observePage(state, next, authored._page.next, done);
+              state.guard = progress.guard; await pageGuards.savePageGuard(guardPath, state.guard); await atomic(checkpointPath, state);
+              if (progress.guard.stopped) throw Object.assign(new Error('连续三次没有新增有效控制内容或出现分页循环。已停止调用，请检查当前包和模型响应。'), { category: 'validation', code: progress.guard.stopped });
+              if (!done && (!authored._page.next || !progress.progress)) throw new Error('资料分页没有新增有效记录，覆盖说明和游标变化不算进展');
+              validPage = { page: state.page + 1, cursor: authored._page.next || '', result: next, coverage: nextCoverage, coverageAudit, changes: [...(state.changes || []), ...(authored._changes || [])], referenceProtocol: userSources.VERSION, referenceRepairs: [...(state.referenceRepairs || []), ...savedReferences.repairs, ...recovered.referenceRepairs], savedSourceRecoveries: state.savedSourceRecoveries || [], sourceRecoveries: [...(state.sourceRecoveries || []), recovered.audit], done, guard: state.guard, guardId };
               break;
             } catch (error) {
               if (error.referenceRecovery || error.category === 'storage' || error.code === 'CONTROL_NO_PROGRESS') throw error;
@@ -546,24 +559,30 @@ ${correction}`;
           }
           state = validPage;
           await atomic(checkpointPath, state);
+          savedReferences = sourceRecovery.recoverSavedSourcePage(state, packets, userContext);
         }
         if (!state.done) throw new Error('资料控制已保存分页断点，单轮达到40页，请继续已保存进度。');
-        evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, state.coverage), state.coverage, mergePages(result, state.result));
-        for (const role of roles) if (state.result[role]) result[role] = mergePages(result[role], state.result[role]);
-        coverage.push(...state.coverage);
+        const checkedCoverage = evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, savedReferences.coverage), savedReferences.coverage, mergePages(result, savedReferences.result), sourceRecovery.graphOptions(packets));
+        if (!state.coverageAudit || state.coverageAudit.resultHash !== checkedCoverage.audit.resultHash) {
+          state.coverage = checkedCoverage.coverage; state.coverageAudit = checkedCoverage.audit;
+          await atomic(checkpointPath, state);
+        }
+        for (const role of roles) if (savedReferences.result[role]) result[role] = mergePages(result[role], savedReferences.result[role]);
+        coverage.push(...checkedCoverage.coverage); coverageAudits.push(state.coverageAudit);
         changes.push(...(state.changes || []));
-        referenceRepairs.push(...(state.referenceRepairs || []));
+        referenceRepairs.push(...(state.referenceRepairs || []), ...savedReferences.repairs);
         sourceRecoveries.push(...(state.sourceRecoveries || []));
+        savedSourceRecoveries.push(...(state.savedSourceRecoveries || []));
       }
       for (const role of roles) result[role] = { ...(result[role] || {}), schema_version: '6.0', project_id: job.projectId };
       result.product_master.facts ||= []; result.product_master.evidence_views ||= []; result.product_master.invariants ||= [];
       result.requirements.requirements ||= []; result.copy_master.entries ||= [];
-      const checks = evidenceFiles.verifySourceQuotes(result, records);
-      evidenceFiles.verifyEvidenceCoverage(records, coverage, result);
+      const checks = evidenceFiles.verifySourceQuotes(result, records, sourceRecovery.graphOptions(packets));
+      const coverageValidation = evidenceFiles.verifyEvidenceCoverage(records, coverage, result, sourceRecovery.graphOptions(packets));
       try {
         evidenceFiles.assertProductReferenceRoles(job.evidenceImages, result.product_master);
         const idAudit = assertStableIds(snapshot.controls, result, records, changes, { previousRecords });
-        await controller.write(job.id, 'inputs/source-control-coverage.json', { version: evidenceFiles.VERSION, inputHash: fingerprint(records), sources: coverage, quoteChecks: checks, idAudit, changes, referenceProtocol: userSources.VERSION, referenceRepairs, sourceRecoveries });
+        await controller.write(job.id, 'inputs/source-control-coverage.json', { version: evidenceFiles.VERSION, inputHash: fingerprint(records), coverageVersion: coverageValidation.audit.version, sources: coverageValidation.coverage, coverageAudits, quoteChecks: checks, idAudit, changes, referenceProtocol: userSources.VERSION, referenceRepairs, sourceRecoveries, savedSourceRecoveries });
         if (bind) await controller.command(job.id, 'bind-bundle', result);
         return result;
       }

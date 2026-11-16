@@ -27,13 +27,14 @@ function userSourceContext(packets, prompt, answers = []) {
     source_id: row.id, path: `inputs/evidence/${packet.id}.json`, start: row.start, end: row.end, text: row.text,
     allowedRanges: userRanges.filter(range => range.start < row.end && range.end > row.start).map(range => ({ start: Math.max(range.start, row.start) - row.start, end: Math.min(range.end, row.end) - row.start })),
   })));
-  return { records, entries, instruction: `当前用户要求的跨包来源索引（与文件正文分开，不是新增批准）：${JSON.stringify(entries)}\n引用用户原句时使用此索引的 source.path、source.locator；不得填写 user_request 或 user:task 别名。origin 为 user_request 或 user_message 的条目只能引用此用户索引，不能改绑文件来源来规避校验；混合要求须区分各自来源。只引用当前实际用户原句，不把模型的解释作为授权。用户来源可能在后续包，当前包可引用；本包覆盖仍须逐条完成，不能以用户来源代替文件覆盖。` };
+  return { records, entries, allRecords: packets.flatMap(packet => packet.records), instruction: `当前用户要求的跨包来源索引（与文件正文分开，不是新增批准）：${JSON.stringify(entries)}\n引用用户原句时使用此索引的 source.path、source.locator；不得填写 user_request 或 user:task 别名。origin 为 user_request 或 user_message 的条目只能引用此用户索引，不能改绑文件来源来规避校验；混合要求须区分各自来源。只引用当前实际用户原句，不把模型的解释作为授权。用户来源可能在后续包，当前包可引用；本包覆盖仍须逐条完成，不能以用户来源代替文件覆盖。` };
 }
 
-function normalizeUserSourceReferences(bundle, context) {
-  const result = structuredClone(bundle), repairs = [], verified = new Map();
-  const reference = (source, recordId) => {
+function normalizeUserSourceReferences(bundle, context, prior = {}) {
+  const result = structuredClone(bundle), repairs = [], verified = new Map(), questionContexts = new Map();
+  const reference = (source, recordId, allowQuestionContext = false) => {
     if (!source || typeof source !== 'object') return source;
+    if (!allowQuestionContext && source.source_scope === 'unresolved_context') throw failure(source, '未决问题上下文不能充当用户事实或授权', recordId);
     const ids = [source.source_id, source.locator].filter(value => value !== undefined && value !== '');
     const alias = ids.some(value => ALIASES.has(value)) || ALIASES.has(source.path);
     const current = ids.some(value => context.entries.some(entry => entry.source_id === value));
@@ -44,15 +45,18 @@ function normalizeUserSourceReferences(bundle, context) {
       if (source.path && !ALIASES.has(source.path) && source.path !== entry.path) return false;
       try {
         verifySourceQuotes({ requirements: { requirements: [{ requirement_id: recordId, source: { locator: entry.source_id, quote: source.quote } }] } }, context.records);
-        return true;
+        // A literal occurrence in a generated question is not a user answer.
+        return allowQuestionContext || entry.allowedRanges.some(range => entry.text.slice(range.start, range.end).includes(source.quote));
       } catch { return false; }
     });
     if (candidates.length !== 1) throw failure(source, '用户来源别名无法唯一对应当前用户原句；保留原结果等待修正');
     const entry = candidates[0];
-    verified.set(recordId, entry.source_id);
-    if (!alias) return source;
-    repairs.push({ recordId, from: structuredClone(source), source_id: entry.source_id, path: entry.path });
-    return { ...source, path: entry.path, locator: entry.source_id, ...(source.source_id !== undefined ? { source_id: entry.source_id } : {}) };
+    const contextOnly = !entry.allowedRanges.some(range => entry.text.slice(range.start, range.end).includes(source.quote));
+    if (!contextOnly) verified.set(recordId, entry.source_id);
+    else questionContexts.set(recordId, entry.source_id);
+    if (!alias && (!contextOnly || source.source_scope === 'unresolved_context')) return source;
+    repairs.push({ recordId, from: structuredClone(source), source_id: entry.source_id, path: entry.path, ...(contextOnly ? { rule: 'recorded-question-context-only' } : {}) });
+    return { ...source, path: entry.path, locator: entry.source_id, ...(source.source_id !== undefined ? { source_id: entry.source_id } : {}), ...(contextOnly ? { source_scope: 'unresolved_context' } : {}) };
   };
   for (const [role, key, idKey] of [['requirements', 'requirements', 'requirement_id'], ['copy_master', 'entries', 'copy_id']]) {
     for (const row of result[role]?.[key] || []) {
@@ -63,18 +67,39 @@ function normalizeUserSourceReferences(bundle, context) {
       }
     }
   }
-  for (const row of result.product_master?.facts || []) {
+  const productRows = [
+    ...(result.product_master?.facts || []).map(row => ({ row, id: row.fact_id })),
+    ...require('./source-coverage.cjs').PRODUCT_COLLECTIONS.flatMap(([key, idKey, kind]) => (result.product_master?.[key] || []).filter(row => row && typeof row === 'object').map(row => ({ row, id: row[idKey], contextOnly: kind === 'gap' }))),
+  ];
+  for (const { row, id, contextOnly } of productRows) {
     if (row.origin === 'agent_proposal') continue;
-    if (row.source) row.source = reference(row.source, row.fact_id);
-    for (const key of ['sources', 'evidence', 'evidence_ids']) if (Array.isArray(row[key])) row[key] = row[key].map(source => reference(source, row.fact_id));
+    if (row.source) row.source = reference(row.source, id, contextOnly);
+    for (const key of ['sources', 'evidence', 'evidence_ids']) if (Array.isArray(row[key])) row[key] = row[key].map(source => reference(source, id, contextOnly));
+  }
+  // Named evidence nodes can themselves carry a user alias. Resolve their
+  // source objects, retaining node IDs and every non-reference field.
+  for (const key of ['evidence_sources', 'evidence_views']) for (const row of result.product_master?.[key] || []) {
+    const id = row.evidence_id || row.view_id;
+    if (row.source) row.source = reference(row.source, id);
+    else {
+      const normalized = reference(row, id);
+      Object.assign(row, normalized);
+    }
+    for (const field of ['sources', 'evidence', 'evidence_ids']) if (Array.isArray(row[field])) row[field] = row[field].map(source => reference(source, id));
   }
   // Coverage aliases have no quote of their own. Resolve only via the actual
   // cited records, never by a model's reason text or a guess at a source ID.
   if (Array.isArray(result._coverage)) for (const row of result._coverage) {
     if (!ALIASES.has(row.source_id)) continue;
     const ids = Array.isArray(row.record_ids) ? row.record_ids : [];
-    const targets = new Set(ids.map(id => verified.get(id)));
-    if (!ids.length || targets.size !== 1 || targets.has(undefined)) throw failure({ source_id: row.source_id }, '用户来源覆盖别名缺少唯一且已核实的条目引用');
+    const combined = require('./control-pages.cjs').mergePages(prior, Object.fromEntries(Object.entries(result).filter(([key]) => !key.startsWith('_'))));
+    const checks = verifySourceQuotes(combined, context.allRecords || context.records, { allowUnresolved: true });
+    const targets = new Set(ids.flatMap(id => {
+      const citations = checks.filter(check => check.id === id && !check.deferred).flatMap(check => check.source_ids);
+      const gap = require('./source-coverage.cjs').targetIndex(combined).get(id)?.kind === 'gap';
+      return citations.length ? citations : [verified.get(id) || (gap ? questionContexts.get(id) : undefined)];
+    }));
+    if (!ids.length || targets.size !== 1 || !context.records.some(record => targets.has(record.id))) throw failure({ source_id: row.source_id }, '用户来源覆盖别名缺少唯一且已核实的条目引用');
     row.source_id = [...targets][0];
   }
   return { result, repairs };

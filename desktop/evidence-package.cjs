@@ -90,25 +90,10 @@ function assertProductReferenceRoles(images, product) {
   const nonProduct = new Set((images || []).filter(image => image.materialRole !== 'product' && (image.materialRoles || [image.materialRole]).some(role => ['reference', 'training', 'custom'].includes(role))).map(image => image.sha256));
   if (product?.evidence_views?.some(view => nonProduct.has(view.sha256))) throw new Error('参考图、培训或自定义图片不能充当产品身份；请依据产品图修正 evidence_views');
 }
-function recordIds(bundle) {
-  const ids = new Set();
-  for (const [role, key, idKey] of [['product_master', 'facts', 'fact_id'], ['requirements', 'requirements', 'requirement_id'], ['copy_master', 'entries', 'copy_id']]) {
-    for (const row of bundle?.[role]?.[key] || []) if (typeof row?.[idKey] === 'string' && row[idKey]) ids.add(row[idKey]);
-  }
-  return ids;
+function verifyEvidenceCoverage(records, coverage, bundle, options = {}) {
+  return require('./source-coverage.cjs').normalizeCoverage(records, coverage, bundle, options);
 }
-function verifyEvidenceCoverage(records, coverage, bundle) {
-  const ids = recordIds(bundle), expected = new Set(records.map(row => row.id)), seen = new Set();
-  for (const row of coverage || []) {
-    if (!expected.has(row.source_id)) throw new Error('资料覆盖记录引用未知来源：' + row.source_id);
-    if (!Array.isArray(row.record_ids) || typeof row.reason !== 'string' || !row.reason.trim()) throw new Error('资料覆盖记录缺少处理说明：' + row.source_id);
-    if (row.record_ids.some(id => !ids.has(id))) throw new Error('资料覆盖记录引用不存在的事实/需求/文案：' + row.source_id);
-    seen.add(row.source_id);
-  }
-  const missing = records.filter(row => !seen.has(row.id));
-  if (missing.length) throw new Error('尚未处理这些来源记录：' + missing.map(row => row.id).join('、'));
-}
-function verifySourceQuotes(bundle, records) {
+function verifySourceQuotes(bundle, records, options = {}) {
   const byId = new Map(records.map(row => [row.id, row]));
   const checks = [], proposed = [];
   function sourceLocations(source) {
@@ -184,58 +169,7 @@ function verifySourceQuotes(bundle, records) {
   }
   const product = bundle.product_master || {};
   const requirements = new Map((bundle.requirements?.requirements || []).map(row => [row.requirement_id, row]));
-  const evidence = new Map([...(product.evidence_sources || []).map(row => [row.evidence_id, row]), ...(product.evidence_views || []).map(row => [row.view_id, row])]);
-  const factReference = (fact, reference, visited = new Set()) => {
-    const key = typeof reference === 'string' ? reference : reference?.source_id || (byId.has(reference?.locator) ? reference.locator : reference?.evidence_id || reference?.view_id || reference?.locator);
-    const raw = byId.get(key);
-    if (raw && raw.kind !== 'source_metadata') {
-      const quote = typeof reference === 'object' ? reference.quote : undefined;
-      const cited = quote === undefined ? [raw] : typeof quote === 'string' && quote.trim() ? quoteRecords(raw, quote) : [];
-      if (!cited.length) throw new Error('事实来源引文与保存的原文不一致：' + fact.fact_id);
-      checks.push({ id: fact.fact_id, source_id: raw.id, source_ids: cited.map(row => row.id), quoteVerified: quote !== undefined, originalText: ['original_text', 'user_request'].includes(raw.kind) });
-      return;
-    }
-    if (typeof key !== 'string' || !evidence.has(key) || visited.has(key)) throw new Error('产品事实引用未知来源：' + fact.fact_id);
-    const item = evidence.get(key); visited.add(key);
-    if (item.source || byId.has(item.source_id || item.locator)) return factReference(fact, item.source || item, visited);
-    // V6 permits evidence-view/document IDs instead of per-fact source quotes.
-    // Resolve those IDs back to saved evidence; a model-created declaration by
-    // itself is not proof that the image or original file was supplied.
-    const cited = records.filter(row => row.kind !== 'source_metadata' && (
-      item.view_id ? [row.image, ...(row.images || [])].filter(Boolean).some(image => item.path && item.sha256 && image.path === item.path && image.sha256 === item.sha256)
-        : item.sha256 && row.fileSha256 === item.sha256 && (item.locator === row.locator || item.locator === row.source)
-    ));
-    if (!cited.length) throw new Error('产品事实证据未绑定已保存来源：' + fact.fact_id);
-    if (item.quote !== undefined && !cited.some(row => typeof item.quote === 'string' && item.quote.trim() && quoteRecords(row, item.quote).length)) throw new Error('事实来源引文与保存的原文不一致：' + fact.fact_id);
-    checks.push({ id: fact.fact_id, evidence_id: key, source_ids: cited.map(row => row.id), quoteVerified: item.quote !== undefined, originalText: cited.every(row => ['original_text', 'user_request'].includes(row.kind)) });
-  };
-  for (const fact of product.facts || []) {
-    if (fact.origin === 'agent_proposal') continue;
-    const references = fact.source ? [fact.source] : [];
-    for (const key of ['sources', 'evidence', 'evidence_ids']) {
-      if (fact[key] !== undefined && !Array.isArray(fact[key])) throw new Error('产品事实来源列表格式无效：' + fact.fact_id);
-      references.push(...(fact[key] || []));
-    }
-    const requirementIds = fact.requirement_ids?.length ? fact.requirement_ids : fact.requirement_id ? [fact.requirement_id] : [];
-    if (!Array.isArray(requirementIds)) throw new Error('产品事实需求引用格式无效：' + fact.fact_id);
-    for (const key of requirementIds) {
-      const requirement = requirements.get(key);
-      if (!requirement) throw new Error('产品事实引用未知需求：' + fact.fact_id);
-      if (requirement.origin !== 'agent_proposal') references.push(requirement.source);
-    }
-    // User-supplied facts do not need independent external substantiation. Old
-    // controls may link them by literal requirement text or the user message.
-    if (!references.length && ['user_document', 'user_message', 'user_file'].includes(fact.origin) && typeof fact.text === 'string' && fact.text.trim()) {
-      const requirement = [...requirements.values()].find(row => ['user_document', 'user_message', 'user_file'].includes(row.origin) && row.text?.includes(fact.text));
-      if (requirement) references.push(requirement.source);
-      else {
-        const user = records.find(row => row.kind === 'user_request' && row.text.includes(fact.text));
-        if (user) references.push({ locator: user.id, quote: fact.text });
-      }
-    }
-    if (!references.length) throw new Error('产品事实缺少可追溯来源：' + fact.fact_id);
-    for (const reference of references) factReference(fact, reference);
-  }
+  checks.push(...require('./fact-reference-graph.cjs').verifyFactReferences(product, requirements, records, quoteRecords, options));
   for (const row of proposed) row.status = 'proposed';
   return checks;
 }
