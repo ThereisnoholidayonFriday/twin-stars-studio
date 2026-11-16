@@ -87,6 +87,10 @@ it.each(['open-page', 'completed-packet', 'typed-legacy', 'unknown-source', 'unr
   const guard = JSON.parse(await fs.readFile(path.join(dir, checkpoint.state.guardId + '.json'), 'utf8'));
   expect(guard.calls).toBe(mode === 'open-page' ? 16 : 15); expect(guard.sourceRepairs).toEqual({ historical: 2 });
   const bound = (await controller.snapshot(runId)).controls.product_master.facts[0];
-  expect(bound).toMatchObject({ fact_id: 'F-user', text: '用户选择近圆', origin: 'user_request', status: 'proposed' });
+  expect(bound).toMatchObject({ fact_id: 'F-user', text: '用户选择近圆', origin: 'user_message', status: 'proposed' });
   expect(bound.evidence[0].locator).toMatch(/^SRC-/);
+  const authored=JSON.parse(await fs.readFile(path.join(controller.root(runId),'inputs/source-controls-authored.json'),'utf8'));
+  expect(authored.product_master.facts[0].origin).toBe('user_request');
+  const adapter=JSON.parse(await fs.readFile(path.join(controller.root(runId),'inputs/source-control-adapter.json'),'utf8'));
+  expect(adapter.changes).toContainEqual({rule:'user-origin-alias',role:'product_master',id:'F-user',before:'user_request',after:'user_message'});
 }, 60000);

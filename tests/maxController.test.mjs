@@ -15,6 +15,10 @@ it('uses the real V6 program to gate options, outline, prompt compilation and lo
   await controller.command(run, 'bind-bundle', controls);
   await expect(controller.command(run, 'reserve-attempt', undefined, { asset: 'D1-0', producerId: 'test-producer' })).rejects.toThrow(/authorized/);
   const prepared = await controller.command(run, 'prepare-plan');
+  const beforeProposalQuery = await fs.readFile(path.join(controller.root(run), 'control/workflow_state.json'), 'utf8');
+  await expect(controller.planProposals(run, 'stale-scope')).rejects.toThrow('方案范围已更新');
+  expect(await controller.planProposals(run, prepared.scope_hash)).toEqual([]);
+  expect(await fs.readFile(path.join(controller.root(run), 'control/workflow_state.json'), 'utf8')).toBe(beforeProposalQuery);
   await expect(controller.command(run, 'approve-plan', { source: user, scope_hash: 'expired', sample_asset_ids: prepared.sample_asset_ids, approved_requirement_ids: [] })).rejects.toThrow(/scope_hash/);
   await controller.command(run, 'approve-plan', { source: user, scope_hash: prepared.scope_hash, sample_asset_ids: prepared.sample_asset_ids, approved_requirement_ids: [] });
   const compiled = await compileFixture(controller, run); expect(compiled.assets).toHaveLength(6);

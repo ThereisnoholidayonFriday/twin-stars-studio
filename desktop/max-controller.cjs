@@ -43,7 +43,8 @@ function createMaxController(profile) {
       if (payload !== undefined) { const file = path.join(directory, 'inputs', hash(payload) + '.json'); await atomic(file, payload); args.push('--file', file); }
       for (const [field, flag] of Object.entries({ asset: '--asset', producerId: '--producer-id', attemptId: '--attempt-id' })) if (params[field]) args.push(flag, id(params[field]));
       const invoke = async () => {
-        const stdout = await execute(path.join(await skillRoot(runId), 'twin-stars-agent-max', 'scripts', 'twin_stars.py'), args, directory);
+        const script = path.join(await skillRoot(runId), 'twin-stars-agent-max', 'scripts', 'twin_stars.py');
+        const stdout = await execute(path.join(resources(), 'adapters', 'max_control_v1.py'), [script, ...args], directory);
         return JSON.parse(stdout.trim());
       };
       if (['status', 'validate', 'export-controls'].includes(action)) return invoke();
@@ -77,7 +78,12 @@ function createMaxController(profile) {
     for (const [role, flag] of Object.entries(flags)) if (state.artifacts[role]) args.push('--' + flag, ['prompt_source', 'revision_ledger', 'prompt_package', 'plan'].includes(role) ? within(directory, state.artifacts[role].path) : within(directory, path.relative(directory, path.join(exported.path, role + '.json'))));
     const output = path.join(directory, 'control', 'compiled-prompts.json');
     args.push('--output', output);
-    await execute(path.join(await skillRoot(runId), 'commerce-visual-strategy', 'scripts', 'compile_prompt_package.py'), args, directory);
+    const compiler = path.join(await skillRoot(runId), 'commerce-visual-strategy', 'scripts', 'compile_prompt_package.py');
+    const adapter = path.join(resources(), 'adapters', 'compile_prompt_v1.py');
+    await execute(adapter, [compiler, ...args], directory);
+    const audit = { version: 'studio-prompt-origin-adapter-1', pinnedCompilerSha256: hash(await fs.readFile(compiler)), adapterSha256: hash(await fs.readFile(adapter)), controlAdapterSha256: hash(await fs.readFile(path.join(resources(), 'adapters', 'max_control_v1.py'))), outputSha256: hash(await fs.readFile(output)) };
+    await write(runId, 'control/studio-prompt-adapter-' + hash(audit) + '.json', audit);
+    await write(runId, 'control/studio-prompt-adapter.json', audit);
     return read(output);
   }
   async function effective(runId) {
@@ -87,11 +93,17 @@ function createMaxController(profile) {
     for (const role of Object.keys(snapshotValue.controls)) snapshotValue.controls[role] = await read(within(root(runId), path.relative(root(runId), path.join(result.path, role + '.json'))));
     return snapshotValue;
   }
+  async function planProposals(runId, scopeHash) {
+    const script = path.join(await skillRoot(runId), 'twin-stars-agent-max', 'scripts', 'twin_stars.py');
+    const result = JSON.parse(await execute(path.join(resources(), 'adapters', 'max_control_v1.py'), [script, 'studio-plan-proposals', '--project-root', root(runId)], root(runId)));
+    if (!scopeHash || result.scope_hash !== scopeHash || !Array.isArray(result.requirement_ids)) throw new Error('方案范围已更新，不能复用待确认需求清单');
+    return result.requirement_ids;
+  }
   async function convertImage(runId, source, target, format, size = []) {
     within(root(runId), source); within(root(runId), target);
     await execute(path.join(await runtime(runId), 'adapters', 'image_convert.py'), [root(runId), source, target, format, ...size.map(String)], root(runId));
     return { path: target, sha256: hash(await fs.readFile(within(root(runId), target))) };
   }
-  return { root, skillRoot, command, snapshot, effective, write, compile, execute, convertImage, read: (runId, relative) => read(within(root(runId), relative)) };
+  return { root, skillRoot, command, snapshot, effective, planProposals, write, compile, execute, convertImage, read: (runId, relative) => read(within(root(runId), relative)) };
 }
 module.exports = { createMaxController };

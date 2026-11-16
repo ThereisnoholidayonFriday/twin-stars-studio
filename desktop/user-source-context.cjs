@@ -79,13 +79,29 @@ function normalizeUserSourceReferences(bundle, context, prior = {}) {
   // Named evidence nodes can themselves carry a user alias. Resolve their
   // source objects, retaining node IDs and every non-reference field.
   for (const key of ['evidence_sources', 'evidence_views']) for (const row of result.product_master?.[key] || []) {
-    const id = row.evidence_id || row.view_id;
-    if (row.source) row.source = reference(row.source, id);
+    const id = row.evidence_id || row.view_id || row.source_id || row.locator;
+    // A catalog definition identifies a saved source; it makes no assertion.
+    // Canonical identity is sufficient here. Consumers still need exact quotes.
+    const definition = source => {
+      if (!source || typeof source !== 'object' || typeof source.quote === 'string' && source.quote.trim()) return reference(source, id);
+      const ids = [source.source_id, source.locator].filter(Boolean);
+      const known = context.entries.filter(entry => ids.includes(entry.source_id));
+      if (known.length === 1 && ids.every(key => key === known[0].source_id || ALIASES.has(key)) && (!source.path || source.path === known[0].path || ALIASES.has(source.path))) {
+        const entry = known[0];
+        if (ids.some(key => ALIASES.has(key)) || ALIASES.has(source.path)) {
+          repairs.push({ recordId: id, rule: 'catalog-identity-only', from: structuredClone(source), source_id: entry.source_id, path: entry.path });
+          return { ...source, path: entry.path, locator: entry.source_id, ...(source.source_id !== undefined ? { source_id: entry.source_id } : {}) };
+        }
+        return source;
+      }
+      return reference(source, id);
+    };
+    if (row.source) row.source = definition(row.source);
     else {
-      const normalized = reference(row, id);
+      const normalized = definition(row);
       Object.assign(row, normalized);
     }
-    for (const field of ['sources', 'evidence', 'evidence_ids']) if (Array.isArray(row[field])) row[field] = row[field].map(source => reference(source, id));
+    for (const field of ['sources', 'evidence', 'evidence_ids']) if (Array.isArray(row[field])) row[field] = row[field].map(definition);
   }
   // Coverage aliases have no quote of their own. Resolve only via the actual
   // cited records, never by a model's reason text or a guess at a source ID.
@@ -93,7 +109,7 @@ function normalizeUserSourceReferences(bundle, context, prior = {}) {
     if (!ALIASES.has(row.source_id)) continue;
     const ids = Array.isArray(row.record_ids) ? row.record_ids : [];
     const combined = require('./control-pages.cjs').mergePages(prior, Object.fromEntries(Object.entries(result).filter(([key]) => !key.startsWith('_'))));
-    const checks = verifySourceQuotes(combined, context.allRecords || context.records, { allowUnresolved: true });
+    const checks = verifySourceQuotes(combined, context.allRecords || context.records, { allowUnresolved: true, userRanges: new Map(context.entries.map(entry => [entry.source_id, entry.allowedRanges])) });
     const targets = new Set(ids.flatMap(id => {
       const citations = checks.filter(check => check.id === id && !check.deferred).flatMap(check => check.source_ids);
       const gap = require('./source-coverage.cjs').targetIndex(combined).get(id)?.kind === 'gap';

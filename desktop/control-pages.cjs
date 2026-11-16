@@ -10,7 +10,7 @@ function validateKeys(value) {
   }
 }
 const identity = (value, location) => {
-  const key = { assets:'asset_id',asset_layers:'asset_id',requirements:'requirement_id',entries:'copy_id',evidence_views:'view_id',facts:'fact_id',sources:'source_id',references:'reference_id',directions:'direction_id',profiles:'profile_id',revisions:'revision_id',coverage:'question_id' }[location.split('.').at(-1)];
+  const key = { assets:'asset_id',asset_layers:'asset_id',requirements:'requirement_id',entries:'copy_id',evidence_views:'view_id',evidence_sources:value?.evidence_id?'evidence_id':'source_id',facts:'fact_id',invariants:'invariant_id',unknown_regions:'unknown_id',forbidden_changes:'forbid_id',brand_rules:'rule_id',sources:'source_id',references:'reference_id',directions:'direction_id',profiles:'profile_id',revisions:'revision_id',coverage:'question_id' }[location.split('.').at(-1)];
   return key && value?.[key] ? key + ':' + value[key] : undefined;
 };
 function mergePages(left, right, location = '') {

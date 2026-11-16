@@ -36,6 +36,13 @@ for (const file of serverFiles) {
 const manifest = JSON.parse(await fs.readFile('resources/skills-manifest.json', 'utf8'));
 const installed = JSON.parse(await fs.readFile(path.join(root, 'resources', 'studio-resources', 'skills-manifest.json'), 'utf8'));
 assert.deepEqual(installed, manifest);
+// Software adapters are outside the pinned skill manifest, but must still be
+// present and byte-identical to the reviewed release source.
+for (const name of ['compile_prompt_v1.py', 'max_control_v1.py']) {
+  const relative = path.join('adapters', name);
+  assert.equal(Buffer.compare(await fs.readFile(path.join('resources', relative)), await fs.readFile(path.join(root, 'resources', 'studio-resources', relative))), 0, `Stale or missing software adapter: ${name}`);
+  checked++;
+}
 const metadata = JSON.parse(asar.extractFile(archive, 'package.json').toString());
 assert.equal(metadata.version, process.argv[3] || '0.1.28-beta.1');
 const result = { ok: true, root, checkedFiles: checked, skillVersion: manifest.version, appVersion: metadata.version };

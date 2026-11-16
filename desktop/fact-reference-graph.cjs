@@ -26,7 +26,7 @@ function verifyFactReferences(product, requirements, records, quoteRecords, opti
     }
     fail('FACT_REFERENCE_UNKNOWN', kind === 'requirement' ? '产品事实引用未知需求' : '产品事实引用未知来源', fact, trail);
   };
-  const visit = (fact, reference, trail = []) => {
+  const visit = (fact, reference, trail = [], inheritedQuote) => {
     const checkStart = checks.length;
     const key = typeof reference === 'string' ? reference : reference?.source_id || reference?.evidence_id || reference?.view_id || reference?.locator;
     const trace = [...trail, key];
@@ -38,12 +38,18 @@ function verifyFactReferences(product, requirements, records, quoteRecords, opti
       if (new Set(ids).size > 1) fail('FACT_REFERENCE_CONFLICT', '产品事实来源标识冲突', fact, trace);
     }
     const record = raw.get(key);
+    const quote = (typeof reference === 'object' ? reference?.quote : undefined) ?? inheritedQuote;
     let leaves;
     if (record) {
       if (record.kind === 'source_metadata') fail('FACT_REFERENCE_METADATA', '产品事实不能引用定位元数据作为正文', fact, trace);
       const expectedPath = options.sourcePaths?.get(key);
       if (reference?.path && expectedPath && reference.path !== expectedPath) fail('FACT_REFERENCE_PATH', '产品事实来源路径与 SRC 不一致', fact, trace);
-      if (reference?.fileSha256 && reference.fileSha256 !== record.fileSha256) fail('FACT_REFERENCE_HASH', '产品事实原文件哈希不一致', fact, trace);
+      for (const field of ['fileSha256', 'file_sha256']) if (reference?.[field] && reference[field] !== record.fileSha256) fail('FACT_REFERENCE_HASH', '产品事实原文件哈希不一致', fact, trace);
+      if (record.kind === 'user_request') {
+        if (typeof quote !== 'string' || !quote.trim()) fail('FACT_REFERENCE_QUOTE', '用户事实引用缺少逐字引文', fact, trace);
+        const ranges = options.userRanges?.get(key);
+        if (ranges && !options.unresolvedIds?.has(fact.fact_id) && !ranges.some(range => record.text.slice(range.start, range.end).includes(quote))) fail('FACT_REFERENCE_CONTEXT', '提问或模型说明不能作为用户事实证据', fact, trace);
+      }
       leaves = [record];
     } else {
       if (trail.includes(key)) fail('FACT_REFERENCE_CYCLE', '产品事实证据引用形成循环', fact, trace);
@@ -52,7 +58,7 @@ function verifyFactReferences(product, requirements, records, quoteRecords, opti
       if (node.origin === 'agent_proposal') fail('FACT_REFERENCE_PROPOSAL', '模型建议不能充当已验证产品证据', fact, trace);
       const links = refs(node);
       if (!links.length && raw.has(node.source_id || node.locator)) links.push({ ...node, evidence_id: undefined, view_id: undefined });
-      if (links.length) leaves = links.flatMap(link => visit(fact, link, trace));
+      if (links.length) leaves = links.flatMap(link => visit(fact, link, trace, node.quote ?? quote));
       else {
         leaves = records.filter(row => row.kind !== 'source_metadata' && (node.view_id
           ? [row.image, ...(row.images || [])].filter(Boolean).some(image => node.path && node.sha256 && image.path === node.path && image.sha256 === node.sha256)
@@ -62,7 +68,6 @@ function verifyFactReferences(product, requirements, records, quoteRecords, opti
       const deferred = checks.slice(checkStart).some(check => check.deferred);
       if (node.quote !== undefined && !deferred && (!leaves.length || !leaves.some(row => typeof node.quote === 'string' && node.quote.trim() && quoteRecords(row, node.quote).length))) fail('FACT_REFERENCE_QUOTE', '事实来源引文与保存的原文不一致', fact, trace);
     }
-    const quote = typeof reference === 'object' ? reference?.quote : undefined;
     const cited = quote === undefined ? leaves : typeof quote === 'string' && quote.trim() ? leaves.flatMap(row => quoteRecords(row, quote)) : [];
     if (quote !== undefined && !cited.length && !checks.slice(checkStart).some(check => check.deferred)) fail('FACT_REFERENCE_QUOTE', '事实来源引文与保存的原文不一致', fact, trace);
     if (cited.length) {

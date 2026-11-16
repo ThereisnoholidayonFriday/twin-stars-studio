@@ -3,6 +3,7 @@ const { verifySourceQuotes } = require('./evidence-package.cjs');
 const { normalizeUserSourceReferences } = require('./user-source-context.cjs');
 const { parseStructuredJSON } = require('./structured-json.cjs');
 const { unknownResult } = require('./run-failure.cjs');
+const { normalizeSourceEnvelope } = require('./source-control-envelope.cjs');
 const VERSION = 'source-reference-recovery-1', MAX_PATCH_CALLS = 2, MAX_LOCAL_REPAIRS = 16;
 const MARKER = '[内嵌图片，见同名单元格的图片引用]', MISQUOTE = '[内嵌图片，见同单元格的图片引用]';
 const stop = (message, code = 'SOURCE_REFERENCE_BLOCKED', details) => Object.assign(new Error(message), { category: 'validation', code, details, referenceRecovery: true });
@@ -100,14 +101,15 @@ async function recoverSourcePage({ response, pending, binding, packets, context,
   for (;;) {
     let problem;
     try {
-      const normalized = normalizeUserSourceReferences(state.working, context, prior);
+      const envelope = normalizeSourceEnvelope(state.working, prior);
+      const normalized = normalizeUserSourceReferences(envelope.result, context, prior);
       verifySourceQuotes({ requirements: normalized.result.requirements, copy_master: normalized.result.copy_master }, records);
       // Validate new fact edges now; later-page node IDs remain explicit
       // dependencies until the final combined graph closes.
-      const graphChecks = verifySourceQuotes(require('./control-pages.cjs').mergePages(prior, Object.fromEntries(Object.entries(normalized.result).filter(([key]) => !key.startsWith('_')))), records, graphOptions(packets, true));
+      const graphChecks = verifySourceQuotes(require('./control-pages.cjs').mergePages(prior, Object.fromEntries(Object.entries(normalized.result).filter(([key]) => !key.startsWith('_')))), records, graphOptions(packets, true, context));
       const deferredReferences = graphChecks.filter(check => check.deferred);
       return { authored: normalized.result, referenceRepairs: normalized.repairs, audit: { version: VERSION, bindingHash, responseHash, resultHash: hash(normalized.result),
-        status: deferredReferences.length ? 'references_pending' : 'references_validated_only', deferredReferences, semanticValidation: 'not_performed', localRepairs: state.localRepairs, patches: state.patches, responses: state.responses, attempts: state.attempts } };
+        status: deferredReferences.length ? 'references_pending' : 'references_validated_only', deferredReferences, semanticValidation: 'not_performed', envelopeRepairs: envelope.repairs, localRepairs: state.localRepairs, patches: state.patches, responses: state.responses, attempts: state.attempts } };
     } catch (error) { if (error.referenceRecovery) throw error; problem = error; }
     const eligible = eligibleReferences(state.working, packets, context);
     // Check everything else before spending on narrow user-reference repair.
@@ -144,8 +146,8 @@ async function recoverSourcePage({ response, pending, binding, packets, context,
   }
 }
 
-function graphOptions(packets, allowUnresolved = false) {
-  return { allowUnresolved, allRecords: packets.flatMap(packet => packet.records), sourcePaths: new Map(packets.flatMap(packet => packet.records.map(row => [row.id, `inputs/evidence/${packet.id}.json`]))) };
+function graphOptions(packets, allowUnresolved = false, context) {
+  return { allowUnresolved, allRecords: packets.flatMap(packet => packet.records), sourcePaths: new Map(packets.flatMap(packet => packet.records.map(row => [row.id, `inputs/evidence/${packet.id}.json`]))), ...(context ? { userRanges: new Map(context.entries.map(entry => [entry.source_id, entry.allowedRanges])) } : {}) };
 }
 
 // A read-only overlay over old accepted pages preserves their original bytes
@@ -158,7 +160,7 @@ function recoverSavedSourcePage(state, packets, context) {
   try { normalized = normalizeUserSourceReferences(before, context); }
   catch (error) { error.referenceRecovery = true; throw error; }
   const { _coverage: coverage, ...result } = normalized.result;
-  const checks = verifySourceQuotes(result, packets.flatMap(packet => packet.records), graphOptions(packets, true));
+  const checks = verifySourceQuotes(result, packets.flatMap(packet => packet.records), graphOptions(packets, true, context));
   return { result, coverage, repairs: normalized.repairs, audit: {
     version: 'saved-source-references-1', inputHash: hash(packets), beforeHash: hash(before), resultHash: hash(normalized.result),
     repairs: normalized.repairs, deferred: checks.filter(check => check.deferred), status: checks.some(check => check.deferred) ? 'references_pending' : 'references_validated_only', semanticValidation: 'not_performed', modelCalls: 0,

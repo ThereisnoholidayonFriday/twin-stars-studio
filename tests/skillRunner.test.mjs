@@ -38,7 +38,8 @@ it.each(['unparsed', 'scan-failure'])('keeps intake blocked before summary when 
   expect(state.evidence).toBeFalsy();
   expect(modelCalls).toBe(0);
 }, 30000); // Includes cold extraction and verification of the pinned Python runtime on Windows.
-it.each([false, true])('automatically advances the real control plane only after current UI confirmations, then independently reviews and exports (Max rules: %s)', async enabled => {
+it.each([false, true, '27-packets'])('automatically advances the real control plane only after current UI confirmations, then independently reviews and exports (Max rules: %s)', async enabled => {
+  const extended = enabled === '27-packets';
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-runner-')); testProfiles.push(profile);
   const learning = enabled ? createAgentLearning(profile) : undefined;
   if (learning) {
@@ -49,6 +50,14 @@ it.each([false, true])('automatically advances the real control plane only after
   }
   const controller = createMaxController(profile), runId = 'runner';
   const { controls, choices, png } = await fixture(controller, runId);
+  if(extended)for(const asset of controls.plan.assets)asset.requirement_ids.push('R-proposal');
+  const sourcePackets = new Set();
+  const syntheticFragments = Array.from({length:79},(_,i)=>({kind:'text',locator:'Synthetic protocol fixture.txt',relativePath:'fixture.txt',folderId:'synthetic-folder',sourceId:'synthetic-file',version:'synthetic-v1',fileSha256:'f'.repeat(64),sourceStart:i*2400,sourceEnd:(i+1)*2400,text:('Synthetic fixture segment '+i+' ').padEnd(2400,'x')}));
+  const syntheticMaterials = extended ? {
+    analyze:async()=>({notes:[{source:'Synthetic protocol fixture.txt',note:'Synthetic protocol observation only'}],coverage:[{file:'fixture.txt',total:79,analyzed:79,status:'analyzed'}]}),
+    status:async()=>({id:'synthetic-folder',files:[{id:'synthetic-file',relativePath:'fixture.txt',version:'synthetic-v1',sha256:'f'.repeat(64),fragments:79}]}),
+    fragments:async(_folder,_file,offset,count)=>syntheticFragments.slice(offset,offset+count),
+  } : {};
   // A formal asset with a different requested size needs its own authorized probe.
   for (const asset of controls.plan.assets.filter(a => a.asset_id.endsWith('-1'))) { asset.width = 64; asset.height = 64; asset.output_contract_id = 'detail'; }
   const image = 'data:image/png;base64,' + png.toString('base64');
@@ -79,6 +88,16 @@ it.each([false, true])('automatically advances the real control plane only after
         if (roles[0] === 'product_master') {
           productPages++;
           const records = JSON.parse(prompt.split('本包来源记录JSON:')[1].split('\n来源记录结束。')[0]);
+          if (extended) {
+            const packet=Number(prompt.match(/本次资料包 (\d+)\//)[1]);sourcePackets.add(packet);
+            const userIndex=JSON.parse(prompt.split('当前用户要求的跨包来源索引（与文件正文分开，不是新增批准）：')[1].split('\n')[0]);
+            const userSource={path:userIndex[0].path,locator:userIndex[0].source_id,quote:'制作两张测试图'};
+            const sourcePath=prompt.match(/source.path 写 (inputs\/evidence\/[^，]+)，/)[1];
+            const facts=records.filter(row=>row.kind==='original_text').map(row=>({fact_id:'F-'+row.id,text:row.text.slice(0,32),origin:'user_document',status:'proposed',evidence:[{path:sourcePath,locator:row.id,quote:row.text.slice(0,32)}]}));
+            return JSON.stringify({product_master:{...(packet===1?{...source.product_master,brand_id:'SYNTHETIC-BRAND',product_category:'Synthetic blue square',evidence_sources:[{source_id:userIndex[0].source_id,locator:userIndex[0].source_id,path:userIndex[0].path}]}:packet===2?{brand_id:'',product_category:'Synthetic square'}:{}),facts},
+              requirements:{requirements:packet===1?[{...source.requirements.requirements[0],status:'approved',text:'制作两张测试图',source:userSource},{requirement_id:'R-proposal',origin:'agent_proposal',status:'proposed',text:'合成测试建议：保持主体四边完整',source:userSource}]:[]},copy_master:{entries:packet===1?[{copy_id:'COPY-SYNTHETIC',origin:'user_document',status:'proposed',text:facts[0].text,language:'English',source:facts[0].evidence[0]}]:[]},_page:{complete:true,next:''},
+              _coverage:records.map(row=>({source_id:row.id,record_ids:facts.filter(f=>f.evidence[0].locator===row.id).map(f=>f.fact_id),reason:'Synthetic fixture: protocol-only source reading'}))});
+          }
           const task = records.find(row => row.kind === 'user_request');
           if (prompt.includes('当前页：1；')) {
             const { evidence_views, ...common } = source.product_master;
@@ -111,14 +130,14 @@ it.each([false, true])('automatically advances the real control plane only after
       return 'Synthetic fixture observation';
     },
   };
-  const runner = createSkillRunner({ profile, controller, models, learning, registry: { content: async () => ({}) }, materials: {}, lovart: {}, web: { tool: async (_id, input) => {
+  const runner = createSkillRunner({ profile, controller, models, learning, registry: { content: async () => ({}) }, materials: syntheticMaterials, lovart: {}, web: { tool: async (_id, input) => {
     if (input.tool === 'search_web') return { results: [{ url: 'https://example.com/test' }] };
     if (input.tool === 'view_webpage') webViews++;
     return { url: input.url, title: 'Synthetic source', text: 'Synthetic fixture source', image, nextOffset: null, fetchedAt: new Date().toISOString() };
   } } });
   runners.push(runner);
   const model = { id: 'fixture', modelId: 'fixture', baseUrl: 'https://example.com', protocol: 'openai', concurrency: enabled ? 2 : 1, capabilities: ['chat', 'vision', 'image', 'edit'] };
-  const input = { coordinator: true, project: { id: 'test-project', category: 'quick', skillBinding: { id: 'custom-copy-skill', version: 'custom-v1' }, skillRunId: runId, assets: [{ name: 'Product', url: image, origin: 'import' }] }, prompt: '制作两张测试图', models: [model, { ...model, id: 'reviewer' }], settings: { analysisModelId: model.id, visionModelId: model.id, imageModelId: model.id, reviewModelId: 'reviewer' } };
+  const input = { coordinator: true, project: { id: 'test-project', category: 'quick', skillBinding: { id: 'custom-copy-skill', version: 'custom-v1' }, skillRunId: runId, assets: [{ name: 'Product', url: image, origin: 'import' }],...(extended?{linkedFolders:[{id:'synthetic-folder',name:'27 packet synthetic protocol fixture'}]}:{}) }, prompt: '制作两张测试图', models: [model, { ...model, id: 'reviewer' }], settings: { analysisModelId: model.id, visionModelId: model.id, imageModelId: model.id, reviewModelId: 'reviewer' } };
   const results = await Promise.all([runner.start(input), runner.start(input)]);
   expect(results[0].id).toBe(results[1].id);
   expect(input.project.skillBinding.id).toBe('custom-copy-skill');
@@ -157,6 +176,7 @@ it.each([false, true])('automatically advances the real control plane only after
     await runner.confirm(runId,{...state.waiting});await runner.whenIdle(runId);state=await runner.get(runId);
   }
   expect(state.waiting?.kind, state.error).toBe('outline'); expect(generated).toBe(0); expect(webViews).toBeGreaterThan(0);
+  if(extended)expect((await controller.snapshot(runId)).controls.copy_master.entries[0].status).toBe('proposed');
   await runner.control(runId, 'step-mode', {mode:'auto'});
   expect(state.coordinator.goal).toContain('保持蓝色产品');
   await expect(runner.control(runId, 'revise', { waitingVersion: 'old-question', request: '修改' })).rejects.toThrow('问题已更新');
@@ -168,7 +188,7 @@ it.each([false, true])('automatically advances the real control plane only after
   expect(generated).toBe(0);
   state = await runner.get(runId);
   await runner.confirm(runId, { ...state.waiting });
-  await firstStarted; await runner.pause(runId);
+  await Promise.race([firstStarted,runner.whenIdle(runId).then(async()=>{const stopped=await runner.get(runId);throw Error('Generation never started: '+(stopped.error||stopped.label));})]); await runner.pause(runId);
   expect(JSON.parse(await fs.readFile(jobPath, 'utf8')).input).toBeUndefined();
   releaseImage(); await runner.whenIdle(runId); state = await runner.get(runId);
   expect(state.status).toBe('paused'); expect(generated).toBe(1); expect(state.inFlight).toBeNull();
@@ -237,7 +257,17 @@ it.each([false, true])('automatically advances the real control plane only after
   const exported = await packages.exportTo(runId, profile, state.deliveryInfo.version);
   const contents = await fs.readdir(exported.directory);
   expect(contents).toEqual(expect.arrayContaining(['overview.html', 'D1-0.png', 'D1-0.prompt.txt', 'D1-0.product-reference.png', 'D1-0.review.json', 'delivery-manifest.json', 'set-review.json']));
-  expect(productPages).toBe(2);
+  expect(productPages).toBe(extended?27:2);
+  if(extended){
+    expect(sourcePackets.size).toBe(27);
+    const coverage=JSON.parse(await fs.readFile(path.join(controller.root(runId),'inputs/source-control-coverage.json'),'utf8'));
+    expect(coverage.sourceRecoveries.flatMap(r=>r.envelopeRepairs||[])).toHaveLength(2);
+    expect((await controller.snapshot(runId)).controls.product_master.facts).toHaveLength(79);
+    expect((await controller.snapshot(runId)).controls.copy_master.entries[0].status).toBe('confirmed');
+    expect((await controller.snapshot(runId)).state.approvals.plan.approved_requirement_ids).toEqual(['R-proposal']);
+    const confirmationFiles=(await fs.readdir(path.join(controller.root(runId),'inputs'))).filter(name=>name.startsWith('supplied-copy-confirmation-'));
+    expect(confirmationFiles).toHaveLength(1);
+  }
   const canonical = await controller.command(runId, 'validate'); expect(canonical.status).toBe('pass');
   expect((await controller.snapshot(runId)).state.attempts.every(a => a.postprocess_history.some(step => step.operation === 'resize'))).toBe(true);
   if (learning) {

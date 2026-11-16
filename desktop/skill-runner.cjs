@@ -473,7 +473,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
         // Repair only verifiable source aliases in saved pages, before another
         // request. Keep raw result/cursor intact for old pending cache bindings.
         let savedReferences = sourceRecovery.recoverSavedSourcePage(state, packets, userContext);
-        evidenceFiles.verifySourceQuotes(mergePages(result, savedReferences.result), records, sourceRecovery.graphOptions(packets, true));
+        evidenceFiles.verifySourceQuotes(mergePages(result, savedReferences.result), records, sourceRecovery.graphOptions(packets, true, userContext));
         if (savedReferences.repairs.length) {
           const audits = state.savedSourceRecoveries || [];
           if (!audits.some(audit => audit.beforeHash === savedReferences.audit.beforeHash && audit.inputHash === savedReferences.audit.inputHash)) {
@@ -539,8 +539,8 @@ ${correction}`;
               evidenceFiles.verifySourceQuotes({ requirements: next.requirements, copy_master: next.copy_master }, records);
               if (done) {
                 const combined = mergePages(result, next);
-                evidenceFiles.verifySourceQuotes(combined, records, sourceRecovery.graphOptions(packets, true));
-                const checkedCoverage = evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, nextCoverage), nextCoverage, combined, sourceRecovery.graphOptions(packets));
+                evidenceFiles.verifySourceQuotes(combined, records, sourceRecovery.graphOptions(packets, true, userContext));
+                const checkedCoverage = evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, nextCoverage), nextCoverage, combined, sourceRecovery.graphOptions(packets, false, userContext));
                 nextCoverage = checkedCoverage.coverage; coverageAudit = checkedCoverage.audit;
               }
               if (authored._changes !== undefined && !Array.isArray(authored._changes)) throw new Error('旧记录变更说明必须是数组');
@@ -562,7 +562,7 @@ ${correction}`;
           savedReferences = sourceRecovery.recoverSavedSourcePage(state, packets, userContext);
         }
         if (!state.done) throw new Error('资料控制已保存分页断点，单轮达到40页，请继续已保存进度。');
-        const checkedCoverage = evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, savedReferences.coverage), savedReferences.coverage, mergePages(result, savedReferences.result), sourceRecovery.graphOptions(packets));
+        const checkedCoverage = evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, savedReferences.coverage), savedReferences.coverage, mergePages(result, savedReferences.result), sourceRecovery.graphOptions(packets, false, userContext));
         if (!state.coverageAudit || state.coverageAudit.resultHash !== checkedCoverage.audit.resultHash) {
           state.coverage = checkedCoverage.coverage; state.coverageAudit = checkedCoverage.audit;
           await atomic(checkpointPath, state);
@@ -577,14 +577,19 @@ ${correction}`;
       for (const role of roles) result[role] = { ...(result[role] || {}), schema_version: '6.0', project_id: job.projectId };
       result.product_master.facts ||= []; result.product_master.evidence_views ||= []; result.product_master.invariants ||= [];
       result.requirements.requirements ||= []; result.copy_master.entries ||= [];
-      const checks = evidenceFiles.verifySourceQuotes(result, records, sourceRecovery.graphOptions(packets));
-      const coverageValidation = evidenceFiles.verifyEvidenceCoverage(records, coverage, result, sourceRecovery.graphOptions(packets));
+      const checks = evidenceFiles.verifySourceQuotes(result, records, sourceRecovery.graphOptions(packets, false, userContext));
+      const coverageValidation = evidenceFiles.verifyEvidenceCoverage(records, coverage, result, sourceRecovery.graphOptions(packets, false, userContext));
       try {
         evidenceFiles.assertProductReferenceRoles(job.evidenceImages, result.product_master);
         const idAudit = assertStableIds(snapshot.controls, result, records, changes, { previousRecords });
         await controller.write(job.id, 'inputs/source-control-coverage.json', { version: evidenceFiles.VERSION, inputHash: fingerprint(records), coverageVersion: coverageValidation.audit.version, sources: coverageValidation.coverage, coverageAudits, quoteChecks: checks, idAudit, changes, referenceProtocol: userSources.VERSION, referenceRepairs, sourceRecoveries, savedSourceRecoveries });
-        if (bind) await controller.command(job.id, 'bind-bundle', result);
-        return result;
+        const adapted = await require('./source-control-adapter.cjs').adaptSourceControls(result, packets, userContext, (relative, value) => controller.write(job.id, relative, value));
+        await controller.write(job.id, 'inputs/source-controls-authored-' + adapted.audit.beforeHash + '.json', result);
+        await controller.write(job.id, 'inputs/source-control-adapter-' + hash(adapted.audit) + '.json', adapted.audit);
+        await controller.write(job.id, 'inputs/source-controls-authored.json', result);
+        await controller.write(job.id, 'inputs/source-control-adapter.json', adapted.audit);
+        if (bind) await controller.command(job.id, 'bind-bundle', adapted.result);
+        return adapted.result;
       }
       catch (error) { await invalidateControlPages(completedPaths, error); correction = '上次控制校验失败，只修复这些具体结构问题，保持原始事实/文案及有效ID，不放宽校验：' + error.message; }
     }
@@ -699,7 +704,7 @@ ${correction}`;
         // Internal prompt revision IDs changed; reuse the actual approval for this
         // unchanged asset scope, never a fabricated or earlier outline approval.
         const prepared = await controller.command(job.id, 'prepare-plan');
-        await controller.command(job.id, 'approve-plan', { source: job.outlineSource, scope_hash: prepared.scope_hash, sample_asset_ids: prepared.sample_asset_ids, approved_requirement_ids: current.requirements.requirements.filter(r => r.status === 'proposed').map(r => r.requirement_id) });
+        await controller.command(job.id, 'approve-plan', { source: job.outlineSource, scope_hash: prepared.scope_hash, sample_asset_ids: prepared.sample_asset_ids, approved_requirement_ids: await controller.planProposals(job.id, prepared.scope_hash) });
         job.sampleIds = prepared.sample_asset_ids;
         await controller.command(job.id, 'bind-bundle', { prompt_package: await controller.compile(job.id) });
         job.compiled = true; job.directionCompile = null; await save(job); return;
@@ -1085,6 +1090,15 @@ ${correction}`;
       await save(job);
     }
     if (!job.outlineSource) { await mark(job, '确认三方向视觉大纲后制作代表图', { kind: 'outline', version: outlineVersion(job, snapshot) }); return; }
+    if (snapshot.controls.copy_master?.entries?.some(row => row.status === 'proposed' && ['user_document', 'user_message'].includes(row.origin))) {
+      const approval = job.outlineControlsApproval;
+      if (!approval || approval.confirmedStateVersion !== outlineVersion(job, snapshot)) {
+        job.outlineSource = null; await mark(job, '准确文案或方案版本已更新，请确认当前大纲', { kind: 'outline', version: outlineVersion(job, snapshot) }); return;
+      }
+      const accepted = require('./source-control-adapter.cjs').confirmSuppliedCopy(snapshot.controls, job.outlineSource, approval.version, approval.copyHash);
+      await controller.write(job.id, 'inputs/supplied-copy-confirmation-' + hash(accepted.audit) + '.json', accepted.audit);
+      await controller.command(job.id, 'bind-bundle', { copy_master: accepted.result.copy_master });
+    }
     if (!snapshot.controls.plan) await controller.command(job.id, 'bind-bundle', job.outlineDraft);
     snapshot = await controller.snapshot(job.id);
     if (!snapshot.state.approvals.plan?.valid) {
@@ -1097,7 +1111,7 @@ ${correction}`;
         job.outlineSource = null; await mark(job, '计划校验发现问题，已修订，请确认当前大纲', { kind: 'outline', version: outlineVersion(job, await controller.snapshot(job.id)) }); return;
       }
       job.sampleIds = prepared.sample_asset_ids; await save(job);
-      await controller.command(job.id, 'approve-plan', { source: job.outlineSource, scope_hash: prepared.scope_hash, sample_asset_ids: prepared.sample_asset_ids, approved_requirement_ids: snapshot.controls.requirements.requirements.filter(r => r.status === 'proposed').map(r => r.requirement_id) });
+      await controller.command(job.id, 'approve-plan', { source: job.outlineSource, scope_hash: prepared.scope_hash, sample_asset_ids: prepared.sample_asset_ids, approved_requirement_ids: await controller.planProposals(job.id, prepared.scope_hash) });
     }
     if (!job.compiled) await compile(job);
     if (job.sampleRevision) {
@@ -1359,6 +1373,7 @@ ${correction}`;
     } else if (request.kind === 'outline') {
       job.outlineSource = source('outline', { confirmed: job.waiting.version });
       job.outlineDraft.directions.outline_confirmation = { source: job.outlineSource, directions_sha256: fingerprint(job.outlineDraft.directions.directions) };
+      job.outlineControlsApproval = { version: request.version, confirmedStateVersion: outlineVersion(job, snapshot), copyHash: hash(snapshot.controls.copy_master) };
       const policy = clone(snapshot.controls.policy), contracts = new Map();
       for (const asset of job.outlineDraft.plan.assets) {
         const contract = { output_contract_id: asset.output_contract_id, width: asset.width, height: asset.height, format: asset.format };
