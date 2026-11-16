@@ -57,7 +57,7 @@ it.each(['missing','question','changed'])('never treats a directory identity as 
 
 it('keeps the first source page header, retaining the repeated header in an audit and every body byte', async () => {
   const f=fixture(), prior={product_master:{brand_id:'EXAMPLE',product_category:'10ft 户外产品',facts:[]}};
-  const response={...f.bundle,product_master:{...f.bundle.product_master,brand_id:'',product_category:'户外产品'},_page:{complete:false,next:'更多要求'}};
+  const response={...f.bundle,product_master:{...f.bundle.product_master,brand_id:'',product_category:''},_page:{complete:false,next:'更多要求'}};
   const before=structuredClone(response);let pending, calls=0;
   const run=()=>recoverSourcePage({response,pending,prior,packets:f.packets,context:f.context,binding:'stable',persist:async state=>{pending=state;},reserve:async()=>{calls++;},request:async()=>{throw Error('Unexpected call');}});
   const first=await run(),replayed=await run();

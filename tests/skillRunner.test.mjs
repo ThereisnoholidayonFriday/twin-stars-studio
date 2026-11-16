@@ -94,7 +94,7 @@ it.each([false, true, '27-packets'])('automatically advances the real control pl
             const userSource={path:userIndex[0].path,locator:userIndex[0].source_id,quote:'制作两张测试图'};
             const sourcePath=prompt.match(/source.path 写 (inputs\/evidence\/[^，]+)，/)[1];
             const facts=records.filter(row=>row.kind==='original_text').map(row=>({fact_id:'F-'+row.id,text:row.text.slice(0,32),origin:'user_document',status:'proposed',evidence:[{path:sourcePath,locator:row.id,quote:row.text.slice(0,32)}]}));
-            return JSON.stringify({product_master:{...(packet===1?{...source.product_master,brand_id:'SYNTHETIC-BRAND',product_category:'Synthetic blue square',evidence_sources:[{source_id:userIndex[0].source_id,locator:userIndex[0].source_id,path:userIndex[0].path}]}:packet===2?{brand_id:'',product_category:'Synthetic square'}:{}),facts},
+            return JSON.stringify({product_master:{...(packet===1?{...source.product_master,brand_id:'SYNTHETIC-BRAND',product_category:'Synthetic blue square',evidence_sources:[{source_id:userIndex[0].source_id,locator:userIndex[0].source_id,path:userIndex[0].path}]}:packet===2?{brand_id:'',product_category:''}:{}),facts},
               requirements:{requirements:packet===1?[{...source.requirements.requirements[0],status:'approved',text:'制作两张测试图',source:userSource},{requirement_id:'R-proposal',origin:'agent_proposal',status:'proposed',text:'合成测试建议：保持主体四边完整',source:userSource}]:[]},copy_master:{entries:packet===1?[{copy_id:'COPY-SYNTHETIC',origin:'user_document',status:'proposed',text:facts[0].text,language:'English',source:facts[0].evidence[0]}]:[]},_page:{complete:true,next:''},
               _coverage:records.map(row=>({source_id:row.id,record_ids:facts.filter(f=>f.evidence[0].locator===row.id).map(f=>f.fact_id),reason:'Synthetic fixture: protocol-only source reading'}))});
           }
@@ -261,7 +261,7 @@ it.each([false, true, '27-packets'])('automatically advances the real control pl
   if(extended){
     expect(sourcePackets.size).toBe(27);
     const coverage=JSON.parse(await fs.readFile(path.join(controller.root(runId),'inputs/source-control-coverage.json'),'utf8'));
-    expect(coverage.sourceRecoveries.flatMap(r=>r.envelopeRepairs||[])).toHaveLength(2);
+    expect(coverage.sourceRecoveries.flatMap(r=>r.envelopeRepairs||[]).filter(r=>r.beforePresent && r.before === '' && ['brand_id','product_category'].includes(r.field))).toHaveLength(2);
     expect((await controller.snapshot(runId)).controls.product_master.facts).toHaveLength(79);
     expect((await controller.snapshot(runId)).controls.copy_master.entries[0].status).toBe('confirmed');
     expect((await controller.snapshot(runId)).state.approvals.plan.approved_requirement_ids).toEqual(['R-proposal']);

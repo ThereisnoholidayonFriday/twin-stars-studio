@@ -89,7 +89,7 @@ function applySourceRanges(bundle, patches, eligible, records) {
 
 // Persisted between calls. Reservations precede transport; unfinished requests
 // reuse the exact prompt and trackedText receipt, never consume a new request.
-async function recoverSourcePage({ response, pending, binding, packets, context, prior = {}, persist, reserve, request }) {
+async function recoverSourcePage({ response, pending, binding, packets, context, prior = {}, authority = {}, persist, reserve, request }) {
   const bindingHash = hash(binding), responseHash = hash(response), records = packets.flatMap(packet => packet.records);
   if (pending && (pending.version !== VERSION || pending.bindingHash !== bindingHash || pending.responseHash !== responseHash || hash(pending.working) !== pending.workingHash)) throw stop('来源修复检查点与当前页或资料版本不一致', 'SOURCE_REFERENCE_STALE');
   let state = pending || { version: VERSION, bindingHash, responseHash, working: structuredClone(response), workingHash: responseHash, localRepairs: [], patches: [], responses: [], attempts: 0 };
@@ -101,15 +101,15 @@ async function recoverSourcePage({ response, pending, binding, packets, context,
   for (;;) {
     let problem;
     try {
-      const envelope = normalizeSourceEnvelope(state.working, prior);
-      const normalized = normalizeUserSourceReferences(envelope.result, context, prior);
+      const envelope = normalizeSourceEnvelope(state.working, prior, authority);
+      const normalized = normalizeUserSourceReferences(envelope.result, context, envelope.prior);
       verifySourceQuotes({ requirements: normalized.result.requirements, copy_master: normalized.result.copy_master }, records);
       // Validate new fact edges now; later-page node IDs remain explicit
       // dependencies until the final combined graph closes.
-      const graphChecks = verifySourceQuotes(require('./control-pages.cjs').mergePages(prior, Object.fromEntries(Object.entries(normalized.result).filter(([key]) => !key.startsWith('_')))), records, graphOptions(packets, true, context));
+      const graphChecks = verifySourceQuotes(require('./control-pages.cjs').mergePages(envelope.prior, Object.fromEntries(Object.entries(normalized.result).filter(([key]) => !key.startsWith('_')))), records, graphOptions(packets, true, context));
       const deferredReferences = graphChecks.filter(check => check.deferred);
       return { authored: normalized.result, referenceRepairs: normalized.repairs, audit: { version: VERSION, bindingHash, responseHash, resultHash: hash(normalized.result),
-        status: deferredReferences.length ? 'references_pending' : 'references_validated_only', deferredReferences, semanticValidation: 'not_performed', envelopeRepairs: envelope.repairs, localRepairs: state.localRepairs, patches: state.patches, responses: state.responses, attempts: state.attempts } };
+        status: deferredReferences.length ? 'references_pending' : 'references_validated_only', deferredReferences, semanticValidation: 'not_performed', envelopeRepairs: [...envelope.priorRepairs, ...envelope.repairs], localRepairs: state.localRepairs, patches: state.patches, responses: state.responses, attempts: state.attempts } };
     } catch (error) { if (error.referenceRecovery) throw error; problem = error; }
     const eligible = eligibleReferences(state.working, packets, context);
     // Check everything else before spending on narrow user-reference repair.
@@ -154,16 +154,17 @@ function graphOptions(packets, allowUnresolved = false, context) {
 // and pending-request binding. Commit canonical references with the next page,
 // or persist this audit alongside an already-completed checkpoint. No model
 // call, guard reservation or content deletion is allowed here.
-function recoverSavedSourcePage(state, packets, context) {
+function recoverSavedSourcePage(state, packets, context, prior = {}, authority = {}) {
   const before = { ...state.result, _coverage: state.coverage || [] };
+  const envelope = normalizeSourceEnvelope(before, prior, authority);
   let normalized;
-  try { normalized = normalizeUserSourceReferences(before, context); }
+  try { normalized = normalizeUserSourceReferences(envelope.result, context, envelope.prior); }
   catch (error) { error.referenceRecovery = true; throw error; }
   const { _coverage: coverage, ...result } = normalized.result;
   const checks = verifySourceQuotes(result, packets.flatMap(packet => packet.records), graphOptions(packets, true, context));
-  return { result, coverage, repairs: normalized.repairs, audit: {
+  return { result, coverage, repairs: normalized.repairs, envelopeRepairs: [...envelope.priorRepairs, ...envelope.repairs], audit: {
     version: 'saved-source-references-1', inputHash: hash(packets), beforeHash: hash(before), resultHash: hash(normalized.result),
-    repairs: normalized.repairs, deferred: checks.filter(check => check.deferred), status: checks.some(check => check.deferred) ? 'references_pending' : 'references_validated_only', semanticValidation: 'not_performed', modelCalls: 0,
+    repairs: normalized.repairs, envelopeRepairs: [...envelope.priorRepairs, ...envelope.repairs], deferred: checks.filter(check => check.deferred), status: checks.some(check => check.deferred) ? 'references_pending' : 'references_validated_only', semanticValidation: 'not_performed', modelCalls: 0,
   } };
 }
 

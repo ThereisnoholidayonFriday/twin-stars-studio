@@ -10,6 +10,7 @@ const { ocr } = require('./material-formats.cjs');
 const { coordinatorOverview } = require('./project-coordinator.cjs');
 const { stages, workflowStages } = require('./workflow-stages.cjs');
 const { mergePages } = require('./control-pages.cjs');
+const { normalizeControlEnvelope, VERSION: HEADER_VERSION } = require('./source-control-envelope.cjs');
 const evidenceFiles = require('./evidence-package.cjs');
 const { priorPacketContext, assertStableIds } = require('./source-control-context.cjs');
 const { assetProgress, assertGenerationBudget } = require('./asset-progress.cjs');
@@ -430,6 +431,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
     const userSources = require('./user-source-context.cjs');
     const sourceRecovery = require('./source-reference-recovery.cjs');
     const userContext = userSources.userSourceContext(packets, job.prompt, Object.values(job.briefAnswers || {}));
+    const headerAuthority = { projectId: job.projectId, schemaVersion: '6.0' };
     const parseIssue = sourceParseRecovery(records);
     if (parseIssue) throw parseIssue;
     const previousRecords = [];
@@ -472,11 +474,11 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
         let state = { ...(cachedPage.invalidReason ? emptyPage : cachedPage), guard, guardId };
         // Repair only verifiable source aliases in saved pages, before another
         // request. Keep raw result/cursor intact for old pending cache bindings.
-        let savedReferences = sourceRecovery.recoverSavedSourcePage(state, packets, userContext);
+        let savedReferences = sourceRecovery.recoverSavedSourcePage(state, packets, userContext, result, headerAuthority);
         evidenceFiles.verifySourceQuotes(mergePages(result, savedReferences.result), records, sourceRecovery.graphOptions(packets, true, userContext));
-        if (savedReferences.repairs.length) {
+        if (savedReferences.repairs.length || savedReferences.envelopeRepairs.length) {
           const audits = state.savedSourceRecoveries || [];
-          if (!audits.some(audit => audit.beforeHash === savedReferences.audit.beforeHash && audit.inputHash === savedReferences.audit.inputHash)) {
+          if (!audits.some(audit => audit.beforeHash === savedReferences.audit.beforeHash && audit.inputHash === savedReferences.audit.inputHash && audit.resultHash === savedReferences.audit.resultHash)) {
             state.savedSourceRecoveries = [...audits, savedReferences.audit];
             await atomic(checkpointPath, state);
           }
@@ -516,7 +518,7 @@ ${correction}`;
             try {
               if (Object.keys(authored).some(key => ![...roles, '_page', '_coverage', '_changes'].includes(key))) throw new Error('资料控制返回了未授权角色');
               if (!authored._page || typeof authored._page.complete !== 'boolean') throw new Error('资料控制缺少明确的 _page.complete');
-              const recovered = await sourceRecovery.recoverSourcePage({ response: authored, pending: state.pendingSourcePage.recovery, binding: sourceBinding, packets, context: userContext, prior: mergePages(result, savedReferences.result),
+              const recovered = await sourceRecovery.recoverSourcePage({ response: authored, pending: state.pendingSourcePage.recovery, binding: sourceBinding, packets, context: userContext, prior: mergePages(result, savedReferences.result), authority: headerAuthority,
                 persist: async recovery => { state.pendingSourcePage.recovery = recovery; await atomic(checkpointPath, state); },
                 reserve: async () => {
                   const key = hash([state.page, controlProgress.contentDigest(state.result)]), count = state.guard.sourceRepairs?.[key] || 0;
@@ -559,7 +561,7 @@ ${correction}`;
           }
           state = validPage;
           await atomic(checkpointPath, state);
-          savedReferences = sourceRecovery.recoverSavedSourcePage(state, packets, userContext);
+          savedReferences = sourceRecovery.recoverSavedSourcePage(state, packets, userContext, result, headerAuthority);
         }
         if (!state.done) throw new Error('资料控制已保存分页断点，单轮达到40页，请继续已保存进度。');
         const checkedCoverage = evidenceFiles.verifyEvidenceCoverage(userSources.packetCoverageRecords(packet.records, userContext, savedReferences.coverage), savedReferences.coverage, mergePages(result, savedReferences.result), sourceRecovery.graphOptions(packets, false, userContext));
@@ -574,7 +576,8 @@ ${correction}`;
         sourceRecoveries.push(...(state.sourceRecoveries || []));
         savedSourceRecoveries.push(...(state.savedSourceRecoveries || []));
       }
-      for (const role of roles) result[role] = { ...(result[role] || {}), schema_version: '6.0', project_id: job.projectId };
+      const finalHeaders = normalizeControlEnvelope(Object.fromEntries(roles.map(role => [role, result[role] || {}])), {}, headerAuthority);
+      result = finalHeaders.result;
       result.product_master.facts ||= []; result.product_master.evidence_views ||= []; result.product_master.invariants ||= [];
       result.requirements.requirements ||= []; result.copy_master.entries ||= [];
       const checks = evidenceFiles.verifySourceQuotes(result, records, sourceRecovery.graphOptions(packets, false, userContext));
@@ -582,7 +585,7 @@ ${correction}`;
       try {
         evidenceFiles.assertProductReferenceRoles(job.evidenceImages, result.product_master);
         const idAudit = assertStableIds(snapshot.controls, result, records, changes, { previousRecords });
-        await controller.write(job.id, 'inputs/source-control-coverage.json', { version: evidenceFiles.VERSION, inputHash: fingerprint(records), coverageVersion: coverageValidation.audit.version, sources: coverageValidation.coverage, coverageAudits, quoteChecks: checks, idAudit, changes, referenceProtocol: userSources.VERSION, referenceRepairs, sourceRecoveries, savedSourceRecoveries });
+        await controller.write(job.id, 'inputs/source-control-coverage.json', { version: evidenceFiles.VERSION, inputHash: fingerprint(records), coverageVersion: coverageValidation.audit.version, sources: coverageValidation.coverage, coverageAudits, quoteChecks: checks, idAudit, changes, referenceProtocol: userSources.VERSION, referenceRepairs, sourceRecoveries, savedSourceRecoveries, headerContract: HEADER_VERSION, finalHeaderRepairs: finalHeaders.repairs });
         const adapted = await require('./source-control-adapter.cjs').adaptSourceControls(result, packets, userContext, (relative, value) => controller.write(job.id, relative, value));
         await controller.write(job.id, 'inputs/source-controls-authored-' + adapted.audit.beforeHash + '.json', result);
         await controller.write(job.id, 'inputs/source-control-adapter-' + hash(adapted.audit) + '.json', adapted.audit);
@@ -601,6 +604,7 @@ ${correction}`;
     const snapshot = await controller.effective(job.id);
     const rules = await skillText(job, ['commerce-visual-strategy/references/prompt-writing-method.md', 'brand-art-direction/references/design-controls.md']);
     const pageGuards = require('./control-page-guard.cjs');
+    const headerAuthority = { projectId: job.projectId, schemaVersion: '6.0' };
     let correction = '';
     for (let attempt = 0; attempt < 3; attempt++) {
       const result = {};
@@ -614,35 +618,68 @@ ${correction}`;
         const pagePath = path.join(controller.root(job.id), 'checkpoints', 'control-role-' + fingerprint([basePrompt, modelFor(job), job.learning]) + '.json');
         const cachedPage = await read(pagePath, {});
         let { merged, cursor = '', finished = false, page = 0 } = cachedPage.invalidReason ? {} : cachedPage;
+        let pendingControlPage = cachedPage.invalidReason ? undefined : cachedPage.pendingControlPage;
+        const headerAudits = cachedPage.headerAudits || [];
+        const auditHeaders = (before, normalized) => {
+          const repairs = [...normalized.priorRepairs, ...normalized.repairs];
+          if (!repairs.length) return;
+          const audit = { version: HEADER_VERSION, beforeHash: hash(before), resultHash: hash(normalized.result), repairs };
+          if (!headerAudits.some(row => row.beforeHash === audit.beforeHash && row.resultHash === audit.resultHash)) headerAudits.push(audit);
+        };
+        // Validate finished legacy checkpoints too. Keep raw merged bytes for
+        // the original request/cache binding until the next page is accepted.
+        let acceptedHeaders = normalizeControlEnvelope(merged === undefined ? {} : { [role]: merged }, {}, headerAuthority);
+        auditHeaders({ [role]: merged }, acceptedHeaders);
         const guardId = 'control-role-guard-' + pageGuards.guardIdentity(role, [instructions, job.projectId, job.prompt, job.evidence, job.evidenceImages, job.researchEvidence, schema[role], rules, job.learning, evidenceFiles.roleContext(role, snapshot.controls)], modelFor(job));
         const guardPath = path.join(controller.root(job.id), 'checkpoints', guardId + '.json');
         let guard = await pageGuards.loadPageGuard(guardPath, path.basename(pagePath, '.json'), cachedPage);
+        const savePage = () => atomic(pagePath, { merged, cursor, finished, page, guard, guardId, headerAudits, ...(pendingControlPage ? { pendingControlPage } : {}) });
+        if (headerAudits.length) await savePage();
         completedPaths.push(pagePath);
         for (let pagesThisPass = 0; !finished && pagesThisPass < 40; pagesThisPass++) {
           const budget = controlPageBudget(role, modelFor(job));
           const paging = `\n分页输出协议：每页建议至多${budget.items}个新的数组条目（文案、需求、资产、证据等）、约${budget.characters}字；复杂条目可减少数量，不要为了篇幅删除原始要求。仍只编写当前角色，额外允许顶层 _page:{complete:boolean,next:string}。首页写公共字段；后续仅写新增条目，不能重写已返回字段。全部条目写完后 complete:true，否则 next 写明确的下一组编号。产品身份 evidence_views 只选择必要的真实产品图，不把所有扫描页面和场景参考当产品身份。\n当前页：` + (page + 1) + '；继续位置：' + cursor + '\n已完成条目索引：' + JSON.stringify(merged ? Object.fromEntries(Object.entries(merged).map(([key,value]) => [key, Array.isArray(value) ? value.map(row => row && typeof row === 'object' ? Object.fromEntries(Object.entries(row).filter(([k])=>k.endsWith('_id'))) : row) : value])) : {});
-          guard = controlProgress.reservePage({ result: merged, page, guard });
-          await pageGuards.savePageGuard(guardPath, guard);
-          await atomic(pagePath, { merged, cursor, finished, page, guard, guardId });
-          const authored = await askJSON(job, basePrompt + paging + '\n本包已保存的完整正文：' + controlProgress.pageContext({ result: merged }), attempt ? 'semantic' : undefined);
-          if (Object.keys(authored).some(key => ![role, '_page'].includes(key)) || !authored[role]) throw validationError('模型返回了非当前任务的控制文件：' + role);
+          const request = basePrompt + paging + '\n本包已保存的完整正文：' + controlProgress.pageContext({ result: merged });
+          const bindingHash = hash({ request, page, baseHash: hash(merged ?? null) });
+          if (!pendingControlPage) {
+            guard = controlProgress.reservePage({ result: merged, page, guard });
+            await pageGuards.savePageGuard(guardPath, guard); await savePage();
+            const response = await askJSON(job, request, attempt ? 'semantic' : undefined);
+            pendingControlPage = { bindingHash, responseHash: hash(response), response }; await savePage();
+          }
+          if (pendingControlPage.bindingHash !== bindingHash || pendingControlPage.responseHash !== hash(pendingControlPage.response)) throw Object.assign(validationError('待恢复控制页与当前任务不一致'), { code: 'CONTROL_HEADER_STALE' });
+          const authored = pendingControlPage.response;
+          if (Object.keys(authored).some(key => ![role, '_page'].includes(key)) || !authored[role]) {
+            pendingControlPage = undefined; await savePage();
+            throw validationError('模型返回了非当前任务的控制文件：' + role);
+          }
+          const normalized = normalizeControlEnvelope({ [role]: authored[role] }, acceptedHeaders.result, headerAuthority);
+          auditHeaders({ [role]: authored[role] }, normalized);
           let next;
-          try { next = mergePages(merged, authored[role]); }
-          catch (error) { throw validationError(error.message); }
+          try { next = mergePages(normalized.prior[role], normalized.result[role]); }
+          catch (error) {
+            // Preserve the existing explicit-resume repair path for rejected
+            // body pages. Header conflicts above retain their pending response.
+            pendingControlPage = undefined; await savePage();
+            throw validationError(error.message);
+          }
           const progress = controlProgress.observePage({ result: merged, page, guard }, next, authored._page?.next, !authored._page || authored._page.complete);
-          guard = progress.guard; await pageGuards.savePageGuard(guardPath, guard); await atomic(pagePath, { merged, cursor, finished, page, guard, guardId });
-          if (authored._page && (typeof authored._page.complete !== 'boolean' || !authored._page.complete && (!authored._page.next || !progress.progress))) throw Object.assign(validationError('分页没有继续位置或没有新增内容：' + role), { code: guard.stopped || 'CONTROL_PAGE_NO_PROGRESS' });
+          guard = progress.guard; await pageGuards.savePageGuard(guardPath, guard); await savePage();
+          if (authored._page && (typeof authored._page.complete !== 'boolean' || !authored._page.complete && (!authored._page.next || !progress.progress))) {
+            pendingControlPage = undefined; await savePage();
+            throw Object.assign(validationError('分页没有继续位置或没有新增内容：' + role), { code: guard.stopped || 'CONTROL_PAGE_NO_PROGRESS' });
+          }
           merged = next;
+          acceptedHeaders = { result: { [role]: merged } };
           finished = !authored._page || authored._page.complete;
           cursor = authored._page?.next || ''; page++;
-          await atomic(pagePath, { merged, cursor, finished, page, guard, guardId });
+          pendingControlPage = undefined; await savePage();
         }
         if (!finished) throw new Error('当前控制分页达到安全上限，已保留各页检查点：' + role);
-        result[role] = merged;
+        result[role] = acceptedHeaders.result[role];
       }
       if (Object.keys(result).some(k => !roles.includes(k)) || roles.some(k => !result[k])) throw new Error('技能输出包含未授权控制角色或缺少必要角色');
       evidenceFiles.assertProductReferenceRoles(job.evidenceImages, result.product_master);
-      for (const role of roles) { result[role].schema_version = '6.0'; result[role].project_id = job.projectId; }
       if (result.prompt_source) {
         result.prompt_source.locked_control_hashes = Object.fromEntries(['product_master', 'requirements', 'policy', 'research', 'aesthetics', 'directions', 'copy_master', 'typography', 'cast_presence', 'scene_truth', 'physical_logic'].filter(role => snapshot.controls[role]).map(role => [role, fingerprint(snapshot.controls[role])]));
       }

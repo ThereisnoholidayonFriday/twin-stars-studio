@@ -1,37 +1,51 @@
-const { isDeepStrictEqual } = require("node:util");
+const { isDeepStrictEqual } = require('node:util');
 
-// Source pages append records. The first accepted page owns the product header;
-// subsequent pages cannot replace it with a blank brand or a shorter category.
-// Preserve the received values in the audit, never change any record body.
-function normalizeSourceEnvelope(bundle, prior = {}) {
-  const result = structuredClone(bundle),
-    repairs = [];
-  for (const key of ["brand_id", "product_category"]) {
-    const before = result.product_master?.[key],
-      owner = prior.product_master?.[key];
-    if (
-      before === undefined ||
-      owner === undefined ||
-      isDeepStrictEqual(before, owner)
-    )
-      continue;
-    if (
-      typeof before !== "string" ||
-      typeof owner !== "string" ||
-      !owner.trim() ||
-      (key === "brand_id" && before.trim())
-    )
-      continue;
-    result.product_master[key] = owner;
-    repairs.push({
-      rule: "first-page-product-header",
-      role: "product_master",
-      field: key,
-      before,
-      after: owner,
-    });
-  }
-  return { result, repairs };
+const VERSION = 'control-header-contract-2';
+const ROLES = new Set(['product_master', 'requirements', 'copy_master', 'research', 'aesthetics', 'directions', 'typography', 'plan', 'prompt_source', 'revision_ledger', 'prompt_package', 'policy', 'cast_presence', 'scene_truth', 'physical_logic']);
+const PRODUCT_FIELDS = ['product_id', 'brand_id', 'product_category'];
+const absent = value => value == null || typeof value === 'string' && !value.trim();
+function failure(role, field, before, owner, code) {
+  return Object.assign(new Error(`控制公共头${code === 'CONTROL_HEADER_TYPE' ? '类型错误' : '发生冲突'}：${role}.${field}；已保留原响应，请核对身份与资料`), {
+    category: 'validation', code, referenceRecovery: true,
+    details: { contract: VERSION, role, field, before, owner, bodyChanged: false },
+  });
 }
 
-module.exports = { normalizeSourceEnvelope };
+// Only declared root metadata is handled here. Missing/null/blank means "no
+// assertion", never "replace the accepted identity". Runtime owns project and
+// schema; the first non-empty accepted product value owns its product header.
+// All non-empty contradictions (including category) and non-string values stop.
+// No record, quotation, nested identity or approval is rewritten.
+function normalizeControlEnvelope(bundle, prior = {}, authority = {}) {
+  const repairs = [], priorRepairs = [];
+  const runtime = { schema_version: authority.schemaVersion, project_id: authority.projectId };
+  function normalize(input, owners, audit, side) {
+    const result = structuredClone(input);
+    for (const [role, doc] of Object.entries(result)) {
+      if (!ROLES.has(role)) continue;
+      if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw failure(role, '$', doc, undefined, 'CONTROL_HEADER_TYPE');
+      for (const field of ['schema_version', 'project_id', ...(role === 'product_master' ? PRODUCT_FIELDS : [])]) {
+        const before = doc[field], accepted = owners[role]?.[field], trusted = runtime[field];
+        for (const value of [before, accepted, trusted]) if (value != null && typeof value !== 'string') throw failure(role, field, before, accepted, 'CONTROL_HEADER_TYPE');
+        const owner = !absent(trusted) ? trusted : !absent(accepted) ? accepted : undefined;
+        if (!absent(before) && owner !== undefined && before !== owner) throw failure(role, field, before, owner, 'CONTROL_HEADER_CONFLICT');
+        const after = absent(before) ? owner : before;
+        if (after === undefined) delete doc[field]; else doc[field] = after;
+        if (!isDeepStrictEqual(before, after) || Object.hasOwn(input[role], field) && after === undefined) audit.push({
+          rule: 'control-header-no-assertion', version: VERSION, side, role, field,
+          beforePresent: Object.hasOwn(input[role], field), before: before ?? null,
+          afterPresent: after !== undefined, after: after ?? null,
+          authority: !absent(trusted) ? 'runtime' : !absent(accepted) ? 'accepted-page' : 'unresolved',
+        });
+      }
+    }
+    return result;
+  }
+  const canonicalPrior = normalize(prior, {}, priorRepairs, 'prior');
+  const result = normalize(bundle, canonicalPrior, repairs, 'incoming');
+  return { result, prior: canonicalPrior, repairs, priorRepairs };
+}
+
+// Kept for old callers. The same contract also applies to non-source roles.
+const normalizeSourceEnvelope = normalizeControlEnvelope;
+module.exports = { VERSION, normalizeControlEnvelope, normalizeSourceEnvelope };
