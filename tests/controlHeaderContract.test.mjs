@@ -28,7 +28,7 @@ it.each(fields.flatMap(field => [0, false, [], {}, ['PRODUCT-A']].map(value => [
 
 it.each(fields)('blocks genuine non-empty identity disagreement (%s), including shorter category', field => {
   const input = { product_master: { [field]: field === 'product_category' ? '产品' : 'OTHER' } };
-  expect(() => normalize(input, { product_master: header }, authority)).toThrowError(expect.objectContaining({ code: 'CONTROL_HEADER_CONFLICT', details: expect.objectContaining({ field, bodyChanged: false }) }));
+  expect(() => normalize(input, { product_master: header }, authority)).toThrowError(expect.objectContaining({ code: field === 'product_category' ? 'CONTROL_DESCRIPTION_REVIEW_REQUIRED' : 'CONTROL_HEADER_CONFLICT', details: expect.objectContaining({ field, bodyChanged: false }) }));
 });
 
 it.each(empty)('does not invent a first unresolved product identity, and permits its first later assertion (%j)', value => {

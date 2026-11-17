@@ -90,6 +90,7 @@ function applySourceRanges(bundle, patches, eligible, records) {
 // Persisted between calls. Reservations precede transport; unfinished requests
 // reuse the exact prompt and trackedText receipt, never consume a new request.
 async function recoverSourcePage({ response, pending, binding, packets, context, prior = {}, authority = {}, persist, reserve, request }) {
+  const headerAuthority = { ...authority, descriptionRecords: require('./description-control.cjs').descriptionRecords(packets) };
   const bindingHash = hash(binding), responseHash = hash(response), records = packets.flatMap(packet => packet.records);
   if (pending && (pending.version !== VERSION || pending.bindingHash !== bindingHash || pending.responseHash !== responseHash || hash(pending.working) !== pending.workingHash)) throw stop('来源修复检查点与当前页或资料版本不一致', 'SOURCE_REFERENCE_STALE');
   let state = pending || { version: VERSION, bindingHash, responseHash, working: structuredClone(response), workingHash: responseHash, localRepairs: [], patches: [], responses: [], attempts: 0 };
@@ -101,7 +102,7 @@ async function recoverSourcePage({ response, pending, binding, packets, context,
   for (;;) {
     let problem;
     try {
-      const envelope = normalizeSourceEnvelope(state.working, prior, authority);
+      const envelope = normalizeSourceEnvelope(state.working, prior, headerAuthority);
       const normalized = normalizeUserSourceReferences(envelope.result, context, envelope.prior);
       verifySourceQuotes({ requirements: normalized.result.requirements, copy_master: normalized.result.copy_master }, records);
       // Validate new fact edges now; later-page node IDs remain explicit
@@ -156,7 +157,7 @@ function graphOptions(packets, allowUnresolved = false, context) {
 // call, guard reservation or content deletion is allowed here.
 function recoverSavedSourcePage(state, packets, context, prior = {}, authority = {}) {
   const before = { ...state.result, _coverage: state.coverage || [] };
-  const envelope = normalizeSourceEnvelope(before, prior, authority);
+  const envelope = normalizeSourceEnvelope(before, prior, { ...authority, descriptionRecords: require('./description-control.cjs').descriptionRecords(packets) });
   let normalized;
   try { normalized = normalizeUserSourceReferences(envelope.result, context, envelope.prior); }
   catch (error) { error.referenceRecovery = true; throw error; }
