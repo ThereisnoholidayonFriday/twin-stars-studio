@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Local Agent client. Only an owner-created runner configuration can start a process.
 import fs from 'node:fs/promises';
 import path from 'node:path';
