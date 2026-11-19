@@ -3,16 +3,23 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 async function verifyRuntime(output, profile) {
   const sharp = require('sharp');
-  const { ocr, officePreview } = require('./material-formats.cjs');
+  const { officePreview } = require('./material-formats.cjs');
+  const { createGlmOcr, ENDPOINT } = require('./glm-ocr.cjs');
   const resources = require('./resource-path.cjs')();
   await fs.mkdir(output, { recursive: true });
   const checks = [];
   await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Rendering OCR fixture');
   const png = await sharp(Buffer.from('<svg width="600" height="160"><rect width="600" height="160" fill="white"/><text x="30" y="100" font-size="60">READ 12345</text></svg>')).png().toBuffer();
   await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading OCR');
-  const recognized = await ocr(png); assert.match(recognized.text, /12345/); checks.push('bundled OCR reads real image');
+  const ocr = createGlmOcr({ getKey: () => 'runtime-fixture-key', fetch: async (url, options) => {
+    assert.equal(url, ENDPOINT); const body = JSON.parse(options.body);
+    assert.equal(body.model, 'glm-ocr'); assert.match(body.file, /^data:image\/png;base64,/);
+    await sharp(Buffer.from(body.file.split(',')[1], 'base64')).metadata();
+    return new Response(JSON.stringify({ md_results: 'READ 12345' }));
+  } });
+  const recognized = await ocr(png); assert.match(recognized.text, /12345/); checks.push('packaged GLM OCR adapter handles real image encoding and mocked API response (offline; no remote recognition verified)');
   await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading Office/PDF');
-  const document = await officePreview(Buffer.from('{\\rtf1\\ansi Local document FACT 87654}'), 'fixture.rtf');
+  const document = await officePreview(Buffer.from('{\\rtf1\\ansi Local document FACT 87654}'), 'fixture.rtf', { ocrEnabled: false });
   assert.equal(document.images.length, 1); assert.match(document.content, /87654/); checks.push('bundled Office converter and PDF.js render real page');
   await fs.writeFile(path.join(output, 'runtime-progress.txt'), 'Loading pinned Python/skills');
   const { createMaxController } = require('./max-controller.cjs'), controller = createMaxController(profile);

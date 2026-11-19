@@ -21,21 +21,8 @@ function archive(bytes) {
     return !name.endsWith('/');
   } });
 }
-let ocrQueue = Promise.resolve();
-async function ocr(source) {
-  const work = ocrQueue.then(async () => {
-    const { createWorker } = require('tesseract.js');
-    const worker = await createWorker(['eng', 'chi_sim'], 1, {
-      langPath: path.join(resources(), 'ocr'), cacheMethod: 'none', gzip: true,
-      workerPath: require.resolve('tesseract.js/src/worker-script/node/index.js').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1'),
-    });
-    try { const { data } = await worker.recognize(source); return { text: data.text, confidence: data.confidence }; }
-    finally { await worker.terminate(); }
-  });
-  ocrQueue = work.catch(() => {});
-  return work;
-}
-async function pdf(bytes, name) {
+const { ocr } = require('./glm-ocr.cjs');
+async function pdf(bytes, name, { ocrEnabled = true } = {}) {
   const canvas = require('@napi-rs/canvas');
   global.DOMMatrix ||= canvas.DOMMatrix;
   global.ImageData ||= canvas.ImageData;
@@ -54,8 +41,8 @@ async function pdf(bytes, name) {
       await page.render({ canvasContext: target.getContext('2d'), viewport, canvas: target }).promise;
       const png = target.toBuffer('image/png');
       let recognized = '';
-      if (text.trim().length < 30) {
-        try { const result = await ocr(png); recognized = result.text; if (result.confidence < 60) warnings.push(`第 ${pageNumber} 页 OCR 置信度较低`); }
+      if (ocrEnabled && text.trim().length < 30) {
+        try { const result = await ocr(png); recognized = result.text; if (typeof result.confidence === 'number' && result.confidence < 60) warnings.push(`第 ${pageNumber} 页 OCR 置信度较低`); }
         catch (error) { warnings.push(`第 ${pageNumber} 页 OCR 未完成：${error.message}`); }
       }
       const locator = `${name} 第 ${pageNumber} 页`;
@@ -67,7 +54,7 @@ async function pdf(bytes, name) {
   } finally { await loading.destroy(); }
   return { content: content.join('\n\n'), images, warnings, units };
 }
-async function officePreview(bytes, name) {
+async function officePreview(bytes, name, options) {
   const executable = path.join(resources(), 'runtime', 'libreoffice', 'program', 'soffice.exe');
   if (!await fs.stat(executable).catch(() => null)) throw new Error('Office 转换组件不可用');
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-office-'));
@@ -79,7 +66,7 @@ async function officePreview(bytes, name) {
     // Calc LM_NEVER=1; Writer's separate configuration enum uses Never=2.
     await fs.writeFile(path.join(profile, 'user', 'registrymodifications.xcu'), '<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item><item oor:path="/org.openoffice.Office.Calc/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>1</value></prop></item><item oor:path="/org.openoffice.Office.Writer/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>2</value></prop><prop oor:name="Field" oor:op="fuse"><value>false</value></prop><prop oor:name="Chart" oor:op="fuse"><value>false</value></prop></item></oor:items>');
     await run(executable, [`-env:UserInstallation=${require('node:url').pathToFileURL(profile).href}`, '--headless', '--norestore', '--nodefault', '--convert-to', 'pdf', '--outdir', dir, source], { windowsHide: true, timeout: 120000, maxBuffer: 1024 * 1024 });
-    const result = await pdf(await fs.readFile(path.join(dir, 'input.pdf')), name);
+    const result = await pdf(await fs.readFile(path.join(dir, 'input.pdf')), name, options);
     result.warnings.push('页面来自 LibreOffice 转换，字体、图表或版式可能与原软件不同；公式结果以原文件缓存值为依据。');
     return result;
   } finally { await fs.rm(dir, { recursive: true, force: true }); }

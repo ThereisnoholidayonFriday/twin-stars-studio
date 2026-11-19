@@ -273,6 +273,16 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
         await atomic(settingsPath, value); return value;
       }
       case 'skills.list': return registry.list();
+      case 'ocr.status': return { configured: !!await require('./glm-ocr.cjs').credentialKey(credentials), model: 'glm-ocr' };
+      case 'ocr.save': {
+        const { CREDENTIAL_ID, ENDPOINT } = require('./glm-ocr.cjs');
+        await credentials.save({ id: CREDENTIAL_ID, baseUrl: ENDPOINT, key: input.key });
+        return { configured: true, model: 'glm-ocr' };
+      }
+      case 'ocr.remove': {
+        await credentials.remove(require('./glm-ocr.cjs').CREDENTIAL_ID);
+        return { configured: !!await require('./glm-ocr.cjs').credentialKey(credentials), model: 'glm-ocr' };
+      }
       case 'diagnostics.check': return diagnostics.check(input);
       case 'diagnostics.latest': return diagnostics.latest(input);
       case 'diagnostics.recovery': return read(path.join(profile, 'diagnostics', 'run-recovery.json'));

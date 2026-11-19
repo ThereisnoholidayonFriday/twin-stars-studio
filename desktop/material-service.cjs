@@ -8,7 +8,7 @@ const { hash, id, within, atomic, read, pendingWrites } = require('./service-sto
 const { readDerivedCache, cacheIssue, buildMaterialCache, fragmentMetadata, fragmentSignatures } = require('./material-cache.cjs');
 const { SOURCE_PROTOCOL, SOURCE_BATCH_SIZE } = require('./source-observer.cjs');
 const PARSER_VERSION = 'studio-materials-3';
-const parserVersion = name => /\.(xlsx|docx|pptx)$/i.test(name) ? PARSER_VERSION + '-' + OFFICE_TEXT_VERSION : PARSER_VERSION;
+const parserVersion = name => ( /\.(xlsx|docx|pptx)$/i.test(name) ? PARSER_VERSION + '-' + OFFICE_TEXT_VERSION : PARSER_VERSION) + (/\.(pdf|ai|docx?|xlsx?|pptx?|rtf|odt|ods|odp|zip|xmind)$/i.test(name) ? '-glm-ocr-v1' : '');
 function sharedMaterialPaths(profile, files, { protocol, modelKey } = {}) {
   const root = path.join(profile, 'material-cache-v2');
   return files.flatMap(file => [path.join(root, 'parsed', hash([parserVersion(file.relativePath), file.sha256, file.relativePath]) + '.json'), ...Array.from({length:file.fragments || 0}, (_,index)=>path.join(root, 'facts', hash([protocol,modelKey,PARSER_VERSION,file.sha256,file.fragmentSignatures?.[index],index])+'.json'))]);

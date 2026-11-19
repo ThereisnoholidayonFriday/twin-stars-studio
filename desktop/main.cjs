@@ -85,6 +85,7 @@ async function finishSmoke(report, code) {
         electron: process.versions.electron,
         chromium: process.versions.chrome,
         packaged: app.isPackaged,
+        ocrVerification: 'GLM API mocked for offline UI smoke; live OCR requires separate verification',
         errors,
       },
       null,
@@ -123,6 +124,11 @@ else {
   app
     .whenReady()
     .then(async () => {
+      const { createCredentialStore } = require('./model-credentials.cjs');
+      const credentials = createCredentialStore(profilePath, safeStorage);
+      const glmOcr = require('./glm-ocr.cjs');
+      glmOcr.configureOcr(glmOcr.createGlmOcr({ getKey: () => glmOcr.credentialKey(credentials) }));
+      if (smoke) glmOcr.configureOcr(glmOcr.createGlmOcr({ getKey: () => 'offline-smoke-fixture', fetch: async () => new Response(JSON.stringify({ md_results: '产品规格：包装尺寸 42 cm\nProduct width 42 cm' })) }));
       if (verifySkillRuntime) {
         const timeout = setTimeout(async () => {
           await fs.mkdir(smokeRoot, { recursive: true });
@@ -396,8 +402,6 @@ else {
           }
         });
       }
-      const { createCredentialStore } = require("./model-credentials.cjs");
-      const credentials = createCredentialStore(profilePath, safeStorage);
       const studioServices = require('./studio-services.cjs').createStudioServices({
         profile: profilePath, folders: folderReader, web: webReader, credentials,
         runnerFactory: require('./agent-process.cjs').createAgentProcess,
@@ -428,7 +432,7 @@ else {
             throw new Error("不允许的密钥请求");
           try {
             const entries = await credentials[action](value);
-            return { ok: true, ...(action === "list" ? { entries } : {}) };
+            return { ok: true, ...(action === "list" ? { entries: entries.filter(entry => entry.id !== glmOcr.CREDENTIAL_ID) } : {}) };
           } catch (error) {
             return {
               ok: false,

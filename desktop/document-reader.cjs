@@ -1,7 +1,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const sharp = require("sharp");
+const { ocr: recognizeImage, CACHE_VERSION } = require("./glm-ocr.cjs");
 let pdfModule;
 async function withPdf(bytes, callback) {
   pdfModule ||= import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -79,7 +79,8 @@ function createDocumentReader(profile) {
     );
   async function cached(id, key) {
     try {
-      return JSON.parse(await fs.readFile(cacheFile(id, key), "utf8"));
+      const value = JSON.parse(await fs.readFile(cacheFile(id, key), "utf8"));
+      return value.cacheVersion === CACHE_VERSION && typeof value.text === "string" ? value : null;
     } catch {
       return null;
     }
@@ -98,67 +99,12 @@ function createDocumentReader(profile) {
     }
   }
   async function recognize(bytes, check) {
-    await check();
-    const langPath = path.join(profile, "ocr-languages");
-    await fs.mkdir(langPath, { recursive: true });
-    for (const lang of ["chi_sim", "eng"]) {
-      const root = path.dirname(
-        require.resolve(`@tesseract.js-data/${lang}/package.json`),
-      );
-      await fs.copyFile(
-        path.join(root, "4.0.0_best_int", lang + ".traineddata.gz"),
-        path.join(langPath, lang + ".traineddata.gz"),
-      );
-    }
-    await check();
-    const { createWorker } = require("tesseract.js");
-    const worker = await createWorker("chi_sim+eng", 1, {
-      langPath,
-      cacheMethod: "none",
-      errorHandler: () => {},
-    });
-    let cancelled, timer;
-    try {
-      // Revoke/pause can interrupt a long recognition instead of waiting for a whole document.
-      const cancellation = new Promise((_, reject) => {
-        timer = setInterval(
-          () =>
-            void check().catch((e) => {
-              cancelled = e;
-              void worker.terminate();
-              reject(e);
-            }),
-          150,
-        );
-      });
-      const recognition = (async () => {
-        await worker.setParameters({
-          tessedit_pageseg_mode: "3",
-          user_defined_dpi: "200",
-        });
-        const normalized = await sharp(bytes, {
-          limitInputPixels: 80000000,
-          pages: 1,
-        })
-          .rotate()
-          .resize(2600, 2600, { fit: "inside", withoutEnlargement: true })
-          .flatten({ background: "#fff" })
-          .png()
-          .toBuffer();
-        await check();
-        return worker.recognize(normalized);
-      })();
-      const result = await Promise.race([recognition, cancellation]);
+    const result = await recognizeImage(bytes, { check: async () => {
+      if (stopped) throw new Error("资料后台已停止");
       await check();
-      return {
-        text: result.data.text.trim(),
-        confidence: result.data.confidence,
-        ocr: true,
-      };
-    } finally {
-      clearInterval(timer);
-      if (!cancelled) await worker.terminate();
-    }
+    } });
+    await check();
+    return { ...result, ocr: true };
   }
   async function ocr(id, key, bytes, check) {
     const existing = await cached(id, key);
@@ -200,7 +146,7 @@ function createDocumentReader(profile) {
           }
           if (scanned)
             warnings.push(
-              `${scanned} 页未提取到文字，打开对应页后自动在本机 OCR；识别后可搜索。`,
+              `${scanned} 页未提取到文字，打开对应页后自动通过 GLM OCR 联网识别；识别后可搜索。`,
             );
           if (total < doc.numPages)
             warnings.push(

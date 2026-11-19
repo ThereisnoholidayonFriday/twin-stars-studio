@@ -32,7 +32,7 @@ export default function RuntimeDiagnostics({ project, models }: { project: Proje
   }
   return <details className="runtime-diagnostics">
     <summary>运行环境自检{report ? report.localPassed && !report.stale ? ' · 本地检查通过' : ' · 有待处理项' : ''}</summary>
-    <p>检查当前安装环境的技能、文档读取、OCR 和模型配置。使用本地测试素材，不调用付费模型。</p>
+    <p>检查当前安装环境的技能、文档读取、GLM OCR 密钥和模型配置。使用本地测试素材，不发送 OCR 或其他付费模型请求。</p>
     {runtime && <p>执行服务：{runtime.mode === 'process' ? '独立进程' : '进程内测试模式'} · {({ running: '就绪', idle: '待命', starting: '启动中', exited: '已退出，继续任务时重新连接', unresponsive: '暂未响应，请保留当前任务', closed: '已关闭' } as Record<string, string>)[runtime.state] || runtime.state}</p>}
     <button className="button secondary" disabled={busy || !window.studioDesktop?.services} onClick={() => void check()}>{busy ? '正在检查本地能力…' : '运行本地自检'}</button>
     {error && <p role="alert">{error}</p>}

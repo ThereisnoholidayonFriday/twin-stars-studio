@@ -31,7 +31,6 @@ import {
 import "./CanvasAssistantPanel.css";
 import RequestElapsed from "./RequestElapsed";
 import CoordinatorQuestions from './CoordinatorQuestions';
-import AgentTaskTimeline from './AgentTaskTimeline';
 import { useSkillPicker } from "./useSkillPicker";
 import { resolveSkillPrompt } from "../skillInvocation";
 
@@ -330,7 +329,7 @@ export default function CanvasAssistantPanel(props: Props) {
               运行：{project.nodes.find((n) => n.id === id)?.data.label}
             </button>
           ))}
-        <CoordinatorQuestions project={project} models={models} /><AgentTaskTimeline project={project} channel="canvas"/>
+        <CoordinatorQuestions project={project} models={models} />
         <div ref={bottom} />
       </div>
       <div className="canvas-assistant-compose">

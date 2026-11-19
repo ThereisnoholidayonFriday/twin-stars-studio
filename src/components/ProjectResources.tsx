@@ -297,7 +297,7 @@ function ResourcePreview({
         {typeof data.location === "string" && (
           <p className="resource-location">
             {data.location}
-            {data.ocr === true ? " · 本机识别" : ""}
+            {data.ocr === true ? " · GLM OCR" : ""}
             {data.cached === true ? " · 已缓存" : ""}
             {typeof data.confidence === "number"
               ? " · 识别置信度 " + Math.round(data.confidence) + "%"
@@ -910,7 +910,7 @@ export function ResourceLibrary({
         <p className="resource-footnote">
           目前支持
           PDF、TXT、Markdown、CSV、JSON、YAML、Word（DOCX）、Excel（XLSX）、PPT（PPTX）及图片。扫描页打开后自动进行中英文
-          OCR；图片文字可按需识别。识别在本机完成，识别后的内容可搜索。
+          OCR；图片文字可按需识别。识别时会将对应图片或页面发送至智谱 GLM OCR，识别后的内容可搜索。
         </p>
       </section>
       {preview && (

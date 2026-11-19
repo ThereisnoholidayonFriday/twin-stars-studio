@@ -1,4 +1,4 @@
-import { it, expect, afterEach } from "vitest";
+import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -6,7 +6,17 @@ import { zipSync, strToU8 } from "fflate";
 import { createFolderReader } from "../desktop/folder-reader.cjs";
 import { parseMaterial } from "../desktop/local-materials.cjs";
 import { pdfFixture } from "../desktop/document-fixture.cjs";
+import { createRequire } from 'node:module';
+const { configureOcr, createGlmOcr } = createRequire(import.meta.url)('../desktop/glm-ocr.cjs');
 const fixtures = [];
+let request;
+beforeEach(() => {
+  request = vi.fn(async (_, options) => {
+    expect(JSON.parse(options.body).file).toMatch(/^data:image\/png;base64,/);
+    return new Response(JSON.stringify({ md_results: '产品包装尺寸 42 cm' }));
+  });
+  configureOcr(createGlmOcr({ getKey: () => 'fixture-key', fetch: (...args) => request(...args) }));
+});
 afterEach(async () => {
   for (const { reader, root } of fixtures.splice(0)) {
     await reader.close();
@@ -17,6 +27,7 @@ afterEach(async () => {
       retryDelay: 100,
     });
   }
+  configureOcr(createGlmOcr());
 });
 async function setup() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-docs-"));
@@ -52,7 +63,7 @@ it("reads PDF pages, locates search results, and renders the actual source page"
     reader.tool(id, { tool: "read_file", path: "spec.pdf", page: 3 }, "p"),
   ).rejects.toThrow("页码");
 }, 30000);
-it("recognizes a real scanned PDF locally, caches results across restart, searches OCR and revokes its cache", async () => {
+it("renders a scanned PDF for GLM OCR, caches results across restart, searches OCR and revokes its cache", async () => {
   const { reader, dir, profile, id } = await setup();
   await fs.writeFile(path.join(dir, "scan.pdf"), pdfFixture({ scan: true }));
   const result = await reader.tool(
@@ -88,6 +99,7 @@ it("recognizes a real scanned PDF locally, caches results across restart, search
       )
     ).cached,
   ).toBe(true);
+  expect(request).toHaveBeenCalledTimes(1);
   await resumed.manage(id, { action: "revoke", scope: "p" });
   await expect(
     fs.access(path.join(profile, "folder-documents", id)),
@@ -202,6 +214,12 @@ it("reports damaged PDF instead of marking it read", async () => {
 });
 
 it("does not return or keep an OCR result after its directory is revoked mid-read", async () => {
+  let started;
+  const submitted = new Promise(resolve => { started = resolve; });
+  request.mockImplementation((_, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    started();
+  }));
   const { reader, dir, id, profile } = await setup();
   await fs.writeFile(path.join(dir, "scan.pdf"), pdfFixture({ scan: true }));
   const reading = reader.tool(
@@ -213,7 +231,7 @@ it("does not return or keep an OCR result after its directory is revoked mid-rea
     () => "resolved",
     () => "rejected",
   );
-  await new Promise((r) => setTimeout(r, 40));
+  await submitted;
   await reader.manage(id, { action: "revoke", scope: "p" });
   expect(await result).toBe("rejected");
   await expect(

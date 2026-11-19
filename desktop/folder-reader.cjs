@@ -155,9 +155,9 @@ function createFolderReader(profile) {
         if (e.code !== "ENOENT") {
         }
       }
-      if (data?.schema !== 2)
+      if (data?.schema !== 3)
         data = {
-          schema: 2,
+          schema: 3,
           entries: [],
           revision: "",
           updatedAt: "",
@@ -403,7 +403,7 @@ function createFolderReader(profile) {
       (entry.ocrKeys ||= []).push(key);
       entry.warnings = [
         ...entry.warnings.filter((w) => !w.includes("打开对应页后")),
-        "含本机 OCR 内容，关键数字请核对原页。",
+        "含 GLM OCR 识别内容，关键数字请核对原页。",
       ];
     }
     await check();

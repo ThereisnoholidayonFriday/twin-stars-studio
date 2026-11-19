@@ -18,7 +18,7 @@ function createAgentProcess(options) {
     starting = (async () => {
       const child = spawn(), slot = { child, heartbeat: Date.now(), ready: false };
       current = slot;
-      const methods = { notify: value => options.notify?.(value) };
+      const methods = { notify: value => options.notify?.(value), 'ocr.recognize': (...args) => require('./glm-ocr.cjs').ocr(...args) };
       for (const [name, entries] of Object.entries(SERVICES)) for (const method of entries) methods[name + '.' + method] = (...args) => options[name][method](...args);
       for (const method of ['execute', 'stop', 'controlRun', 'reconcile']) methods['operations.' + method] = (...args) => options.operations[method](...args);
       slot.rpc = createAgentRpc(message => child.postMessage ? child.postMessage(message) : child.send(message), methods);

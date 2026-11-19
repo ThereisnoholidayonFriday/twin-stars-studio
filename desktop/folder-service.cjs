@@ -1,56 +1,32 @@
-const {
-  Worker,
-  isMainThread,
-  parentPort,
-  workerData,
-} = require("node:worker_threads");
+const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
+const { createAgentRpc } = require('./agent-rpc.cjs');
+const { ocr, configureOcr } = require('./glm-ocr.cjs');
+const METHODS = ['grant', 'tool', 'manage', 'resolve', 'close'];
+
 if (!isMainThread && workerData?.service === 'studio-folder-reader') {
-  const reader = require("./folder-reader.cjs").createFolderReader(
-    workerData.profile,
-  );
-  parentPort.on("message", async ({ id, method, args }) => {
-    try {
-      if (!["grant", "tool", "manage", "resolve", "close"].includes(method))
-        throw new Error("不支持的资料操作");
-      parentPort.postMessage({ id, value: await reader[method](...args) });
-    } catch (error) {
-      parentPort.postMessage({ id, error: { message: error.message, code: error.code, category: error.category } });
-    }
-  });
+  const reader = require('./folder-reader.cjs').createFolderReader(workerData.profile);
+  const rpc = createAgentRpc(message => parentPort.postMessage(message),
+    Object.fromEntries(METHODS.map(method => [method, (...args) => reader[method](...args)])));
+  // Credentials stay in the main process; permission checks remain in this worker.
+  configureOcr((...args) => rpc.call('ocr.recognize', args));
+  parentPort.on('message', message => void rpc.receive(message));
 } else {
   function createFolderService(profile) {
-    const worker = new Worker(__filename, { workerData: { service: 'studio-folder-reader', profile } }),
-      pending = new Map();
-    let count = 0,
-      failure;
-    const fail = (error) => {
-      failure = error;
-      for (const job of pending.values()) job.reject(error);
-      pending.clear();
-    };
-    worker.on("error", fail);
-    worker.on("exit", () =>
-      fail(new Error("资料后台已停止，请重新打开软件。")),
-    );
-    worker.on("message", ({ id, value, error }) => {
-      const job = pending.get(id);
-      if (!job) return;
-      pending.delete(id);
-      error ? job.reject(typeof error === 'string' ? new Error(error) : Object.assign(new Error(error.message), error)) : job.resolve(value);
+    const worker = new Worker(__filename, { workerData: { service: 'studio-folder-reader', profile } });
+    let stopped = false;
+    const rpc = createAgentRpc(message => worker.postMessage(message), {
+      'ocr.recognize': (bytes, options = {}) => ocr(bytes, { check: async () => {
+        if (stopped) throw new Error('资料后台已停止');
+        await options.check?.();
+      } }),
     });
-    const call = (method, ...args) =>
-      new Promise((resolve, reject) => {
-        if (failure) return reject(failure);
-        const id = ++count;
-        pending.set(id, { resolve, reject });
-        worker.postMessage({ id, method, args });
-      });
+    const close = () => { stopped = true; rpc.close(); };
+    worker.on('error', close);
+    worker.on('exit', close);
+    worker.on('message', message => void rpc.receive(message));
     return {
-      grant: (...args) => call("grant", ...args),
-      tool: (...args) => call("tool", ...args),
-      manage: (...args) => call("manage", ...args),
-      resolve: (...args) => call("resolve", ...args),
-      close: () => worker.terminate(),
+      ...Object.fromEntries(METHODS.filter(method => method !== 'close').map(method => [method, (...args) => rpc.call(method, args)])),
+      close: () => { close(); return worker.terminate(); },
     };
   }
   module.exports = { createFolderService };

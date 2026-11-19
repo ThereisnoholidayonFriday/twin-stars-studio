@@ -787,13 +787,13 @@ ${correction}`;
     job.sizeEvidenceKey = sizeEvidenceKey; await save(job);
     const binding = await controller.write(job.id, 'inputs/capability-evidence.json', observed);
     const localAudit = await read(path.join(profile, 'diagnostics', 'agent-local.json'));
-    const ocrCheck = localAudit?.checks?.find(row => row.id === 'ocr');
+    const ocrCheck = localAudit?.ocrEngine === 'glm-ocr' ? localAudit.checks?.find(row => row.id === 'ocr') : null;
     const samples = [...new Set([...(job.sampleIds || []), ...Object.values(state.budget_extensions || {}).map(row => row.pilot_asset_id).filter(Boolean)])];
     const outputs = controls.plan.assets.map(asset => {
       const known = job.observedSizes?.[asset.output_contract_id];
       return { output_contract_id: asset.output_contract_id, target_width: asset.width, target_height: asset.height, target_format: asset.format, imageResolution: require('./generation-spec.cjs').generationResolution(asset, job.settings.generation_route), native_size: known || null, unknown_size_reason: known ? '' : '接口未提供已验证的原生输出尺寸，仅允许样图实际探测', transform: known ? known[0] === asset.width && known[1] === asset.height ? 'none' : 'scale' : 'sample_probe', typography_risk: asset.visible_copy_ids?.length ? 'sample_required' : 'low', sample_asset_ids: samples.filter(aid => controls.plan.assets.some(row => row.asset_id === aid && row.output_contract_id === asset.output_contract_id)) };
     });
-    await controller.command(job.id, 'bind-bundle', { preflight: { schema_version: '6.0', project_id: job.projectId, status: 'pass', execution_engine: job.settings.generation_route === 'lovart' ? 'lovart' : 'studio_model_api', tool_capability_evidence: { ...observed, evidence_path: binding.path, sha256: binding.sha256 }, outputs, model: job.settings.generation_route === 'lovart' ? 'vertex/nano-banana-2-1' : imageModel.modelId, resolution: job.settings.generation_route === 'lovart' ? '2K' : require('./generation-spec.cjs').generationResolution({ width: Math.max(...controls.plan.assets.map(a => a.width)), height: Math.max(...controls.plan.assets.map(a => a.height)) }), ocr_runtime: { available: ocrCheck ? ocrCheck.status === 'passed' : null, status: ocrCheck?.status || 'pending', checked_at: localAudit?.checkedAt, engine: 'tesseract.js', languages: ['eng', 'chi_sim'] } } });
+    await controller.command(job.id, 'bind-bundle', { preflight: { schema_version: '6.0', project_id: job.projectId, status: 'pass', execution_engine: job.settings.generation_route === 'lovart' ? 'lovart' : 'studio_model_api', tool_capability_evidence: { ...observed, evidence_path: binding.path, sha256: binding.sha256 }, outputs, model: job.settings.generation_route === 'lovart' ? 'vertex/nano-banana-2-1' : imageModel.modelId, resolution: job.settings.generation_route === 'lovart' ? '2K' : require('./generation-spec.cjs').generationResolution({ width: Math.max(...controls.plan.assets.map(a => a.width)), height: Math.max(...controls.plan.assets.map(a => a.height)) }), ocr_runtime: { available: ocrCheck?.status === 'passed' ? true : ocrCheck?.status === 'missing' || ocrCheck?.status === 'failed' ? false : null, status: ocrCheck?.status || 'pending', checked_at: localAudit?.checkedAt, engine: 'glm-ocr', network_required: true } } });
   }
   async function generate(job, asset, diagnosis) {
     check(job); await mark(job, `正在生成 ${asset.asset_id}`);
@@ -942,7 +942,7 @@ ${correction}`;
     let recognized;
     const skipOcr = snapshot.controls.policy.workflow_overrides?.skip?.includes('ocr');
     if (!self && !skipOcr && (asset.visible_copy_ids?.length || asset.ocr_required)) {
-      try { recognized = await ocr(bytes); } catch (error) { throw new Error('终检 OCR 不可用，保留待审：' + error.message); }
+      try { recognized = await ocr(bytes, { check: async () => check(job) }); } catch (error) { if (error.message === 'STUDIO_PAUSED') throw error; throw new Error('终检 OCR 不可用，保留待审：' + error.message); }
     }
     const template = JSON.parse(await fs.readFile(path.join(await controller.skillRoot(job.id), 'visual-qa-delivery/references/qa-result-v6.template.json'), 'utf8')).assets[0];
     let learningOperation;
@@ -966,7 +966,7 @@ ${correction}`;
       }
     }
     Object.assign(report, { schema_version: '6.0', project_id: job.projectId, packet_id: packetInfo.packet_id, asset_id: asset.asset_id, image_path: attempt.image.path, image_sha256: attempt.image.sha256, producer_id: attempt.producer_id, reviewer_id: self ? attempt.producer_id : 'studio-reviewer-' + reviewerFor(job).id, reviewer_run_id: sessionId, review_type: self ? 'creator_self' : 'independent_agent', reviewed_at: new Date().toISOString(), creator_rationale_seen: false, first_round_inputs: ['actual_image', 'original_requirements', 'product_evidence', 'aesthetic_standard'], stale_due_to_revision: false, bindings: packet.bindings });
-    if (recognized) { report.ocr ||= {}; report.ocr.image_sha256 = attempt.image.sha256; report.ocr.engine = 'tesseract.js'; report.ocr.languages = ['zh-CN', 'en', 'eng', 'chi_sim']; await controller.write(job.id, `qa/ocr/${attempt.attempt_id}.json`, recognized); }
+    if (recognized) { report.ocr ||= {}; report.ocr.image_sha256 = attempt.image.sha256; report.ocr.engine = 'glm-ocr'; report.ocr.languages = [...new Set((snapshot.controls.copy_master?.entries || []).filter(row => asset.visible_copy_ids?.includes(row.copy_id)).map(row => row.language).filter(Boolean))]; report.ocr.confidence_source = 'reviewer_visual_assessment'; await controller.write(job.id, `qa/ocr/${attempt.attempt_id}.json`, recognized); }
     else if (!self) report.ocr = { status: skipOcr ? 'skipped_by_user' : 'not_applicable', reason: skipOcr ? '用户通过当前合同明确跳过 OCR；仍执行实际看图' : '资产未指定可见文案且未要求 OCR；仍执行实际看图' };
     return report;
   }

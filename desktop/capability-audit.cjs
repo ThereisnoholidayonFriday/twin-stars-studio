@@ -7,7 +7,7 @@ const resources = require('./resource-path.cjs');
 const { BUILTIN_VERSION } = require('./skill-registry.cjs');
 const { usable } = require('./project-coordinator.cjs');
 
-function localProbes(registry) {
+function localProbes(registry, credentials) {
   return {
     package: async () => {
       const root = resources(), manifest = await read(path.join(root, 'skills-manifest.json'));
@@ -22,30 +22,28 @@ function localProbes(registry) {
       return 'Python ' + result.stdout.trim() + ' 与 Pillow 可运行';
     },
     ocr: async () => {
-      const png = await require('sharp')(Buffer.from('<svg width="600" height="160"><rect width="600" height="160" fill="white"/><text x="30" y="100" font-size="60">READ 12345</text></svg>')).png().toBuffer();
-      const result = await require('./material-formats.cjs').ocr(png);
-      if (!/12345/.test(result.text)) throw new Error('OCR 未识别测试图片中的数字');
-      return '本地 OCR 已读取实际测试图片；不代表复杂商品文案已通过';
+      const configured = !!await require('./glm-ocr.cjs').credentialKey(credentials);
+      return { status: configured ? 'configured' : 'missing', detail: configured ? 'GLM OCR 密钥已配置；未发送联网请求，识别能力待实际验证' : '请在设置 → 模型服务中配置 GLM OCR 密钥' };
     },
     documents: async () => {
-      const result = await require('./material-formats.cjs').officePreview(Buffer.from('{\\rtf1\\ansi Local document FACT 87654}'), 'fixture.rtf');
+      const result = await require('./material-formats.cjs').officePreview(Buffer.from('{\\rtf1\\ansi Local document FACT 87654}'), 'fixture.rtf', { ocrEnabled: false });
       if (!result.images?.length || !/87654/.test(result.content)) throw new Error('Office/PDF 测试文档未成功读取和渲染');
       return 'Office 转换及 PDF 页面渲染通过本地测试文档';
     },
   };
 }
 
-function createCapabilityAudit({ profile, registry, credentials, probes = localProbes(registry) }) {
+function createCapabilityAudit({ profile, registry, credentials, probes = localProbes(registry, credentials) }) {
   const reportFile = path.join(profile, 'diagnostics', 'agent-local.json');
   let checking;
   async function inspectLocal() {
     const checks = [];
-    const labels = { package: '技能依赖与完整性', python: 'Python 控制运行环境', ocr: '本地图像与 OCR', documents: '文档转换与页面读取' };
+    const labels = { package: '技能依赖与完整性', python: 'Python 控制运行环境', ocr: 'GLM OCR 配置', documents: '文档转换与页面读取' };
     for (const [key, label] of Object.entries(labels)) {
-      try { checks.push({ id: key, label, status: 'passed', detail: await probes[key]() }); }
+      try { const result = await probes[key](); checks.push({ id: key, label, ...(typeof result === 'string' ? { status: 'passed', detail: result } : result) }); }
       catch (error) { checks.push({ id: key, label, status: 'failed', detail: String(error.message).slice(0, 600) }); }
     }
-    const report = { schemaVersion: 1, skillVersion: BUILTIN_VERSION, checkedAt: new Date().toISOString(), scope: 'local_only', checks, localPassed: checks.every(check => check.status === 'passed') };
+    const report = { schemaVersion: 2, ocrEngine: 'glm-ocr', skillVersion: BUILTIN_VERSION, checkedAt: new Date().toISOString(), scope: 'local_only', checks, localPassed: checks.every(check => check.status === 'passed' || check.id === 'ocr' && check.status === 'configured') };
     await atomic(reportFile, report); return report;
   }
   async function check(input = {}) {
@@ -68,6 +66,6 @@ function createCapabilityAudit({ profile, registry, credentials, probes = localP
     rows.push({ id: 'remote', label: '远程能力与商业成品验收', status: 'pending', detail: '需要另行验证联网、真实看图、生图尺寸、产品保真及整套审核；本地自检不替代验收' });
     return rows;
   }
-  return { check, latest: async input => { const local = await read(reportFile); return local ? { ...local, project: await projectChecks(input), stale: local.skillVersion !== BUILTIN_VERSION } : null; } };
+  return { check, latest: async input => { const local = await read(reportFile); return local ? { ...local, project: await projectChecks(input), stale: local.skillVersion !== BUILTIN_VERSION || local.ocrEngine !== 'glm-ocr' } : null; } };
 }
 module.exports = { createCapabilityAudit, localProbes };

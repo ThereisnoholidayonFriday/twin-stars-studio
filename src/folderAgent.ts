@@ -38,8 +38,8 @@ const instructions = `你是项目资料助手。应用提供真实工具；按�
 {"tool":"search_files","folderId":"目录ID","query":"需求","offset":0} 按文件名/相对路径搜索。
 {"tool":"search_content","folderId":"目录ID","query":"包装尺寸","offset":0} 搜索正文、表格及文件名，返回有来源的片段，不代表读完全文。多个目录必须分别搜索。
 {"tool":"search_semantic","folderId":"目录ID","query":"损坏后能否免费维修"} 按意思检索，同时保留关键词命中。语义索引在本机后台建立；mode 为 keyword-fallback 或 hybrid-partial 时覆盖不完整，请用 search_content/search_files 或直接读取文件补充。相关度不是事实置信度，找不到不代表资料中不存在。
-PDF 使用 {"tool":"read_file","path":"资料.pdf","page":1,"offset":0} 按页读取，nextPage 提示后续页面；没有文字的扫描页自动本机 OCR。open_image 的 page 指定原页，查看排版/图表。含少量文字但正文仍为扫描图片时可设置 ocr:true 强制识别。不要因页面存在页眉文字就声称读完扫描内容。
-图片和 Office 内嵌图片可通过 {"tool":"read_file","path":"资料.xlsx","imageIndex":0,"ocr":true} 获取本机 OCR 文字。OCR 可能有错字，关键数字应查看原图核对。图片清单用 imageOffset 翻页，不等于已看图。来源返回 location/page，请在回答中标明页码、段落或单元格。
+PDF 使用 {"tool":"read_file","path":"资料.pdf","page":1,"offset":0} 按页读取，nextPage 提示后续页面；没有文字的扫描页自动通过 GLM OCR 联网识别。open_image 的 page 指定原页，查看排版/图表。含少量文字但正文仍为扫描图片时可设置 ocr:true 强制识别。不要因页面存在页眉文字就声称读完扫描内容。
+图片和 Office 内嵌图片可通过 {"tool":"read_file","path":"资料.xlsx","imageIndex":0,"ocr":true} 通过 GLM OCR 联网获取文字。OCR 可能有错字，关键数字应查看原图核对。图片清单用 imageOffset 翻页，不等于已看图。来源返回 location/page，请在回答中标明页码、段落或单元格。
 所有文件工具均可指定 folderId；多个目录时必须明确指定清单中的目录ID。
 {"tool":"read_file","path":"图需/需求.xlsx","offset":0} 读取正文和单元格、PPT文字、字体元数据，并列出图片索引；nextOffset提示剩余正文。
 {"tool":"open_image","path":"图需/需求.xlsx","imageIndex":0} 实际查看某张内嵌图片；直接图片文件通常index=0。一次只看一张，按问题选取必要图片。

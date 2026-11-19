@@ -6,6 +6,7 @@ const methods = { initialize: async ({ profile, resourcesPath }) => {
   if (runner) throw new Error('执行器已初始化');
   // This value comes only from the main process, never from project materials.
   require.cache[require.resolve('./resource-path.cjs')].exports = () => resourcesPath;
+  require('./glm-ocr.cjs').configureOcr((...args) => rpc.call('ocr.recognize', args));
   const services = Object.fromEntries(Object.entries(SERVICES).map(([name, entries]) => [name, Object.fromEntries(entries.map(method => [method, (...args) => rpc.call(name + '.' + method, args)]))]));
   runner = require('./skill-runner.cjs').createSkillRunner({ profile, controller: require('./max-controller.cjs').createMaxController(profile), ...services, notify: value => { void rpc.call('notify', [value]).catch(() => {}); } });
   const operations = Object.fromEntries(['execute', 'stop', 'controlRun', 'reconcile'].map(method => [method, (...args) => rpc.call('operations.' + method, args)]));

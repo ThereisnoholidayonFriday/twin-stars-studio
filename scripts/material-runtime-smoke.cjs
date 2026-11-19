@@ -10,5 +10,5 @@ const { ocr, officePreview } = require('../desktop/material-formats.cjs');
   assert.equal(document.images.length, 1); assert.match(document.content, /87654/);
   const output = path.resolve('build-cache/material-runtime-smoke'); await fs.mkdir(output, { recursive: true });
   await fs.writeFile(path.join(output, 'report.json'), JSON.stringify({ ocr: recognized, office: { pages: document.images.length, text: document.content } }, null, 2));
-  console.log('Local OCR, Office conversion and PDF rendering verified.');
+  console.log('Live GLM OCR, Office conversion and PDF rendering verified.');
 })().catch(e => { console.error(e); process.exitCode = 1; });

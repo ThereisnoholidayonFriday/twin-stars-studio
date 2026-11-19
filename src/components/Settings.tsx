@@ -44,6 +44,7 @@ import WeChatSettings from "./WeChatSettings";
 import UpdateSettings from "./UpdateSettings";
 import SkillHub from "./SkillHub";
 import StorageMaintenance from './StorageMaintenance';
+import OcrSettings from './OcrSettings';
 import { ProjectSettings } from './ProjectCoordinator';
 import { ModelTestResult } from "./ModelConnection";
 import ModelSetupFields from "./ModelSetupFields";
@@ -562,6 +563,7 @@ export default function Settings({
           {section === "skills" && <SkillHub models={state.models} project={project} onProjectChange={onProjectChange} onOpenProject={onOpenProject} />}
           {section === "models" && (
             <>
+              <OcrSettings />
               <label className="api-model-search">
                 查找模型
                 <input

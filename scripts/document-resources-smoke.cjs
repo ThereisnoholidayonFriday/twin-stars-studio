@@ -3,6 +3,9 @@ const path = require("node:path"),
   fs = require("node:fs/promises"),
   assert = require("node:assert/strict");
 const { createFolderService } = require("../desktop/folder-service.cjs");
+const { createGlmOcr, configureOcr } = require('../desktop/glm-ocr.cjs');
+// Offline UI coverage; scripts/configure-glm-ocr.cjs --verify covers live OCR separately.
+configureOcr(createGlmOcr({ getKey: () => 'offline-ui-fixture', fetch: async () => new Response(JSON.stringify({ md_results: '产品规格：包装尺寸 42 cm\nProduct width 42 cm' })) }));
 const root = path.resolve(__dirname, ".."),
   output = path.join(root, "build-cache", "document-resources-smoke");
 app.setPath("userData", path.join(output, "profile"));
