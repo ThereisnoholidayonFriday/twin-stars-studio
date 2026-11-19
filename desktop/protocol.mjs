@@ -94,11 +94,14 @@ export function desktopHandler(
     loadAsset = readFile,
     callHermes = forwardHermes,
     callModel = forwardModel,
+    materialImage,
   } = {},
 ) {
   return async (request) => {
     if (!isAppUrl(request.url)) return json({ error: "来源无效" }, 403);
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/material-images/'))
+      return materialImage ? materialImage(request) : response('Not found', 404, 'text/plain');
     if (["/api/studio/hermes", "/api/studio/model"].includes(url.pathname)) {
       const isModel = url.pathname === "/api/studio/model";
       const origin = request.headers.get("origin");

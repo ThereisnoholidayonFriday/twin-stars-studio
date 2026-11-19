@@ -84,6 +84,7 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
   const diagnostics = require('./capability-audit.cjs').createCapabilityAudit({ profile, registry, credentials });
   const connectors = require('./connector-service.cjs').createConnectorService();
   const remote = require('./remote-task-bridge.cjs').createRemoteTaskBridge(runner);
+  const agentRooms = require('./agent-rooms.cjs').createAgentRooms({ profile, notify });
   const settingsPath = path.join(profile, 'assistant-settings.json'), chats = new Map();
   const learningRequests = new Set();
   let learningMaintenance = false;
@@ -225,6 +226,12 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
   async function call(action, input = {}) {
     if (learningMaintenance && (action === 'tasks.submit' || action.startsWith('learning.') || action.startsWith('runs.')) && !['learning.list', 'learning.history', 'runs.get', 'runs.events', 'runs.usage', 'runs.pause', 'runs.cancel', 'runs.stop-wait'].includes(action)) throw new Error('规则库正在恢复，请稍后继续');
     switch (action) {
+      case 'rooms.open': return agentRooms.open(input);
+      case 'rooms.snapshot': return agentRooms.snapshot(input);
+      case 'rooms.invite': return agentRooms.invite(input);
+      case 'rooms.send': return agentRooms.send(input);
+      case 'rooms.configure': return agentRooms.configure(input);
+      case 'rooms.revoke': return agentRooms.revoke(input);
       case 'tasks.submit': return runner.taskSubmit(input);
       case 'tasks.get': return runner.taskGet(input.id, input.projectId);
       case 'tasks.wait': return runner.taskWait(input.id, input.projectId);
@@ -317,6 +324,7 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
         return result;
       }
       case 'materials.extract': return materials.extract(input);
+      case 'materials.readDocument': return require('./uploaded-material.cjs').readUploadedMaterial(input);
       case 'brands.readDocument': return require('./brand-documents.cjs').readBrandDocument(input);
       case 'chat': return chat(input);
       case 'chat.cancel': chats.get(input.id)?.abort(); return true;
@@ -391,6 +399,6 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
       default: throw new Error('未注册的软件工具');
     }
   }
-  return { call, materials, runner, learning, recover: () => runner.recover(), close: async () => { await remote.close(); await connectors.close(); await (runner.close?.() || runner.shutdown()); learning.close(); } };
+  return { call, materials, runner, learning, recover: async () => { await runner.recover(); await agentRooms.recover().catch(error => notify({ service: 'agent-rooms', error: error.message })); }, close: async () => { await agentRooms.close(); await remote.close(); await connectors.close(); await (runner.close?.() || runner.shutdown()); learning.close(); } };
 }
 module.exports = { createStudioServices };

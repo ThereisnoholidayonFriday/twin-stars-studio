@@ -6,7 +6,7 @@ import { projectFolders } from './projectResources';
 export function mergeSharedPatch(current: Project, patch: Partial<Project>, base?: Project): Partial<Project> {
   if (!base) return patch;
   const next = { ...patch };
-  for (const key of ['assets', 'documents', 'messages', 'assetFolderReferences'] as const) {
+  for (const key of ['assets', 'documents', 'messages', 'assetFolderReferences', 'productionReviews', 'productionBlocks', 'requirements'] as const) {
     const values = patch[key]; if (!values) continue;
     const old = new Map<string, unknown>((base[key] || []).map(item => [item.id,item]));
     const incoming = new Map<string, {id:string}>(values.map(item => [item.id,item]));

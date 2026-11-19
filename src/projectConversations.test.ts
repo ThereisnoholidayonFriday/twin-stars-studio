@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { makeProject, initialState } from "./data";
 import {
   addConversation,
+  adoptConversationProposal,
   conversationProject,
   patchConversation,
   rootConversationId,
@@ -12,6 +13,16 @@ import {
   recoverState,
 } from "./utils";
 import { normalizeProject, projectSupports } from "./projectCanvases";
+it('adopts a completed child proposal once with provenance and a draft, without starting production', () => {
+  let project = addConversation(normalizeProject(makeProject('方案', 'fine')), 'child', '方案 B');
+  project = patchConversation(project, 'child', { messages: [{ id: 'proposal', role: 'assistant', delivery: 'complete', text: '暖色背景，保留产品轮廓', time: new Date().toISOString() }] });
+  const adopted = adoptConversationProposal(project, 'child', 'proposal');
+  expect(adopted.activeConversationId).toBe(rootConversationId(project));
+  expect(adopted.messages.at(-1)?.proposalSource).toEqual({ conversationId: 'child', messageId: 'proposal' });
+  expect(adopted.composerDraft?.at(-1)).toMatchObject({ type: 'text' });
+  expect(adopted.entryRequest).toBeUndefined();
+  expect(adoptConversationProposal(adopted, 'child', 'proposal').messages).toHaveLength(adopted.messages.length);
+});
 it("isolates child messages and drafts, including late background replies", () => {
   let p = addConversation(
     normalizeProject(makeProject("测试", "fine", true)),

@@ -90,6 +90,10 @@ function portableDocument(document: DocumentAsset): DocumentAsset {
     ...(document.materialRole ? { materialRole: document.materialRole } : {}),
   };
   if (document.content !== undefined) result.content = document.content;
+  if (document.reading || document.folderSource) result.reading = {
+    state: document.reading?.state || (document.content ? 'ready' : 'unavailable'), warnings: [], locations: [], ...document.reading,
+    version: document.folderSource?.version || document.reading!.version,
+  };
   if (document.relativePath !== undefined)
     result.relativePath = document.relativePath;
   if (document.status !== "demo" && document.content === undefined)
@@ -139,10 +143,11 @@ export function createProjectExport(project: Project) {
   };
 }
 
-export function exportProject(project: Project) {
+export async function exportProject(project: Project) {
+  const { embedLocalMaterialImages } = await import('./materialImageReferences');
   downloadFile(
     `${project.name}.twinstars.json`,
-    JSON.stringify(createProjectExport(project), null, 2),
+    JSON.stringify(await embedLocalMaterialImages(createProjectExport(project)), null, 2),
   );
 }
 export function validateImportedProject(data: unknown): Project {
@@ -175,6 +180,8 @@ export function validateImportedProject(data: unknown): Project {
     value <= max;
   const oneOf = (value: unknown, values: string[]) =>
     typeof value === "string" && values.includes(value);
+  const binding = (value: unknown) => value === undefined || record(value) && str(value.key, 1000) && str(value.specification, 1000000);
+  const stringList = (value: unknown, limit: number) => value === undefined || Array.isArray(value) && value.length <= limit && value.every(item => str(item, 200));
   const relativePath = (value: unknown) =>
     str(value, 4096) &&
     !/[\u0000-\u001f]/.test(value as string) &&
@@ -346,6 +353,16 @@ export function validateImportedProject(data: unknown): Project {
       fail();
   }
   if (p.cover !== '') resource(p.cover);
+  if (p.workspaceSection !== undefined && !oneOf(p.workspaceSection, ['conversation', 'works', 'progress'])) fail();
+  if (p.selectedWorkKey !== undefined && !str(p.selectedWorkKey, 1000)) fail();
+  if (p.selectedCandidateByWork !== undefined && (!record(p.selectedCandidateByWork) || Object.keys(p.selectedCandidateByWork).length > 10000 || Object.entries(p.selectedCandidateByWork).some(([key, value]) => !str(key, 1000) || !str(value, 200)))) fail();
+  for (const collection of [p.productionReviews, p.productionBlocks]) if (collection !== undefined) {
+    if (!Array.isArray(collection) || collection.length > 100000) fail();
+    uniqueIds(collection);
+    for (const entry of collection) if (!str(entry.key, 1000) || !str(entry.createdAt, 100) || !Number.isFinite(Date.parse(entry.createdAt))) fail();
+  }
+  for (const review of p.productionReviews || []) if (!str(review.assetId, 200) || !str(review.specification, 1000000) || !str(review.note) || !oneOf(review.decision, ['approved', 'rejected', 'withdrawn'])) fail();
+  for (const block of p.productionBlocks || []) if (!str(block.reason)) fail();
   for (const list of [
     p.assets,
     p.nodes,
@@ -373,6 +390,7 @@ export function validateImportedProject(data: unknown): Project {
     }
   }
   for (const asset of p.assets) {
+    if (!binding(asset.productionBinding)) fail();
     if (asset.materialRole !== undefined && !oneOf(asset.materialRole, ['product', 'requirements', 'training', 'reference', 'custom'])) fail();
     if (
       !str(asset.name) ||
@@ -428,6 +446,7 @@ export function validateImportedProject(data: unknown): Project {
     const session = p.composerSession;
     const ids = (value: unknown) => Array.isArray(value) && value.length <= 10000 && value.every(id => str(id, 200));
     if (!record(session) || !ids(session.documentIds) || session.editingMessageId !== null && !str(session.editingMessageId, 200)) fail();
+    if (session.productionWorkKey !== undefined && !str(session.productionWorkKey, 1000)) fail();
     if (session.beforeEdit !== null && (!record(session.beforeEdit) || !str(session.beforeEdit.text) || !ids(session.beforeEdit.images) || !ids(session.beforeEdit.documents))) fail();
   }
   if (p.canvasChat !== undefined) {
@@ -475,6 +494,7 @@ export function validateImportedProject(data: unknown): Project {
     )
       fail();
     if (node.data.url !== undefined) resource(node.data.url);
+    if (!binding(node.data.productionBinding)) fail();
     if (node.data.prompt !== undefined && typeof node.data.prompt !== "string") fail();
     if (node.data.operation !== undefined && !str(node.data.operation, 100))
       fail();
@@ -593,16 +613,23 @@ export function validateImportedProject(data: unknown): Project {
       (req.resolution !== undefined && !str(req.resolution, 100)) ||
       (req.language !== undefined && !str(req.language, 100)) ||
       (req.purpose !== undefined && !str(req.purpose)) ||
+      !stringList(req.colors, 128) || !stringList(req.languages, 64) ||
+      (req.languageCopy !== undefined && (!record(req.languageCopy) || Object.keys(req.languageCopy).length > 64 || Object.entries(req.languageCopy).some(([language, copy]) => !str(language, 200) || !str(copy)))) ||
+      (req.textless !== undefined && typeof req.textless !== 'boolean') ||
+      (req.shareAcrossLanguages !== undefined && typeof req.shareAcrossLanguages !== 'boolean') ||
+      (req.blockedReason !== undefined && !str(req.blockedReason)) ||
+      (req.sources !== undefined && (!Array.isArray(req.sources) || req.sources.length > 2000 || req.sources.some(source => !record(source) || !str(source.documentId, 200) || !str(source.version, 200) || !str(source.location, 100000) || !str(source.quote, 100000)))) ||
       typeof req.confirmed !== "boolean"
     )
       fail();
+  if (p.requirements.reduce((count, row) => count + Math.max(1, row.colors?.length || 0) * (row.textless && row.shareAcrossLanguages && !row.copy.trim() ? 1 : Math.max(1, row.languages?.length || 0)), 0) > 10000) fail();
   for (const doc of [
     ...(p.documents || []),
     ...(p.brandDocuments || []),
     ...(p.brandFontDocuments || []),
     ...(p.brandLogoDocuments || []),
     ...(p.researchDocuments || []),
-  ])
+  ]) {
     if (
       !str(doc.name) ||
       !str(doc.type) ||
@@ -614,6 +641,15 @@ export function validateImportedProject(data: unknown): Project {
       (doc.relativePath !== undefined && !relativePath(doc.relativePath))
     )
       fail();
+    if (doc.reading !== undefined) {
+      const reading = doc.reading;
+      if (!record(reading) || !oneOf(reading.state, ['ready', 'failed', 'unavailable']) || !str(reading.version, 200) || !Array.isArray(reading.warnings) || reading.warnings.some(item => !str(item)) || !Array.isArray(reading.locations) || reading.locations.length > 100000 || reading.locations.some(item => !record(item) || !str(item.label) || !str(item.text, 10000000)) || (reading.error !== undefined && !str(reading.error))) fail();
+      if (reading.images !== undefined) {
+        if (!Array.isArray(reading.images) || reading.images.length > 10000) fail();
+        for (const image of reading.images) { if (!record(image) || !str(image.name) || !finite(image.width, 0, 100000) || !finite(image.height, 0, 100000)) fail(); resource(image.source); }
+      }
+    }
+  }
   if (p.canvases !== undefined) {
     if (!Array.isArray(p.canvases) || !p.canvases.length || p.canvases.length > 1000) fail();
     uniqueIds(p.canvases);
@@ -692,6 +728,7 @@ export function validateImportedProject(data: unknown): Project {
     autoRunPaused: true,
     // Imported project files cannot authorize automatic paid execution.
     maxWorkflow: undefined,
+    entryRequest: undefined,
     skillRunId: undefined,
     skillBinding: undefined,
     documents,
@@ -708,6 +745,7 @@ export function recoverState(state: StudioState): StudioState {
     ...state,
     projects: state.projects.map((p) => ({
       ...p,
+      entryRequest: undefined,
       assetFolderReferences: validAssetFolderReferences(p.assetFolderReferences),
       conversations: p.conversations?.map(chat => ({...chat,messages:chat.messages.map(message => message.delivery === 'pending' ? {...message,delivery:'failed' as const,errorDetail:'软件已重启，上次请求已中断。'} : message)})),
       messages: p.messages.map((message) =>

@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld(
       remove: (id) => ipcRenderer.invoke("studio:credentials:remove", id),
     }),
     images: Object.freeze({
+      persist: (source) => ipcRenderer.invoke("studio:images:persist", source),
       cache: (source) => ipcRenderer.invoke("studio:images:cache", source),
       save: (value) =>
         ipcRenderer.invoke("studio:images:save", {
@@ -290,8 +291,10 @@ if (process.argv.includes("--studio-smoke")) {
         );
         workbench?.click();
         (await waitFor('button[title="新建项目"]')).click();
-        (await waitFor('.new-task-options button')).click();
-        (await waitFor('.new-project-modal button[type="submit"]')).click();
+        const goal = await waitFor('.new-project-modal textarea[aria-label="描述任务目标"]');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(goal, '先讨论资料，不要生图');
+        goal.dispatchEvent(new Event('input', { bubbles: true }));
+        (await waitFor('.new-project-modal .task-entry-input button.primary:not(:disabled)')).click();
         (await waitFor(".wb-attachment-menu > summary")).click();
         initialCanvas = root.textContent.includes("无限画布");
         const folderButton = await waitFor(

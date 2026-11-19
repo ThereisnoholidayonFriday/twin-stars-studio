@@ -127,6 +127,12 @@ export function createProjectCopy(
   delete copy.canvases; delete copy.activeCanvasId; delete copy.projectSchema; delete copy.kind;
   delete copy.maxWorkflow;
   delete copy.skillRunId;
+  delete copy.entryRequest;
+  delete copy.productionReviews;
+  delete copy.selectedWorkKey;
+  delete copy.selectedCandidateByWork;
+  delete copy.productionBlocks;
+  copy.workspaceSection = 'conversation';
   if (mode === "canvas") delete copy.skillBinding;
   delete copy.archivedAt;
   delete copy.deletedAt;
@@ -145,6 +151,7 @@ export function createProjectCopy(
   const assetIds = new Map(copy.assets.map((a) => [a.id, id("asset")]));
   copy.assets = copy.assets.map((asset) => ({
     ...asset,
+    productionBinding: undefined,
     id: assetIds.get(asset.id)!,
     parentId: asset.parentId ? assetIds.get(asset.parentId) : undefined,
     status: asset.status === "source" ? "source" : "pending",
@@ -193,9 +200,14 @@ export function createProjectCopy(
   copy.brandFontDocuments = copy.brandFontDocuments?.map(doc => ({ ...doc, id: id("brand-font") }));
   copy.brandLogoDocuments = copy.brandLogoDocuments?.map(doc => ({ ...doc, id: id("brand-logo") }));
   if (copy.brandSummary) copy.brandSummary = remapBrandSummary(copy.brandSummary, source.brandDocuments || [], copy.brandDocuments || []);
+  const documentIds = new Map<string, string>();
+  for (const key of ['documents', 'researchDocuments', 'brandDocuments', 'brandFontDocuments', 'brandLogoDocuments'] as const) {
+    (source[key] || []).forEach((doc, index) => { const replacement = copy[key]?.[index]; if (replacement) documentIds.set(doc.id, replacement.id); });
+  }
   copy.requirements = copy.requirements.map((requirement) => ({
     ...requirement,
     id: id("requirement"),
+    sources: requirement.sources?.map(reference => ({ ...reference, documentId: documentIds.get(reference.documentId) || reference.documentId })),
     confirmed: false,
   }));
   copy.id = id("project");

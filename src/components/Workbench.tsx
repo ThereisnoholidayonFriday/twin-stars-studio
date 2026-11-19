@@ -14,6 +14,11 @@ import {
   resolveFollowupImages,
 } from "../projectMemory";
 import ProjectMembers from "./ProjectMembers";
+import DesignSetsPanel from './DesignSetsPanel';
+import QuickDetail from './QuickDetail';
+import { classifyTaskEntry } from '../taskEntry';
+import { productionWorks, productionPrompt, type ProductionWork } from '../productionPlan';
+import AgentRoom from './AgentRoom';
 import ProjectCoordinator from './ProjectCoordinator';
 import ProjectUploadDialog from './ProjectUploadDialog';
 import ProjectFlowDemo from './ProjectFlowDemo';
@@ -24,6 +29,7 @@ import { workbenchImageSettings } from "../workbenchImageSettings";
 import { projectMemberModels } from "../projectMembers";
 import {
   routeProjectTask,
+  explicitTaskIntent,
   TaskRoutingIssue,
   type TaskStep,
 } from "../projectTaskRouting";
@@ -107,6 +113,7 @@ import { importLocalDocuments } from "../localLibrary";
 import { saveOriginalImage } from "../imageDownloads";
 import MaterialImport, { type MaterialSelection } from "./MaterialImport";
 import { requestFolderAgent } from "../folderAgent";
+import CanvasThumbnail from './CanvasThumbnail';
 import {
   localFolderPath,
   materialContext,
@@ -228,6 +235,13 @@ export default function Workbench({
     onAssetFolderRequestHandled?.();
   }, [assetFolderRequest?.id]);
   const [composerExpanded, setComposerExpanded] = useState(false);
+  const [agentRoomOpen, setAgentRoomOpen] = useState(false);
+  const [agentReviewDraft, setAgentReviewDraft] = useState('');
+  const [planningOpen, setPlanningOpen] = useState(false);
+  const [intentChoice, setIntentChoice] = useState(false);
+  const [requestWorkKey, setRequestWorkKey] = useState(project.composerSession?.productionWorkKey);
+  const requestWork = productionWorks(project).find(work => work.key === requestWorkKey);
+  const consumedEntry = useRef('');
   const [chatBusy, setChatBusy] = useState(false);
   const [currentRequest, setCurrentRequest] = useState<{
     id: string;
@@ -265,7 +279,7 @@ export default function Workbench({
     images: string[];
     documents: string[];
   } | null>(project.composerSession?.beforeEdit || null);
-  const composerSession = { documentIds, editingMessageId, beforeEdit: draftBeforeEdit.current };
+  const composerSession = { documentIds, editingMessageId, beforeEdit: draftBeforeEdit.current, productionWorkKey: requestWorkKey };
   const composerRef = useRef({ composerDraft: decodeParts(message), composerSession });
   composerRef.current = { composerDraft: decodeParts(message), composerSession };
   const [materialSelection, setMaterialSelection] =
@@ -316,6 +330,22 @@ export default function Workbench({
     projectRef.current = { ...projectRef.current, ...updates };
     changeRef.current(updates);
   };
+  useEffect(() => {
+    const entry = project.entryRequest;
+    if (!entry || consumedEntry.current === entry.id || isChildConversation(project)) return;
+    const timer = setTimeout(() => {
+      consumedEntry.current = entry.id;
+      patch({ entryRequest: undefined });
+      setMessage(entry.text);
+      void sendMessage({ text: entry.text, image: entry.intent === 'single', intent: entry.intent, documents: referenceDocuments });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [project.entryRequest?.id]);
+  useEffect(() => {
+    const adopted = (event: Event) => { const detail = (event as CustomEvent).detail; if (detail?.projectId === project.id && !isChildConversation(project)) setMessage(detail.text); };
+    window.addEventListener('studio:proposal-adopted', adopted);
+    return () => window.removeEventListener('studio:proposal-adopted', adopted);
+  }, [project.id, project.activeConversationId]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -334,6 +364,7 @@ export default function Workbench({
   useEffect(() => {
     setDocumentIds(project.composerSession?.documentIds || []);
     setEditingMessageId(project.composerSession?.editingMessageId || null);
+    setRequestWorkKey(project.composerSession?.productionWorkKey);
     draftBeforeEdit.current = project.composerSession?.beforeEdit || null;
     setMaterialSelection(null);
     setReferencePickerOpen(false);
@@ -370,7 +401,7 @@ export default function Workbench({
     window.dispatchEvent(new CustomEvent("studio:coordinator-open", { detail: { projectId: project.id, section: "workspace" } }));
 
   };
-  useEffect(() => { patch({ composerSession }); }, [documentIds, editingMessageId]);
+  useEffect(() => { patch({ composerSession }); }, [documentIds, editingMessageId, requestWorkKey]);
   useEffect(() => { if ((project.composerDraft || []).map(encodePart).join('') !== message) patch({ composerDraft: decodeParts(message) }); }, [message]);
   useEffect(() => {
     const close = (e: PointerEvent) => { const target = e.target as HTMLElement; if (!target.closest('.wb-mention-menu,.inline-input')) setMention(null); if (!target.closest('.wb-reference-picker,.wb-attachment-menu')) setReferencePickerOpen(false); };
@@ -716,7 +747,7 @@ export default function Workbench({
     const refs = (asset.referenceAssetIds || []).map(id => current.assets.find(a => a.id === id && isActiveItem(a)));
     if (refs.some(a => !a)) { onNotify('原请求中的参考图已不可用，请恢复素材后重试。'); return; }
     const raw = encodePart({ type: 'member', id: model.id, modelId: model.id, label: model.name }) + asset.prompt + refs.map(a => encodePart({ type: 'image', id: a!.id, label: a!.name, url: a!.url, version: String(a!.version) })).join('');
-    await sendMessage({ text: raw, image: true, settings: asset.generationSettings });
+    await sendMessage({ text: raw, image: true, settings: asset.generationSettings, productionBinding: asset.productionBinding });
   }
 
   async function regenerateMessage(entry: Message) {
@@ -731,10 +762,15 @@ export default function Workbench({
     catch (error) { onNotify((error as Error).message); }
   }
 
-  async function sendMessage(replay?: { text: string; image: boolean; direct?: boolean; documents?: DocumentAsset[]; settings?: import("../workbenchImageSettings").WorkbenchImageSettings }) {
+  async function sendMessage(replay?: { productionBinding?: Asset['productionBinding']; text: string; image: boolean; direct?: boolean; intent?: 'discussion' | 'single' | 'set'; documents?: DocumentAsset[]; settings?: import("../workbenchImageSettings").WorkbenchImageSettings }) {
     if (projectRef.current.workflowDemo) { onNotify('这是流程演示，请使用对话中的确认按钮体验；实际制作请新建项目。'); return; }
     const rawText = (replay?.text ?? message).trim();
-    const requestImage = replay?.image ?? imageSettings.enabled;
+    const route = classifyTaskEntry(compileInline(rawText).text);
+    const explicit = explicitTaskIntent(compileInline(rawText).text, compileInline(rawText).images.length);
+    const requestImage = explicit === 'chat' || replay?.intent === 'discussion' ? false : replay?.image ?? (imageSettings.enabled || route === 'single');
+    if (requestImage && (!replay || replay.intent) && requestWorkKey && (!requestWork || requestWork.blocked.length)) { onNotify(requestWork?.blocked.join('；') || '此图位已变更，请返回作品页重新选择。'); return; }
+    if (!replay && route === 'undecided' && !imageSettings.enabled && !projectRef.current.skillRunId && !localFolderPath(rawText) && !/[$/\uFFF9]/.test(rawText)) { setIntentChoice(true); return; }
+    setIntentChoice(false);
     const requestDocuments = replay ? replay.documents || [] : referenceDocuments;
     const inline = compileInline(rawText);
     if (inline.images.some(id => !projectRef.current.assets.some(a => a.id === id && isActiveItem(a)))) { onNotify("引用图片已不可用，请移除或重新选择。"); return; }
@@ -753,9 +789,9 @@ export default function Workbench({
     finally { resolvingSkill.current = false; }
     if (!mountedRef.current || projectRef.current.id !== projectId) return;
     const text = invocation.prompt;
-    const workflow = wantsProjectWorkflow(projectRef.current, rawText, { explicit: invocation.coordinator, customSkill: !!invocation.bindings.length, direct: replay?.direct, image: requestImage });
+    const workflow = wantsProjectWorkflow(projectRef.current, rawText, { explicit: invocation.coordinator || replay?.intent === 'set', customSkill: !!invocation.bindings.length, direct: replay?.direct || replay?.intent === 'discussion', image: requestImage });
     if (workflow && isChildConversation(projectRef.current)) {
-      onNotify('请在项目主对话中调用 Max，子对话与主项目共享资料，不另建项目任务。');
+      onNotify('已保留当前方案。使用消息上的“提交到主任务”后，可在主任务中开始整套制作。');
       return;
     }
     if (workflow && projectRef.current.skillRunId) {
@@ -822,7 +858,7 @@ export default function Workbench({
       return;
     }
     const generationSettings = workbenchImageSettings(
-      { ...(replay?.settings || active.workbenchImageSettings), enabled: requestImage },
+      { ...(replay?.settings || active.workbenchImageSettings), ...(!replay?.settings && !imageSettings.enabled && requestImage ? { ratio: 'auto' as const } : {}), enabled: requestImage },
     );
     const user: Message = {
       id: uid(),
@@ -857,7 +893,7 @@ export default function Workbench({
         },
       ],
     });
-    if (!replay) {
+    if (!replay || replay.intent) {
       setMessage("");
       setEditingMessageId(null);
       draftBeforeEdit.current = null;
@@ -1087,7 +1123,23 @@ export default function Workbench({
           }),
         );
         if (!mountedRef.current || projectRef.current.id !== active.id) break;
+        let requirementPatch: Partial<Project> = {};
+        if (result.assets.length) {
+          const inherited = references.length === 1 ? references[0].productionBinding : undefined;
+          const targetWork = ((!replay || replay.intent) ? requestWork : undefined) || (inherited ? productionWorks(active).find(work => work.key === inherited.key) : undefined);
+          let binding = replay?.productionBinding || (targetWork ? { key: targetWork.key, specification: targetWork.specification } : undefined);
+          if (!binding) {
+            const requirement: Requirement = { id: uid(), title: text.slice(0, 48), description: text, copy: '', size: result.assets[0].width && result.assets[0].height ? `${result.assets[0].width} × ${result.assets[0].height}` : 'auto', confirmed: true, language: active.language };
+            requirementPatch = { requirements: [...projectRef.current.requirements, requirement] };
+            const work = productionWorks({ ...active, requirements: [requirement] })[0];
+            binding = { key: work.key, specification: work.specification };
+          }
+          for (const asset of result.assets) asset.productionBinding = binding;
+          requirementPatch = { ...requirementPatch, selectedWorkKey: binding.key, selectedCandidateByWork: { ...projectRef.current.selectedCandidateByWork, [binding.key]: result.assets.at(-1)!.id }, ...(projectRef.current.workspaceSection !== "progress" ? { workspaceSection: "works" } : {}) };
+          setRequestWorkKey(undefined);
+        }
         patch({
+          ...requirementPatch,
           assets: [...projectRef.current.assets, ...result.assets],
           messages: projectRef.current.messages.map((m) =>
             m.id === responses[index].id
@@ -1176,30 +1228,34 @@ export default function Workbench({
     onNotify("项目选项已确认并保存");
   }
 
-  function downloadProject() {
-    const blob = new Blob(
-      [
-        JSON.stringify(
-          {
-            kind: "twin-stars-project",
-            exportedAt: now(),
-            notice:
-              "项目记录包含素材、实际模型返回结果和版本信息；审核结论以保存的审核记录为准。",
-            project: projectRef.current,
-          },
-          null,
-          2,
-        ),
-      ],
-      { type: "application/json" },
-    );
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${project.name}-项目.json`;
-    anchor.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    onNotify("已导出项目记录");
+  async function downloadProject() {
+    try {
+      const { embedLocalMaterialImages } = await import('../materialImageReferences');
+      const portableProject = await embedLocalMaterialImages(projectRef.current);
+      const blob = new Blob(
+        [
+          JSON.stringify(
+            {
+              kind: "twin-stars-project",
+              exportedAt: now(),
+              notice:
+                "项目记录包含素材、实际模型返回结果和版本信息；审核结论以保存的审核记录为准。",
+              project: portableProject,
+            },
+            null,
+            2,
+          ),
+        ],
+        { type: "application/json" },
+      );
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${project.name}-项目.json`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onNotify("已导出项目记录");
+    } catch (error) { onNotify(error instanceof Error ? error.message : '项目导出失败，请重试。'); }
   }
 
   const optionValue = <K extends keyof Project>(key: K) =>
@@ -1550,7 +1606,7 @@ export default function Workbench({
                       <div className="wb-results">
                         {outputAssets.map((asset) => (
                           <div className="wb-result" key={asset.id}>
-<ImageResultCard url={asset.url} name={asset.name} onPreview={() => setPreview(asset)} onRegenerate={() => void regenerateAsset(asset)} onReference={() => referenceImage(asset)} onCanvas={() => onCanvas(asset)} busy={chatBusy || uploading}/>
+<ImageResultCard url={asset.url} name={asset.name} onEdit={() => onEdit(asset)} onPreview={() => setPreview(asset)} onRegenerate={() => void regenerateAsset(asset)} onReference={() => referenceImage(asset)} onCanvas={() => onCanvas(asset)} busy={chatBusy || uploading}/>
                           </div>
                         ))}
                       </div>
@@ -1585,7 +1641,19 @@ export default function Workbench({
           </div>
   );
   return (
-    <div
+    agentRoomOpen ? <AgentRoom key={`${project.id}:${project.activeConversationId || 'root'}`} initialDraft={agentReviewDraft} project={project} onBack={() => { setAgentRoomOpen(false); setAgentReviewDraft(''); }}/> : <div className="wb-product-workspace">
+      <nav className="project-workspace-nav" aria-label="项目导航">
+        <button aria-pressed={!project.workspaceSection || project.workspaceSection === 'conversation'} onClick={() => patch({ workspaceSection: 'conversation' })}>对话</button>
+        <button aria-pressed={project.workspaceSection === 'works'} onClick={() => patch({ workspaceSection: 'works' })}>作品</button>
+        <button onClick={() => setMaterialsOpen(true)}>资料</button>
+        <button aria-pressed={project.workspaceSection === 'progress'} onClick={() => { patch({ workspaceSection: 'progress' }); setTimeout(() => window.dispatchEvent(new CustomEvent('studio:coordinator-open', { detail: project.id })), 0); }}>进度</button>
+        <button onClick={() => { setAgentReviewDraft(''); setAgentRoomOpen(true); }}>协作群</button>
+      </nav>
+      {planningOpen && <QuickDetail project={project} onChange={patch} onClose={() => setPlanningOpen(false)} onNotify={onNotify} onPlanReady={() => patch({ workspaceSection: 'works' })}/>}
+      {project.workspaceSection === 'works' && <div className="project-workspace-panel"><DesignSetsPanel models={models} project={project} onChange={patch} onEdit={onEdit} onCanvas={onCanvas} onNotify={onNotify} section="production" onNext={() => {}} onPlan={() => setPlanningOpen(true)} onMake={work => {
+        setRequestWorkKey(work.key); setMessage(productionPrompt(work)); patch({ workspaceSection: 'conversation', workbenchImageSettings: { ...imageSettings, enabled: true, ratio: 'auto' } }); onNotify('此图位要求已放入输入框。选用产品依据后发送制作。');
+      }} onReviewWithAgent={window.studioDesktop?.services ? (asset, work) => { setAgentReviewDraft(`请复核作品：${work.requirement.title}\n版本：${asset.id} · V${asset.version}\n图位：${work.key}\n目标：核对产品结构、材质、准确文案与保护区域。\n依据：${(asset.referenceAssetIds || []).map(id => project.assets.find(item => item.id === id)?.name || id).join('、') || '请在项目资料中确认原图'}\n验收项：指出具体部位、证据与修改建议；意见等待设计师采用。`); setAgentRoomOpen(true); } : undefined}/></div>}
+      <div style={project.workspaceSection === 'works' ? { display: 'none' } : { display: 'contents' }}><div
       className={`wb wb-conversation wb-focus-chat ${browserRedesignEnabled && projectRailOpen ? 'browser-with-project-rail' : ''}`}
       onDragOver={(event) => {
         if (
@@ -1670,6 +1738,7 @@ hideResources
           onSettings={onSettings}
         />}
         {!browserRedesignEnabled && (!isChildConversation(project) ? <ProjectRunHeader project={project}><button onClick={() => setUploadDialogOpen(true)}><Plus size={14}/> 上传 / 关联</button></ProjectRunHeader> : <div className="project-material-toolbar"><button className="button secondary" onClick={() => setUploadDialogOpen(true)}><Plus size={14}/> 上传 / 关联</button></div>)}
+        {window.studioDesktop?.services && <div className="agent-room-entry"><button className="button secondary" onClick={() => setAgentRoomOpen(true)}><Users size={15}/> Agent 协作群</button></div>}
         {showDeletedMessages && <div className="management-actions" style={{ padding: "8px 24px" }}>
           {showDeletedMessages && (
             <button
@@ -1827,7 +1896,7 @@ hideResources
                               )
                             }
                           >
-<ImageResultCard url={asset.url} name={asset.name} onPreview={() => setPreview(asset)} onRegenerate={() => void regenerateAsset(asset)} onReference={() => referenceImage(asset)} onCanvas={() => onCanvas(asset)} busy={chatBusy || uploading}/>
+<ImageResultCard url={asset.url} name={asset.name} onEdit={() => onEdit(asset)} onPreview={() => setPreview(asset)} onRegenerate={() => void regenerateAsset(asset)} onReference={() => referenceImage(asset)} onCanvas={() => onCanvas(asset)} busy={chatBusy || uploading}/>
                           </article>
                         ) : null;
                       })}
@@ -1846,6 +1915,11 @@ hideResources
                   role="group"
                   aria-label="消息操作"
                 >
+                  {!user && !system && !!entry.modelId && entry.delivery === 'complete' && entry.action !== 'image' && !entry.deletedAt && <button type="button" className="button secondary" onClick={() => {
+                    const proposal = `按以下已选方案制作第一张图：\n${entry.text}`;
+                    setMessage(proposal); setRequestWorkKey(undefined); patch({ workspaceSection: 'conversation', workbenchImageSettings: { ...imageSettings, enabled: true } }); onNotify('已将所选方案放入制作输入框，可补充参考后发送。');
+                  }}>转为制作任务</button>}
+                  {isChildConversation(project) && !user && entry.delivery === 'complete' && !entry.deletedAt && <button type="button" className="button secondary" onClick={() => window.dispatchEvent(new CustomEvent('studio:adopt-proposal', { detail: { projectId: project.id, conversationId: project.activeConversationId, messageId: entry.id } }))}>提交到主任务</button>}
                   {!(browserRedesignEnabled && !user && !system) && <time dateTime={entry.time} title={entry.time}>
                     {displayMessageTime(entry.time)}
                   </time>}
@@ -1940,13 +2014,14 @@ hideResources
                         )
                       }
                     >
-<ImageResultCard url={asset.url} name={asset.name} onPreview={() => setPreview(asset)} onRegenerate={() => void regenerateAsset(asset)} onReference={() => referenceImage(asset)} onCanvas={() => onCanvas(asset)} busy={chatBusy || uploading}/>
+<ImageResultCard url={asset.url} name={asset.name} onEdit={() => onEdit(asset)} onPreview={() => setPreview(asset)} onRegenerate={() => void regenerateAsset(asset)} onReference={() => referenceImage(asset)} onCanvas={() => onCanvas(asset)} busy={chatBusy || uploading}/>
                     </article>
                   ))}
                 </div>
               )}
             </section>
           )}
+          {requestWorkKey && <p className="wb-workflow-entry" role="status">当前制作：{requestWork ? `${requestWork.requirement.title} · ${requestWork.color} · ${requestWork.languages.join(" / ")}` : "图位已变更"}<button className="button secondary" onClick={() => setRequestWorkKey(undefined)}>解除图位关联</button></p>}
           {workflowProgress && <p className="wb-workflow-entry" role="status"><LoaderCircle size={16}/>{workflowProgress}</p>}
           {project.workflowDemo ? <ProjectFlowDemo project={project} onChange={patch}/> : !isChildConversation(project) ? <ProjectCoordinator project={project} models={models} onChange={patch} /> : null}
           <div ref={messagesEnd} />
@@ -2034,7 +2109,7 @@ hideResources
                       else referenceImage(asset);
                     }}
                   >
-                    <img src={asset.url} alt="" />
+                    <CanvasThumbnail src={asset.url} sourceWidth={asset.width} sourceHeight={asset.height} viewportOnly alt="" />
                     <span>{asset.name}</span>
                     {referenceIds.includes(asset.id) && <Check size={13} />}
                   </button>
@@ -2049,7 +2124,7 @@ hideResources
               <div className="wb-reference-thumbnails" aria-label="当前引用图片">
                 {referenceAssets.map((asset, index) => <div className="wb-reference-thumbnail" key={asset.id}>
                   <button type="button" className="wb-reference-preview" onClick={() => setPreview(asset)} title={`预览图 ${index + 1}：${asset.name}`} aria-label={`预览图 ${index + 1}：${asset.name}`}>
-                    <img src={asset.url} alt={asset.name}/><span className="wb-reference-number">图 {index + 1}</span><span className="wb-reference-name">{asset.name}</span>
+                    <CanvasThumbnail src={asset.url} sourceWidth={asset.width} sourceHeight={asset.height} viewportOnly alt={asset.name}/><span className="wb-reference-number">图 {index + 1}</span><span className="wb-reference-name">{asset.name}</span>
                   </button>
                   <button type="button" className="wb-reference-remove" disabled={chatBusy || uploading} aria-label={`移除引用：${asset.name}`} title="移除这张引用" onClick={() => setReferenceIds(ids => ids.filter(id => id !== asset.id))}><X size={12}/></button>
                 </div>)}
@@ -2123,6 +2198,7 @@ hideResources
               </div>
             )}
             {skillPicker.menu}
+            {intentChoice && <div className="task-entry-choice" role="group" aria-label="确认任务意图"><p>这次先讨论，还是实际制作？</p><button className="button secondary" type="button" onClick={() => void sendMessage({ text: message, image: false, intent: 'discussion', documents: referenceDocuments })}>仅讨论</button><button className="button primary" type="button" onClick={() => void sendMessage({ text: message, image: true, intent: 'single', documents: referenceDocuments })}>开始制作</button><button className="button secondary" type="button" onClick={() => void sendMessage({ text: message, image: false, intent: 'set', documents: referenceDocuments })}>整套制作</button></div>}
             <InlineInput imageSources={project.assets}
               {...skillPicker.inputProps}
               ref={chatInputRef}
@@ -2424,7 +2500,7 @@ hideResources
             aria-label={preview.name}
           >
             <button className="wb-image-preview-close icon-button" aria-label="关闭图片预览" title="关闭图片预览" onClick={() => setPreview(null)}><X size={20}/></button>
-            <ImageResultCard url={preview.url} name={preview.name} onPreview={() => {}} onRegenerate={() => { void regenerateAsset(preview); setPreview(null); }} onReference={() => { referenceImage(preview); setPreview(null); }} onCanvas={() => { onCanvas(preview); setPreview(null); }} busy={chatBusy || uploading}/>
+            <ImageResultCard url={preview.url} name={preview.name} onEdit={() => { onEdit(preview); setPreview(null); }} onPreview={() => {}} onRegenerate={() => { void regenerateAsset(preview); setPreview(null); }} onReference={() => { referenceImage(preview); setPreview(null); }} onCanvas={() => { onCanvas(preview); setPreview(null); }} busy={chatBusy || uploading}/>
           </section>
         </div>
       )}
@@ -2472,6 +2548,6 @@ hideResources
           </section>
         </div>
       )}
-    </div>
+    </div></div></div>
   );
 }

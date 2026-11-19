@@ -22,7 +22,7 @@ const PAGE_SIZE = 60;
 const roles = [['product','产品图'],['requirements','图需文档'],['training','培训文件'],['reference','风格 / 场景参考'],['custom','自定义资料']] as const;
 function MaterialPurpose({item,project,onChange}:{item:Asset|DocumentAsset;project:Project;onChange:(role?:MaterialRole)=>void}) { return <label className="material-purpose">资料用途<select aria-label={item.name+'的资料用途'} value={item.materialRole||''} onChange={e=>onChange(e.target.value as MaterialRole||undefined)}><option value="">自动 · {materialCategories.find(([id])=>id===materialCategory({...item,materialRole:undefined},project))?.[1]}</option>{roles.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>; }
 function MaterialThumbnail({ asset }: { asset: Asset }) {
-  const thumbnail = useImageThumbnail(asset.url, true);
+  const thumbnail = useImageThumbnail(asset.url, true, { width: asset.width, height: asset.height });
   return thumbnail ? <img src={thumbnail} alt={asset.name} loading="lazy" decoding="async" /> : <span className="project-materials-thumbnail-placeholder" aria-hidden="true" />;
 }
 

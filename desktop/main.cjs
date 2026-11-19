@@ -152,6 +152,7 @@ else {
       protocol.handle(
         "twin-stars",
         desktopHandler(path.join(app.getAppPath(), "dist"), {
+          materialImage: require('./material-images.cjs').createMaterialImages(profilePath).response,
           callModel: async (...args) => {
             const result = await forwardModel(...args);
             await recordCall(result);
@@ -419,7 +420,7 @@ else {
       ipcMain.handle('studio:services:call', async (event, request) => {
         if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || !isAppUrl(event.senderFrame.url)) throw new Error('不允许的软件工具请求');
         try { return { ok: true, data: await studioServices.call(request?.action, request?.input) }; }
-        catch (error) { return { ok: false, error: error.message || '软件工具执行失败' }; }
+        catch (error) { return { ok: false, error: error.message || '软件工具执行失败', ...(error.code === 'MATERIAL_MEMORY_PRESSURE' ? { code: error.code } : {}) }; }
       });
       if (!smoke) void studioServices.recover().catch(error => errors.push('skill recovery: ' + error.message));
       for (const action of ["list", "save", "remove"]) {
@@ -448,6 +449,16 @@ else {
       }
       const { saveImageFile, readImageSource, validateImageDimensions } = require("./image-files.cjs");
       let imageCacheTail = Promise.resolve(), imageCachePending = 0;
+      const persistedImages = require('./material-images.cjs').createMaterialImages(profilePath);
+      let persistingImage = false;
+      ipcMain.handle("studio:images:persist", async (event, source) => {
+        if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || !isAppUrl(event.senderFrame.url)) throw new Error('不允许的图片存储请求');
+        if (persistingImage) return { error: '正在保存一张原图，请稍后重试。' };
+        persistingImage = true;
+        try { return { source: await persistedImages.persist(source) }; }
+        catch (error) { return { error: `原图恢复未完成：${error.message || '本地保存失败'}。原资料仍然保留。` }; }
+        finally { persistingImage = false; }
+      });
       ipcMain.handle("studio:images:cache", async (event, source) => {
         if (
           event.sender !== mainWindow.webContents ||

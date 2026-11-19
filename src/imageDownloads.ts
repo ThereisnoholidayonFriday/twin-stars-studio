@@ -11,6 +11,7 @@ export function uniqueImageDownloadName(name: string) {
 export async function cacheProjectImage(url: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   if (url.startsWith("data:image/")) return url;
+  if (/^twin-stars:\/\/studio\/material-images\/[a-f0-9]{64}\.(png|jpg|webp|gif|bmp|avif)$/.test(url)) return url;
   if (window.studioDesktop?.images?.cache) {
     const result = await window.studioDesktop.images.cache(url);
     signal?.throwIfAborted();

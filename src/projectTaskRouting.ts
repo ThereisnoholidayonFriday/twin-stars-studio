@@ -33,6 +33,7 @@ export function explicitTaskIntent(
   images: number,
 ): Intent | undefined {
   const t = text.replace(/@[^\s，,。！!？?：:]+/g, "").trim();
+  if (/(?:只|仅)(?:出|要|给|写)?(?:提示词|方案|策划|讨论|分析)/.test(t)) return 'chat';
   if (
     /(不要|不用|无需|别|先不|禁止).{0,8}(生图|出图|生成|画图|改图)|\b(don't|do not|no need to)\s+(generate|draw|create|edit)\b/i.test(
       t,
@@ -151,14 +152,15 @@ export async function routeProjectTask(
     throw new TaskRoutingIssue(
       "提到的成员尚未加入这个项目，请先在「项目成员」中添加。",
     );
+  const decisive = explicitTaskIntent(text, imageCount);
   let intent: Intent | undefined =
-    input.mode === "chat"
+    decisive === 'chat' ? 'chat' : input.mode === "chat"
       ? "chat"
       : input.mode === "image"
         ? imageCount
           ? "edit"
           : "generate"
-        : explicitTaskIntent(text, imageCount);
+        : decisive;
   if (!intent) {
     const planner = members.find((m) => !memberTaskIssue(m, "chat") && (!project.coordinator?.analysisModelId || m.id === project.coordinator.analysisModelId));
     if (!planner)

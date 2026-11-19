@@ -99,7 +99,6 @@ const sections = [
   },
 ] as const;
 const browserSections = [sections[0], { id: 'appearance', label: '外观', icon: SunMoon, caption: 'ChatStars 浅色，无限画布深色。' } as const, ...sections.slice(1)];
-const sectionColors: Record<Section, string> = { profile: '#8e8e93', appearance: '#5354d5', models: '#087af5', project: '#f39628', skills: '#af52de', personas: '#536ce4', connectors: '#7e7e86', remote: '#258b44', team: '#0089c9', updates: '#777b88' };
 const colors = [
   "#667d70",
   "#9b7557",
@@ -512,7 +511,7 @@ export default function Settings({
                 aria-current={section === id ? 'page' : undefined}
                 onClick={() => moveSection(id)}
               >
-                {browserRedesignEnabled ? <span className="browser-settings-symbol" style={{ background: sectionColors[id] }}><Icon size={18}/></span> : <Icon size={17} />}
+                {browserRedesignEnabled ? <span className="browser-settings-symbol"><Icon size={18}/></span> : <Icon size={17} />}
                 <span>{label}</span>
                 {(browserRedesignEnabled || section === id) && <ChevronRight size={14} />}
               </button>
@@ -532,7 +531,7 @@ export default function Settings({
         <div className="settings-content">
           {browserRedesignEnabled && onClose && <div className="browser-settings-done"><button onClick={onClose}>完成</button></div>}
           <header className="settings-page-heading">
-            {browserRedesignEnabled && <span className="browser-settings-symbol browser-settings-hero" style={{ background: sectionColors[section] }}><SectionIcon size={31}/></span>}
+            {browserRedesignEnabled && <span className="browser-settings-symbol browser-settings-hero"><SectionIcon size={24}/></span>}
             <div>
 
               <h1>{activeSection.label}</h1>

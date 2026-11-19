@@ -99,3 +99,15 @@ export function archiveConversation(
     ),
   };
 }
+
+export function adoptConversationProposal(project: Project, conversationId: string, messageId: string): Project {
+  const conversation = project.conversations?.find(item => item.id === conversationId && isActiveItem(item));
+  const message = conversation?.messages.find(item => item.id === messageId && !item.deletedAt && item.delivery === 'complete' && item.role !== 'user');
+  if (!conversation || !message) throw new Error('原方案已不可用，请在子对话中重新选择。');
+  if (!isActiveItem(project.rootConversationState || {})) throw new Error('请先恢复项目主对话，再提交方案。');
+  const exists = project.messages.some(item => item.proposalSource?.conversationId === conversationId && item.proposalSource.messageId === messageId);
+  return { ...project, kind: project.kind === 'canvas' ? 'chat' : project.kind, activeConversationId: rootConversationId(project), workspaceSection: 'conversation',
+    messages: exists ? project.messages : [...project.messages, { id: crypto.randomUUID(), role: 'system', time: new Date().toISOString(), text: `已采纳来自「${conversation.name}」的方案：\n${message.text}`, assetIds: message.assetIds, proposalSource: { conversationId, messageId } }],
+    composerDraft: exists ? project.composerDraft : [...(project.composerDraft || []), { type: 'text', text: `\n按以下选定方案继续制作（来源：${conversation.name}）：\n${message.text}` }],
+  };
+}

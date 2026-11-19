@@ -42,6 +42,9 @@ const route = (text: string, imageCount = 0, extra = {}) =>
     ...extra,
   });
 afterEach(() => vi.unstubAllGlobals());
+it('never executes images when the current request explicitly asks for discussion, even with image mode selected', async () => {
+  expect((await route('先分析不要生图', 1, { mode: 'image' }))[0].task).toBe('vision');
+});
 it('uses the coordinator role assignment while honoring an explicit member mention', async () => {
   const second = { ...chat, id: 'second', name: '第二分析师' };
   const managed = { ...project, participantModelIds: ['chat', 'second', 'image'], coordinator: { analysisModelId: 'second' } };

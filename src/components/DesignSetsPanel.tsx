@@ -22,11 +22,16 @@ import {
 } from "../designSets";
 import { importImage, uid } from "../utils";
 import "./DesignSetsPanel.css";
+import ProductionBoard, { type ProductionBoardProps } from './ProductionBoard';
+import SkillRunPanel from './SkillRunPanel';
 type Props = Pick<
   WorkbenchProps,
   "project" | "onChange" | "onEdit" | "onCanvas" | "onNotify"
 > & { section: "directions" | "samples" | "production"; onNext: () => void };
-export default function DesignSetsPanel({
+export default function DesignSetsPanel(props: Props & Pick<ProductionBoardProps, 'onPlan' | 'onMake' | 'onReviewWithAgent'> & { models?: WorkbenchProps['models'] }) {
+  return props.project.workflowDemo ? <LegacyDesignSetsPanel {...props}/> : props.project.skillRunId ? <SkillRunPanel project={props.project} models={props.models || []} onChange={props.onChange} worksOnly/> : <ProductionBoard {...props}/>;
+}
+function LegacyDesignSetsPanel({
   project,
   onChange,
   onEdit,

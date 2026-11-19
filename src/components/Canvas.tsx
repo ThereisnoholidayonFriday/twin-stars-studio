@@ -11,6 +11,7 @@ import { isCanvasTextFile, readCanvasTextFile } from '../canvasTextImport';
 import { canvasNodeOutputSettings, canvasReferenceTaskData, generationProgressEdges, plannedCanvasImageCount, replayCanvasResult, snapshotCanvasVisualInputs, type CanvasGenerationReplay, type CanvasGenerationSettings } from '../canvasGeneration';
 import { insertInline } from './InlineInput';
 import { compileInline, displayInline } from '../inlineContent';
+import { inheritProductionBinding } from '../productionPlan';
 import {
   useProjectActivity,
   useProjectSessionVisibility,
@@ -1652,6 +1653,7 @@ function CanvasWorkspace({
         getInputs(currentNode).imageNodes.map((n) => [n.id, n.data.url]),
       ) !== JSON.stringify(originalInputImages);
     const outputAssets: Asset[] = reply.images.map((url, index) => ({
+      productionBinding: inheritProductionBinding(p, imageNodes.flatMap(node => node.data.assetId ? [node.data.assetId] : []), node.data.productionBinding),
       id: uid(),
       name: `${node.data.label} · ${model.name} ${index + 1}`,
       ...(reply.layers ? { layers: reply.layers } : {}),

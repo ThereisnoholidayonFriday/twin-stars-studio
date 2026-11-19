@@ -35,7 +35,7 @@
   .ma-range::-moz-range-thumb { border-color: var(--ios-accent); background: var(--ios-text); }
   .ma-framing select { background: var(--ios-inset); color: var(--ios-text); border-color: var(--ios-line); border-radius: 8px; }
   .ma-error { color: var(--ios-danger); }
-  .ma-footer button { border-radius: 18px; min-height: 36px; }
+  .ma-footer button { border-radius: 10px; min-height: 40px; }
   .ma-cancel { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; }
   .ma-apply { background: var(--ios-accent); color: var(--ios-on-accent); border-color: transparent; }
 
@@ -51,10 +51,10 @@
   :is(.editor-properties input:not([type=color]):not([type=range]),.editor-properties textarea,.editor-properties select,.editor-export-format) { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 10px; }
   .editor-job { background: var(--ios-soft); color: var(--ios-accent); }
   .editor-job-error { background: var(--ios-danger-soft); color: var(--ios-danger); }
-  :is(.editor-primary,.editor-secondary,.editor-download,.editor-save,.editor-close-confirm button) { border-radius: 16px; }
+  :is(.editor-primary,.editor-secondary,.editor-download,.editor-save,.editor-close-confirm button) { border-radius: 10px; }
   .editor-close-confirm section { background: var(--ios-surface); color: var(--ios-text); border-radius: 22px; }
   .canvas-mask-dialog p { color: var(--ios-muted); }
-  .canvas-mask-dialog button { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 16px; }
+  .canvas-mask-dialog button { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 10px; }
   .canvas-mask-dialog button[aria-pressed=true] { background: var(--ios-soft); color: var(--ios-accent); }
   .canvas-mask-dialog footer button:last-child { background: var(--ios-accent); color: var(--ios-on-accent); }
   :is(.canvas-node-sidebar .cns-summary img,.canvas-node-sidebar .cns-image-row img) { background: var(--ios-inset); }
@@ -79,7 +79,7 @@
   :is(.wx-details,.wx-log>div,.lf-file,.lf-preview header,.lf-preview footer) { border-color: var(--ios-line); }
   :is(.wx-details summary,.wx-guide>summary) { color: var(--ios-text); }
   :is(.tool-connection,.tool-connection fieldset,.wx-actions a) { border-color: var(--ios-line); border-radius: 14px; }
-  :is(.tool-connection button,.lf-actions button,.lf-preview footer button) { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 18px; }
+  :is(.tool-connection button,.lf-actions button,.lf-preview footer button) { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 10px; }
   .lf-actions button:first-child { background: var(--ios-accent); color: var(--ios-on-accent); border-color: transparent; }
   :is(.tool-connection input:not([type=checkbox]),.tool-connection textarea,.tool-connection select,.lf-library .lf-path input) { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 12px; }
   :is(.lf-preview header button,.lf-file>button:not(.lf-file-name)) { color: var(--ios-muted); }
@@ -109,11 +109,11 @@
   .resource-warning { color: var(--ios-warning) !important; }
   .project-memory-dialog .project-memory-error { color: var(--ios-danger); }
   :is(.project-memory-entry textarea,.project-memory-history-tools input,.asset-collection-dialog input,.asset-collection-dialog select) { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 12px; }
-  .asset-collection-dialog button { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 18px; }
+  .asset-collection-dialog button { background: var(--ios-inset); color: var(--ios-text); border-color: transparent; border-radius: 10px; }
   :is(.asset-collection-dialog button[type=submit],.resource-dialog .resource-primary) { background: var(--ios-accent); color: var(--ios-on-accent); }
 
   .browser-project-status { display: flex; align-items: center; gap: 6px; }
-  .browser-project-status>button { width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--ios-inset); color: var(--ios-text); }
+  .browser-project-status>button { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--ios-inset); color: var(--ios-text); }
   .browser-project-status>button:hover { background: var(--ios-soft); color: var(--ios-accent); }
   .canvas-workspace>.browser-project-rail { position: absolute; top: 80px; right: 16px; bottom: 16px; z-index: 45; margin: 0; border: 1px solid var(--ios-line); box-shadow: 0 16px 45px #0004; background: var(--ios-surface); }
   .canvas-workspace .browser-rail-row { background: var(--ios-inset); }

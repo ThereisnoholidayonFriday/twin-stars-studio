@@ -1,6 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { saveOriginalImage, uniqueImageDownloadName } from './imageDownloads';
+import { saveOriginalImage, uniqueImageDownloadName, cacheProjectImage } from './imageDownloads';
 afterEach(() => vi.unstubAllGlobals());
+it('reuses migrated originals without sending local URLs to the remote-image bridge', async () => {
+  const cache = vi.fn(); vi.stubGlobal('window', { studioDesktop: { images: { cache } } });
+  const source = 'twin-stars://studio/material-images/' + 'a'.repeat(64) + '.png';
+  expect(await cacheProjectImage(source)).toBe(source); expect(cache).not.toHaveBeenCalled();
+});
 it('suggests distinct filesystem-safe names for repeated saves in the same millisecond', () => {
   const first = uniqueImageDownloadName('图片生成: GPT image/1.png');
   const second = uniqueImageDownloadName('图片生成: GPT image/1.png');

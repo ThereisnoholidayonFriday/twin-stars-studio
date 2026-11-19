@@ -41,7 +41,10 @@ it('offers renderer reload once per crash and never silently reloads when declin
   const ask=vi.fn(()=>new Promise(resolve=>{answer=resolve}));
   const recover=createRendererRecovery({ask,reload,report,alive:()=>true});
   const pending=recover({reason:'oom'});await recover({reason:'oom'});
-  expect(ask).toHaveBeenCalledOnce();answer({response:1});await pending;expect(reload).not.toHaveBeenCalled();
+  expect(ask).toHaveBeenCalledOnce();
+  expect(ask.mock.calls[0][0]).toMatchObject({ defaultId: 1, cancelId: 1 });
+  expect(ask.mock.calls[0][0].detail).toContain('单个进程的内存上限');
+  answer({response:1});await pending;expect(reload).not.toHaveBeenCalled();
   const again=recover({reason:'crashed'});answer({response:0});await again;expect(reload).toHaveBeenCalledOnce();expect(report).not.toHaveBeenCalled();
 });
 it('aborts one model run, records unknown outcome and never resubmits it',async()=>{

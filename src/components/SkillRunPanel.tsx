@@ -22,7 +22,7 @@ import { createRunImageSync, imageDataSha256, type ImageSyncError } from '../run
 import RunExecutionControls from './RunExecutionControls';
 import SourceRefreshPreview, { type RefreshPreview } from './SourceRefreshPreview';
 import { sourceRefreshScope, sameSourceRefreshScope } from '../sourceRefreshScope';
-export default function SkillRunPanel({ project, models, onChange, onRunChange, workspace, conversation = false }: { project: Project; models: ModelConfig[]; onChange: (patch: Partial<Project>) => void; onRunChange?: (run: any) => void; workspace?: ReactNode; conversation?: boolean }) {
+export default function SkillRunPanel({ project, models, onChange, onRunChange, workspace, conversation = false, worksOnly = false }: { project: Project; models: ModelConfig[]; onChange: (patch: Partial<Project>) => void; onRunChange?: (run: any) => void; workspace?: ReactNode; conversation?: boolean; worksOnly?: boolean }) {
   const { run, error: communicationError, receivedAt } = useRunSubscription(project.skillRunId);
   const setRun = (value: any) => { if (project.skillRunId) runSubscriptions.publish(project.skillRunId, value); };
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
@@ -35,7 +35,7 @@ export default function SkillRunPanel({ project, models, onChange, onRunChange, 
   const [refreshPreview, setRefreshPreview] = useState<{ preview: RefreshPreview; payload: any; runId: string; scope: ReturnType<typeof sourceRefreshScope> }>();
   useEffect(() => { if (run) onRunChange?.(run); }, [run, onRunChange]);
   useEffect(() => {
-    if (!run?.inputFolders?.length) return;
+    if (worksOnly || !run?.inputFolders?.length) return;
     const current = latest.current.linkedFolders || (latest.current.linkedFolder ? [latest.current.linkedFolder] : []);
     const added = run.inputFolders.filter((folder: any) => !current.some(item => item.id === folder.id));
     if (added.length) onChange({ linkedFolders: [...current, ...added] });
@@ -44,7 +44,7 @@ export default function SkillRunPanel({ project, models, onChange, onRunChange, 
   const syncer = useRef<{ id: string; value: ReturnType<typeof createRunImageSync> } | undefined>(undefined);
   const change = useRef(onChange); change.current = onChange;
   useEffect(() => {
-    if (!run?.id) return;
+    if (worksOnly || !run?.id) return;
     const runId = run.id; let live = true;
     if (syncer.current?.id !== runId) syncer.current = { id: runId, value: createRunImageSync(runId, {
       current: () => latest.current.assets,
@@ -66,7 +66,7 @@ export default function SkillRunPanel({ project, models, onChange, onRunChange, 
     return () => { live = false; };
   }, [run, syncRetry]);
   useEffect(() => {
-    if (!run) return;
+    if (worksOnly || !run) return;
     const changed = project.assets.some(asset => asset.status !== currentRunAssetStatus(asset, run.assets || []));
     if (changed || run.status === 'complete' && project.stage !== 'complete' || run.status !== 'complete' && project.stage === 'complete') onChange({
       assets: project.assets.map(asset => ({ ...asset, status: currentRunAssetStatus(asset, run.assets || []) })),
@@ -109,6 +109,10 @@ export default function SkillRunPanel({ project, models, onChange, onRunChange, 
   const mutationBlocked = run?.storage?.state === 'failed' || run?.failure?.kind === 'model_unknown';
   const syncNotice = syncErrors.length > 0 && <section aria-label="图片同步问题"><p role="alert">{syncErrors.length} 张图片尚未同步到项目。已保存图片保留，后续图片独立处理。</p>{syncErrors.map(item => <p key={item.attemptId}>{item.assetId}：{item.message}</p>)}<button className="button secondary" onClick={() => setSyncRetry(value => value + 1)}>仅重试图片同步</button></section>;
   const refreshNotice = refreshPreview && refreshPreview.runId === project.skillRunId && <SourceRefreshPreview preview={refreshPreview.preview} busy={busy} stale={!sameSourceRefreshScope(refreshPreview.scope, sourceRefreshScope(project, models))} onCancel={() => setRefreshPreview(undefined)} onConfirm={() => void perform('runs.refresh', { ...refreshPreview.payload, previewVersion: refreshPreview.preview.version }).then(ok => { if (ok) setRefreshPreview(undefined); })}/>;
+  if (worksOnly) return <section className="production-board" aria-label="作品与套图"><header className="production-heading"><div><h2>作品与套图</h2><p>当前 Max 任务的实际图位、版本与交付记录。</p></div></header>
+    {communicationError && <p role="alert">{communicationError}。当前记录暂时无法核对，请恢复连接后操作。</p>}{error && <p role="alert">{error}</p>}
+    {run ? <><RunRecovery run={run} busy={busy || !!communicationError} perform={perform}/><RunDeliverables run={run} busy={busy || mutationBlocked || !!communicationError} onPartial={() => void perform('runs.control', { action: 'export-partial' })} onProbe={asset => void perform('runs.control', { action: 'authorize-probe', value: { assetId: asset.assetId, version: asset.probeVersion } })} onRevise={(assetIds, request) => perform('runs.control', { action: 'revise', value: { assetIds, request } })}/>{!run.assetTasks?.length && <p>任务正在整理图位。可在「进度」查看当前产物与需要决定的问题。</p>}</> : <p role="status">正在读取当前任务…</p>}
+  </section>;
   if (conversation) return <CoordinatorRunContext.Provider value={{ run, busy: busy || mutationBlocked, perform }}><RunConversationContent project={project} models={models} run={run} busy={busy} error={error} communicationError={communicationError} controlPending={controlPending} pendingAction={pendingAction} onRun={setRun} perform={perform} receivedAt={receivedAt}/>{refreshNotice}{syncNotice}</CoordinatorRunContext.Provider>;
   return <CoordinatorRunContext.Provider value={{ run, busy: busy || mutationBlocked, perform }}><section className="skill-run" aria-label="项目执行进度"><div className="skill-heading"><div><b>当前执行</b><small>{run?.skillVersion}</small></div><span className="skill-badge">{pausing || pendingAction === 'runs.pause' ? '暂停中' : pendingAction === 'runs.resume' ? '恢复中' : coordinatorStatus[run?.status] || '等待任务'}</span></div>
     <p role="status">{run?.label || '选择资料文件夹并发送项目任务，自动启动完整 Max 流程。'}</p>

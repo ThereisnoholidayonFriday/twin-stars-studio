@@ -2,7 +2,7 @@ import { makeFlowDemoProject } from './projectFlowDemo';
 import { observeProjectLearning } from './backgroundLearning';
 import { ensureBrandLibrary } from './brandLibrary';
 import { flushSync } from 'react-dom';
-import { activeConversationId, rootConversationId, conversationProject, patchConversation, addConversation } from './projectConversations';
+import { activeConversationId, rootConversationId, conversationProject, patchConversation, addConversation, adoptConversationProposal } from './projectConversations';
 import { ProjectConversationContext } from './components/ProjectConversations';
 import { mergeSharedPatch } from './projectSharedPatch';
 import { libraryEntries, promptFromNode, savePromptEntry, type PromptEntry } from './promptLibrary';
@@ -113,6 +113,12 @@ const Settings = lazy(() => import("./components/Settings"));
 import {useDeliverableAssets} from './components/useDeliverableAssets';
 const MultiAngle = lazy(() => import("./components/MultiAngle"));
 import QuickDetail from "./components/QuickDetail";
+import TaskEntry from './components/TaskEntry';
+import { entryLabels, type EntryIntent } from './taskEntry';
+import { explicitTaskIntent } from './projectTaskRouting';
+import { productionWorks } from './productionPlan';
+import { productionSummary } from './productionPlan';
+import { encodePart } from './inlineContent';
 import BrandLibrary from "./components/BrandLibrary";
 import LocalFiles from "./components/LocalFiles";
 import { importLocalDocuments } from "./localLibrary";
@@ -159,7 +165,7 @@ const stageNames: Record<Project["stage"], string> = {
   review: "待审核",
   complete: "已完成",
 };
-const taskNames = { fine: "创建对话（ChatStars）", set: "创建方案决策（ChatStars）", quick: "创建画布（Infinite Canvas）" };
+const taskNames = { fine: "对话与单图", set: "整套制作", quick: "自由画布" };
 export default function App() {
   useDismissibleMenus();
   return (
@@ -191,6 +197,7 @@ function Studio() {
   const [toast, setToast] = useState("");
   const [newTask, setNewTask] = useState<Project["category"] | null>(null);
   const [editor, setEditor] = useState<{
+    initialPrompt?: string;
     asset: Asset;
     projectId: string;
     canvasId?: string;
@@ -272,6 +279,22 @@ function Studio() {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(""), 3800);
   }, []);
+  useEffect(() => {
+    const adopt = (event: Event) => {
+      const { projectId, conversationId, messageId } = (event as CustomEvent).detail || {};
+      const current = stateRef.current;
+      const canonical = current?.projects.find(item => item.id === projectId && isActiveItem(item));
+      if (!current || !canonical) return;
+      try {
+        const adopted = adoptConversationProposal(canonical, conversationId, messageId);
+        setState({ ...current, activeProjectId: projectId, activeMode: 'workbench', view: 'workbench', projects: current.projects.map(item => item.id === projectId ? adopted : item) });
+        window.dispatchEvent(new CustomEvent('studio:proposal-adopted', { detail: { projectId, text: adopted.composerDraft?.map(encodePart).join('') || '' } }));
+        notify('方案与来源已回到主任务，确认输入后继续制作。');
+      } catch (error) { notify((error as Error).message); }
+    };
+    window.addEventListener('studio:adopt-proposal', adopt);
+    return () => window.removeEventListener('studio:adopt-proposal', adopt);
+  }, [notify]);
   useEffect(() => {
     let active = true;
     loadWorkspace()
@@ -467,8 +490,13 @@ function Studio() {
   const isCanvas = mode === "canvas";
   const newCurrentProject = () =>
     setNewTask(mode === "canvas" ? "quick" : "fine");
-  const openProject = (id: string) => {
-    setState((prev) => (prev ? openModeProject(prev, id) : prev));
+  const openProject = (id: string, view?: View) => {
+    setState((prev) => {
+      if (!prev) return prev;
+      const next = openModeProject(prev, id);
+      const target = next.projects.find(item => item.id === id);
+      return target && (view === 'canvas' || view === 'workbench') && projectSupports(target, view) ? { ...next, activeMode: view, view } : next;
+    });
   };
   const manageProject = async (id: string, action: LifecycleAction) => {
     const target = stateRef.current?.projects.find((p) => p.id === id);
@@ -725,7 +753,7 @@ function Studio() {
             ...prev,
             projects: prev.projects.map((canonical) => {
               if (canonical.id !== pid) return canonical;
-              if (!editor.canvasId) return { ...canonical, updatedAt: now(), assets: [...canonical.assets, asset], designSets: editedSetVersion(canonical.designSets, editor.asset.id, asset.id) };
+              if (!editor.canvasId) return { ...canonical, updatedAt: now(), assets: [...canonical.assets, asset], designSets: editedSetVersion(canonical.designSets, editor.asset.id, asset.id), ...(asset.productionBinding ? { selectedWorkKey: asset.productionBinding.key, selectedCandidateByWork: { ...canonical.selectedCandidateByWork, [asset.productionBinding.key]: asset.id }, workspaceSection: "works" as const } : {}) };
               const p = canvasProject(canonical, editor.canvasId);
               const sourceNode = p.nodes.find(
                 (n) => n.data.assetId === editor.asset.id,
@@ -809,6 +837,34 @@ function Studio() {
     setNewTask(null);
     notify("项目已创建，开始你的设计");
   };
+  const createGoalProject = async (text: string, intent: Exclude<EntryIntent, 'undecided'>, files: File[]) => {
+    const category = intent === 'canvas' ? 'quick' : intent === 'set' ? 'set' : 'fine';
+    const created = normalizeProject({ ...makeProject(text.slice(0, 36) || '未命名画布', category), kind: intent === 'canvas' ? 'canvas' : intent === 'set' ? 'decision' : 'chat', mode: intent === 'canvas' ? 'canvas' : 'workbench' });
+    created.participantModelIds = (stateRef.current?.models || []).filter(model => model.status !== 'demo' && model.baseUrl.trim() && model.modelId.trim()).map(model => model.id);
+    const images: Asset[] = [];
+    for (const file of files.filter(file => file.type.startsWith('image/'))) images.push(await importImage(file));
+    const imported = await importLocalDocuments(files.filter(file => !file.type.startsWith('image/')));
+    created.assets = images; created.documents = imported.documents;
+    const raw = text + images.map(asset => encodePart({ type: 'image', id: asset.id, label: asset.name, version: String(asset.version) })).join('');
+    created.composerDraft = [{ type: 'text', text }, ...images.map(asset => ({ type: 'image' as const, id: asset.id, label: asset.name, version: String(asset.version) }))];
+    created.composerSession = { documentIds: imported.documents.filter(doc => doc.content?.trim()).map(doc => doc.id), editingMessageId: null, beforeEdit: null };
+    const directEdit = intent === 'single' && images.length === 1 && explicitTaskIntent(text, 0) === 'edit';
+    if (intent !== 'canvas' && !directEdit && text.trim()) created.entryRequest = { id: uid('entry'), text: raw, intent };
+    if (directEdit) {
+      created.requirements = [{ id: uid('req'), title: text.slice(0, 48), description: text, copy: '', size: `${images[0].width} × ${images[0].height}`, confirmed: true, language: created.language }];
+      const work = productionWorks(created)[0];
+      images[0].productionBinding = { key: work.key, specification: work.specification };
+      created.selectedWorkKey = work.key; created.workspaceSection = 'works';
+    }
+    if (intent === 'canvas') {
+      created.nodes = images.map((asset, index) => ({ id: uid('node'), type: 'studio', position: { x: 80 + index * 360, y: 100 }, data: { kind: 'image', label: asset.name, assetId: asset.id, url: asset.url, width: asset.width, height: asset.height } }));
+      created.canvases![0].nodes = created.nodes;
+    }
+    setState(previous => previous ? openModeProject({ ...previous, projects: [created, ...previous.projects] }, created.id) : previous);
+    setNewTask(null);
+    if (directEdit) setEditor({ asset: images[0], projectId: created.id, initialPrompt: text });
+    notify(imported.warnings.join('；') || `${entryLabels[intent]}已打开`);
+  };
   const importProject = async (file: File) => {
     try {
       if (file.size > (/\.zip$/i.test(file.name) ? 512 : 100) * 1024 * 1024)
@@ -874,7 +930,7 @@ function Studio() {
               />
             </span>
             <span>
-              Twin Stars<small>STUDIO</small>
+              Twin Stars<small>Studio</small>
             </span>
           </button>
           <button
@@ -887,8 +943,9 @@ function Studio() {
             <kbd>Ctrl N</kbd>
           </button>
           <nav>
-            {renderNav("home", "工作空间", <LayoutGrid size={18} />)}
-            {renderNav("assets", "素材库", <Images size={18} />)}
+            {renderNav("home", "工作台", <LayoutGrid size={18} />)}
+            {renderNav("projects", "项目", <FolderOpen size={18} />)}
+            {renderNav("assets", "资源库", <Images size={18} />)}
             {state.view === "assets" && libraryExpanded && (
               <div className="library-subnav" id="library-subnav">
                 <button
@@ -909,9 +966,10 @@ function Studio() {
                   <span>公共资产库</span>
                 </button>
                 <button className={`nav-item ${librarySection === "prompts" ? "active" : ""}`} onClick={() => setLibrarySection("prompts")}><Star size={15}/><span>提示词库</span></button>
+                {renderNav("brand", "品牌规范", <Palette size={15} />)}
               </div>
             )}
-            {renderNav("brand", "品牌规范", <Palette size={18} />)}
+            {state.view === 'brand' && renderNav("brand", "品牌规范", <Palette size={18} />)}
           </nav>
           <div className="sidebar-recent">
             <div className="sidebar-section-label">
@@ -990,7 +1048,8 @@ function Studio() {
               ) : (
                 <span className="breadcrumb">
                   {state.view === "home"
-                    ? "工作空间"
+                    ? "工作台"
+                    : state.view === 'projects' ? '项目'
                     : state.view === "settings" || state.view === "skills"
                       ? "设置中心"
                       : state.view === "brand"
@@ -1006,7 +1065,7 @@ function Studio() {
                 else updateProjectById(project.id, { activeCanvasId: id });
               }}>{pinnedFirst(project.canvases?.filter(isActiveItem) || []).map(c => <option key={c.id} value={c.id}>{c.pinnedAt ? '↑ ' : ''}{c.name}</option>)}<option value="__new">＋ 新建子画布</option></select>}
             </div>
-            <div className="mode-switch">
+            {(state.view === "workbench" || state.view === "canvas") && <div className="mode-switch">
               <button
                 className={mode === "workbench" ? "active" : ""}
                 onClick={() => navigate("workbench")}
@@ -1021,7 +1080,7 @@ function Studio() {
                 <Grid2X2 size={15} />
                 无限画布
               </button>
-            </div>
+            </div>}
             <div className="topbar-right">
               {mode === "canvas" &&
                 project?.linkedWorkbenchId &&
@@ -1038,7 +1097,7 @@ function Studio() {
                     返回来源工作台
                   </button>
                 )}
-              {project && project.kind !== "canvas" && (
+              {(state.view === "workbench" || state.view === "canvas") && project && project.kind !== "canvas" && (
                 <button
                   className="button secondary project-convert"
                   title="打开同一项目的关联视图"
@@ -1078,8 +1137,10 @@ function Studio() {
             </div>
           </header>
           <div className={`view-container view-${state.view}`}>
-            {state.view === "home" && (
+            {(state.view === "home" || state.view === 'projects') && (
               <Home
+                projectsOnly={state.view === 'projects'}
+                onStart={createGoalProject}
                 state={{ ...state, projects: allModeProjects }}
                 onManage={(id, action) => void manageProject(id, action)}
                 onRename={setRenameProjectId}
@@ -1354,6 +1415,7 @@ function Studio() {
           )}
         {newTask && (
           <NewProject
+            onStart={createGoalProject}
             category={newTask}
             onClose={() => setNewTask(null)}
             onCreate={createProject}
@@ -1369,6 +1431,7 @@ function Studio() {
           <Suspense fallback={<div className="studio-overlay-loading" role="status">正在打开编辑器…</div>}>
             <ImageEditor
               asset={editor.asset}
+              initialPrompt={editor.initialPrompt}
               models={state.models}
               preferredModelId={state.projects.find(p => p.id === editor.projectId)?.generationModelId}
               onSave={saveEdited}
@@ -1480,7 +1543,11 @@ function Home({
   onManage,
   onRename,
   onTogglePin,
+  onStart,
+  projectsOnly = false,
 }: {
+  projectsOnly?: boolean;
+  onStart: (text: string, intent: Exclude<EntryIntent, 'undecided'>, files: File[]) => Promise<void>;
   onTogglePin: (id: string) => void;
   onRename: (id: string) => void;
   onManage: (id: string, action: LifecycleAction) => void;
@@ -1506,8 +1573,8 @@ function Home({
       <div className="home-content">
         <div className="home-heading">
           <div>
-            <h1>{browserRedesignEnabled ? '工作空间' : '项目'}</h1>
-            {browserRedesignEnabled && <p>从一个想法开始，让创作接着发生。</p>}
+            <h1>{projectsOnly ? '项目' : '工作台'}</h1>
+            <p>{projectsOnly ? '找到项目、历史作品与交付版本' : '从目标开始，接着上次的作品继续'}</p>
           </div>
 {import.meta.env.DEV && !browserRedesignEnabled && (          <button
             className="button secondary"
@@ -1535,10 +1602,12 @@ function Home({
             }}
           />
         </div>
-        {featured && <section className="browser-continue" aria-label="继续创作">
+        {!projectsOnly && <TaskEntry onStart={onStart}/>}
+        {!projectsOnly && <section className="home-attention" aria-label="待我决定"><h2>待我决定</h2><div>{state.projects.filter(project => isActiveItem(project) && !project.workflowDemo).flatMap(project => { const summary = productionSummary(project); const pending = summary.works.filter(work => !work.blocked.length).length - summary.approved; const failed = project.tasks.filter(task => ['failed', 'paused'].includes(task.status)).length; return pending || summary.blocked || failed ? [<button key={project.id} onClick={() => onOpen(project.id)}><strong>{project.name}</strong><span>{pending} 个图位待制作或审核{summary.blocked ? ` · ${summary.blocked} 个缺口` : ''}{failed ? ` · ${failed} 项待恢复` : ''}</span></button>] : []; })}</div><p className="muted small">已批准作品可在项目的「作品」中导出；运行中的问题在「进度」中处理。</p></section>}
+        {!projectsOnly && featured && <section className="browser-continue" aria-label="继续创作">
           <h2>继续创作</h2>
           <div className="browser-continue-card">
-            <div className="browser-continue-cover">{featuredCover ? <img src={featuredCover.url} alt={featured.name}/> : <Sparkles size={56}/>}
+            <div className="browser-continue-cover">{featuredCover ? <img src={featuredCover.url} alt={featured.name}/> : featured.mode === 'canvas' ? <Grid2X2 size={40} strokeWidth={1.5}/> : <MessageSquare size={40} strokeWidth={1.5}/>}
               {featuredAssets[0] && featuredAssets[0].id !== featuredCover?.id && <img className="browser-continue-product" src={featuredAssets[0].url} alt={featuredAssets[0].name}/>}
             </div>
             <div className="browser-continue-copy"><span>{stageNames[featured.stage]}</span><h3>{featured.name}</h3><p>{featuredAssets.length} 张项目素材 · {featured.mode === 'canvas' ? '无限画布' : 'ChatStars'}</p>
@@ -1662,122 +1731,20 @@ function ArrowUpRightIcon() {
   return <ArrowRight size={16} className="task-entry-arrow" />;
 }
 
-function NewProject({
-  category: initial,
-  onClose,
-  onCreate,
-}: {
+function NewProject({ onClose, onStart }: {
   category: Project["category"];
   onClose: () => void;
-  onCreate: (
-    name: string,
-    category: Project["category"],
-    platform: string,
-    demo: boolean,
-  ) => void;
+  onCreate: (name: string, category: Project["category"], platform: string, demo: boolean) => void;
+  onStart: (text: string, intent: Exclude<EntryIntent, 'undecided'>, files: File[]) => Promise<void>;
 }) {
-  const [category, setCategory] = useState(initial);
-  const [name, setName] = useState("");
-  const [platform, setPlatform] = useState("");
-  return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
-      <form
-        className="modal new-project-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="新建项目"
-        onMouseDown={(e) => e.stopPropagation()}
-        onSubmit={(e) => {
-          e.preventDefault();
-          onCreate(
-            name.trim() || `未命名${taskNames[category]}项目`,
-            category,
-            platform,
-            false,
-          );
-        }}
-      >
-        <div className="modal-heading">
-          <div>
-            <span className="eyebrow">A NEW BEGINNING</span>
-            <h2>开始一个新项目</h2>
-          </div>
-          <button
-            type="button"
-            title="关闭"
-            className="icon-button"
-            onClick={onClose}
-          >
-            <X size={19} />
-          </button>
-        </div>
-        <label className="field">
-          项目名称
-          <input
-            autoFocus
-            placeholder="给这次创作起个名字"
-            value={name}
-            maxLength={60}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        <div className="field">
-          <span>这次想做什么？</span>
-          <div className="new-task-options">
-            {(["fine", "set", "quick"] as const).map((c) => (
-              <button
-                type="button"
-                key={c}
-                className={c === category ? "selected" : ""}
-                onClick={() => setCategory(c)}
-              >
-                {c === "quick" ? (
-                  <WandSparkles />
-                ) : c === "set" ? (
-                  <Layers3 />
-                ) : (
-                  <Palette />
-                )}
-                <b>{c === "fine" ? "01" : c === "set" ? "02" : "03"} {taskNames[c]}</b>
-                <small>
-                  {c === "set"
-                    ? "完整 Max 流程"
-                    : c === "quick"
-                      ? "独立画布，自由创作"
-                      : "自由对话与生图"}
-                </small>
-              </button>
-            ))}
-          </div>
-        </div>
-        <label className="field">
-          销售平台
-          <select
-            value={platform}
-            onChange={(e) => setPlatform(e.target.value)}
-          >
-            <option value="">未设置</option>
-            <option>天猫</option>
-            <option>淘宝</option>
-            <option>京东</option>
-            <option>抖音电商</option>
-            <option value="亚马逊">亚马逊 Amazon</option>
-            <option>独立站</option>
-            <option>自定义</option>
-          </select>
-        </label>
-        <div className="modal-footer">
-          <button type="button" className="button secondary" onClick={onClose}>
-            取消
-          </button>
-          <button className="button primary" type="submit">
-            创建项目 <ArrowRight size={15} />
-          </button>
-        </div>
-      </form>
-    </div>
-  );
+  return <div className="modal-backdrop" onMouseDown={onClose}>
+    <section className="modal new-project-modal" role="dialog" aria-modal="true" aria-label="新建项目" onMouseDown={event => event.stopPropagation()}>
+      <div className="modal-heading"><h2>开始一个新任务</h2><button type="button" className="icon-button" aria-label="关闭新建项目" onClick={onClose}><X size={19}/></button></div>
+      <TaskEntry compact onStart={onStart}/>
+    </section>
+  </div>;
 }
+
 function AssetLibrary({
   state,
   project,

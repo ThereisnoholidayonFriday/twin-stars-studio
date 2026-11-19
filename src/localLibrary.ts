@@ -1,4 +1,5 @@
 import type { DocumentAsset } from "./types";
+import { readDocumentContent, supportedDocument } from './documentReading';
 
 export type LibraryFileInput = { file: File; relativePath?: string };
 export type StoredLocalFile = {
@@ -167,7 +168,7 @@ export async function importLocalDocuments(
       const readable =
         isReadableText(file.name, file.type) && file.size <= 2 * 1024 * 1024;
       const content = readable ? await file.text() : undefined;
-      documents.push({
+      const document: DocumentAsset = {
         id: key(),
         name: stored.name,
         type: stored.type,
@@ -176,7 +177,10 @@ export async function importLocalDocuments(
         relativePath: stored.relativePath,
         content,
         status: readable ? "parsed" : "attached",
-      });
+      };
+      const result = supportedDocument.test(file.name) ? await readDocumentContent(document, file) : document;
+      documents.push(result);
+      if (result.reading?.error) warnings.push(`${file.name}：${result.reading.error}`);
       files.push(file);
     } catch (error) {
       warnings.push(

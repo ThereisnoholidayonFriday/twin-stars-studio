@@ -19,6 +19,11 @@ import type { Asset, DocumentAsset, Project, Requirement } from "../types";
 import { now, resolveSize, uid } from "../utils";
 import { AUTO_SIZE_RULE, imageResolution } from '../imageSizing';
 import "./QuickDetail.css";
+import { importLocalDocuments, readLocalFile } from '../localLibrary';
+import { readDocumentContent } from '../documentReading';
+import { draftRequirements, mergeRequirements, type RequirementSplit } from '../requirementDraft';
+import { projectMaterialDocuments } from '../projectMaterials';
+import { productionWorks, productionPrompt } from '../productionPlan';
 
 const DRAFT_TYPE = "application/vnd.twinstars.quick-detail+json";
 const LANGUAGES = [
@@ -39,6 +44,8 @@ type InputDraft = {
   source: string;
   resolution: string;
   language: string;
+  sourceId: string;
+  splitMode: string;
 };
 
 function readDraft(project: Project): InputDraft {
@@ -51,6 +58,8 @@ function readDraft(project: Project): InputDraft {
     source: latest?.name || "",
     resolution: project.requirements[0]?.resolution || "2K",
     language: project.language,
+    sourceId: latest?.id || '',
+    splitMode: 'document',
   };
   const stored = project.documents.find((doc) => doc.type === DRAFT_TYPE);
   if (stored?.content) {
@@ -63,6 +72,8 @@ function readDraft(project: Project): InputDraft {
           "source",
           "resolution",
           "language",
+          "sourceId",
+          "splitMode",
         ] as const) {
           const value = (parsed as Record<string, unknown>)[key];
           if (typeof value === "string") input[key] = value;
@@ -89,11 +100,13 @@ export default function QuickDetail({
   onChange,
   onClose,
   onNotify,
+  onPlanReady,
 }: {
   project: Project;
   onChange: (patch: Partial<Project>) => void;
   onClose: () => void;
   onNotify: (text: string) => void;
+  onPlanReady?: () => void;
 }) {
   const [initial] = useState(() => readDraft(project));
   const [step, setStep] = useState(1);
@@ -112,6 +125,9 @@ export default function QuickDetail({
   const [resolution, setResolution] = useState(initial.resolution);
   const [language, setLanguage] = useState(initial.language);
   const [reading, setReading] = useState(false);
+  const [splitMode, setSplitMode] = useState<RequirementSplit>(initial.splitMode === 'lines' ? 'lines' : 'document');
+  const [sourceId, setSourceId] = useState(initial.sourceId);
+  const [selectedRows, setSelectedRows] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [previousPlan, setPreviousPlan] = useState<{
     rows: Requirement[];
@@ -122,11 +138,14 @@ export default function QuickDetail({
   const changeRef = useRef(onChange);
   const closeRef = useRef(onClose);
   const documentsRef = useRef(project.documents);
+  const externalDocuments = useRef(project.documents);
+  if (externalDocuments.current !== project.documents) { externalDocuments.current = project.documents; documentsRef.current = project.documents; }
   const draftId = useRef(
     project.documents.find((doc) => doc.type === DRAFT_TYPE)?.id ||
       uid("detail-draft"),
   );
   const mounted = useRef(true);
+  const dialogRef = useRef<HTMLElement>(null);
   const persistRef = useRef<() => void>(() => {});
   if (project.id === openedProjectId.current) {
     projectRef.current = project;
@@ -145,6 +164,8 @@ export default function QuickDetail({
       source,
       resolution,
       language,
+      sourceId,
+      splitMode,
     } satisfies InputDraft);
     const draft: DocumentAsset = {
       id: draftId.current,
@@ -164,20 +185,29 @@ export default function QuickDetail({
   persistRef.current = () => changeRef.current(draftPatch());
   useEffect(() => {
     persistRef.current();
-  }, [rows, platform, brand, source, text, parsedText, resolution, language]);
+  }, [rows, platform, brand, source, text, parsedText, resolution, language, sourceId, splitMode]);
   useEffect(() => {
     mounted.current = true;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         persistRef.current();
         closeRef.current();
       }
+      if (event.key === 'Tab' && dialogRef.current) {
+        const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled):not([hidden]), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]')].filter(element => element.getClientRects().length);
+        const first = focusable[0], last = focusable.at(-1);
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }
     };
     window.addEventListener("keydown", escape);
     return () => {
       mounted.current = false;
       window.removeEventListener("keydown", escape);
+      previousFocus?.focus();
     };
   }, []);
   useEffect(() => {
@@ -238,35 +268,20 @@ export default function QuickDetail({
   const invalidCount = rows.filter((row) => rowError(row)).length;
   const sourceChanged = rows.length > 0 && text.trim() !== parsedText.trim();
 
+  const selectDocument = (document: DocumentAsset) => {
+    setSourceId(document.id); setSource(document.name); setSplitMode('document');
+    setText(document.content || '');
+    if (document.reading?.error) tell(document.reading.error);
+  };
   const readDocument = async (file: File) => {
-    if (file.size > 10 * 1024 * 1024) {
-      tell("图需文档请小于 10 MB；当前草稿已保留。");
-      return;
-    }
     setReading(true);
     try {
-      const isText = /\.(txt|md)$/i.test(file.name);
-      const content = isText ? await file.text() : undefined;
+      const result = await importLocalDocuments([file]);
       if (!mounted.current) return;
-      documentsRef.current = [
-        ...documentsRef.current,
-        {
-          id: uid("doc"),
-          name: file.name,
-          type: file.type || "application/octet-stream",
-          size: file.size,
-          ...(content !== undefined ? { content } : {}),
-          status: isText ? "parsed" : "attached",
-        },
-      ];
-      setSource(file.name);
-      if (content !== undefined) setText(content);
+      documentsRef.current = [...projectRef.current.documents, ...result.documents.map(doc => ({ ...doc, materialRole: 'requirements' as const }))];
       changeRef.current({ documents: documentsRef.current });
-      tell(
-        isText
-          ? "已读取原文，现有策划保留；需要更新策划时，请明确选择重新解析。"
-          : "已登记附件。P0 不解析此格式，请粘贴文字；现有策划保持不变。",
-      );
+      if (result.documents[0]) selectDocument(result.documents[0]);
+      tell(result.warnings.join('；') || '原件与正文已保存到项目资料。请预览并整理图位。');
     } catch {
       tell("文档读取失败，请重试；现有草稿保持不变。");
     } finally {
@@ -280,39 +295,21 @@ export default function QuickDetail({
       setStep(2);
       return;
     }
-    const lines = text
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    if (!lines.length) {
+    if (!text.trim()) {
       tell("请先粘贴或导入图需；现有策划已保留。");
       return;
     }
-    if (lines.length > 200) {
-      tell(
-        `原文包含 ${lines.length} 行，一次支持 200 张；请分批整理。原文完整保留，没有截断。`,
-      );
-      return;
-    }
+    let draft: Requirement[];
+    try { draft = draftRequirements(text, { mode: splitMode, language, resolution, document: projectMaterialDocuments(projectRef.current).find(doc => doc.id === sourceId) }); }
+    catch (error) { tell((error as Error).message); return; }
     if (replace) setPreviousPlan({ rows, parsedText });
-    setRows(
-      lines.map((line, index) => ({
-        id: uid("req"),
-        title: `${String(index + 1).padStart(2, "0")} / ${line.slice(0, 18)}`,
-        copy: "",
-        description: line,
-        size: "auto",
-        resolution,
-        language,
-        confirmed: false,
-      })),
-    );
+    setRows(draft);
     setParsedText(text);
     setStep(2);
     tell(
       replace
-        ? `已按原文重新整理 ${lines.length} 张策划。原策划可撤销恢复，请重新逐张确认。`
-        : `已按原文逐行整理 ${lines.length} 张策划；未执行 AI 理解，请检查文案与构图。`,
+        ? `已重新整理 ${draft.length} 个图位。原策划可撤销恢复，请重新确认。`
+        : `已整理 ${draft.length} 个图位草案；请拆分或合并，再核对文案与构图。`,
     );
   };
   const confirmAll = () => {
@@ -357,7 +354,10 @@ export default function QuickDetail({
             },
           ]
         : [];
-    const nodes: Project["nodes"] = rows.map((row, index) => {
+    const works = productionWorks({ ...current, requirements: rows, language }).filter(work => !work.blocked.length);
+    if (!works.length) { tell('所有图位仍有缺口。请在作品页补齐后再创建节点。'); return; }
+    const nodes: Project["nodes"] = works.map((work, index) => {
+      const row = work.requirement;
       const target = targetSize(row);
       return {
         id: uid("node"),
@@ -369,6 +369,7 @@ export default function QuickDetail({
           y: 75 + Math.floor(index / 4) * 430,
         },
         data: {
+          productionBinding: { key: work.key, specification: work.specification },
           kind: "generate",
           operation: "generate",
           label: row.title,
@@ -377,14 +378,14 @@ export default function QuickDetail({
           outputSizeMode: row.size === 'auto' ? 'auto' : 'custom',
           count: 1,
           resolution: row.resolution || resolution,
-          language: row.language || language,
+          language: work.languages.join('、'),
           prompt: [
             "平台：" + platform,
             "品牌：" + brand,
             "品牌规范：" + current.brandRules,
-            "视觉要求：" + row.description,
-            "图内文案：" + (row.copy || "无"),
-            "输出语言：" + (row.language || language),
+            "视觉要求：" + productionPrompt(work),
+            "图内文案：" + (work.copy || "无"),
+            "输出语言：" + work.languages.join('、'),
           ].join("\n"),
           status: "待执行",
         },
@@ -435,6 +436,8 @@ export default function QuickDetail({
       }}
     >
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal detail-modal quick-detail-modal"
         role="dialog"
         aria-modal="true"
@@ -443,8 +446,7 @@ export default function QuickDetail({
       >
         <div className="modal-heading">
           <div>
-            <div className="eyebrow">QUICK DETAIL</div>
-            <h2>一份图需，一套完整表达。</h2>
+            <h2>整理图需</h2>
           </div>
           <button
             className="icon-button"
@@ -465,7 +467,7 @@ export default function QuickDetail({
           </span>
           <i />
           <span>
-            <b>3</b>创建生图节点
+            <b>3</b>{onPlanReady ? '进入作品清单' : '创建生图节点'}
           </span>
           <small className="badge">逐图策划</small>
         </div>
@@ -510,7 +512,7 @@ export default function QuickDetail({
                 )}
                 <b>{reading ? "正在读取文档…" : "导入你的图需文档"}</b>
                 <span>TXT / MD / PDF / Word / Excel / XMind</span>
-                <small>P0 读取 TXT / MD 原文；其他格式登记为附件</small>
+                <small>原件保存在项目资料；桌面版读取正文与嵌图</small>
                 <input
                   hidden
                   disabled={reading}
@@ -523,6 +525,21 @@ export default function QuickDetail({
                   }}
                 />
               </label>
+              <label className="field">选用项目图需
+                <select aria-label="选用项目图需" value={sourceId} onChange={event => { const doc = projectMaterialDocuments(project).find(item => item.id === event.target.value); if (doc) selectDocument(doc); }}>
+                  <option value="">选择已有文档</option>
+                  {projectMaterialDocuments(project).filter(doc => doc.type !== DRAFT_TYPE).map(doc => <option key={doc.id} value={doc.id}>{doc.name}{doc.content?.trim() ? ' · 已读取' : ' · 待读取'}</option>)}
+                </select>
+              </label>
+              {sourceId && (() => { const doc = projectMaterialDocuments(project).find(item => item.id === sourceId); return doc && <>
+                {doc.storageKey && (!doc.content || doc.reading?.state !== 'ready') && <button className="button secondary" disabled={reading} onClick={async () => {
+                  setReading(true);
+                  try { const blob = await readLocalFile(doc.storageKey!); if (!blob) throw new Error('原文件未找到，请重新导入'); const result = await readDocumentContent(doc, blob); if (!mounted.current) return; const changes: Partial<Project> = {}; for (const key of ['documents', 'brandDocuments', 'researchDocuments', 'brandFontDocuments', 'brandLogoDocuments'] as const) { if (projectRef.current[key]?.some(item => item.id === doc.id)) changes[key] = projectRef.current[key]!.map(item => item.id === doc.id ? result : item); } if (changes.documents) documentsRef.current = changes.documents; changeRef.current(changes); selectDocument(result); }
+                  catch (error) { tell((error as Error).message); } finally { if (mounted.current) setReading(false); }
+                }}>重新读取原件</button>}
+                {!!doc.reading?.locations.length && <details><summary>工作表 / 原文位置 · {doc.reading.locations.length} 处</summary><div className="qd-source-preview">{doc.reading.locations.map((location, index) => <p key={index}><b>{location.label}</b><br/>{location.text}</p>)}</div></details>}
+                {!!doc.reading?.images?.length && <details><summary>嵌图预览 · {doc.reading.images.length} 张</summary>{doc.reading.images.map((image, index) => <figure key={index}><img style={{ maxWidth: '100%', maxHeight: 180 }} src={image.source} alt={image.name}/><figcaption>{image.name}</figcaption></figure>)}</details>}
+              </>; })()}
               {source && (
                 <div className="detail-source">
                   <FileText size={17} />
@@ -538,16 +555,14 @@ export default function QuickDetail({
               <label className="field">
                 或直接粘贴需求
                 <textarea
-                  placeholder="每行描述一张图片的需求。可写明 1200 × 1600 等目标尺寸。"
+                  placeholder="粘贴需求原文；多段可以描述同一张图。用“图1”“图2”等标题区分图位。"
                   rows={6}
                   value={text}
                   onChange={(event) => setText(event.target.value)}
                 />
               </label>
-              <p className="qd-parse-note">
-                逐行整理不会猜测文案或构图；请在下一步检查。每批最多 200
-                张，超限会提示，不会截断。
-              </p>
+              <label className="field">整理方式<select value={splitMode} onChange={event => setSplitMode(event.target.value as RequirementSplit)}><option value="document">文档草案：按明确图位标题分组</option><option value="lines">显式清单：每个非空行一张图</option></select></label>
+              <p className="qd-parse-note">未标明图位的连续文字先保留为一份草案。下一步可新增、合并和逐张确认。</p>
               {rows.length > 0 && (
                 <div
                   className={`qd-source-status ${sourceChanged ? "is-changed" : ""}`}
@@ -663,6 +678,7 @@ export default function QuickDetail({
                 {rows.filter((row) => row.confirmed).length} 张已确认
                 {invalidCount > 0 && ` · ${invalidCount} 张需修正`}
               </span>
+              <button className="button secondary" disabled={selectedRows.length < 2} onClick={() => { setPreviousPlan({ rows, parsedText }); setRows(mergeRequirements(rows, selectedRows)); setSelectedRows([]); }}>合并选中图位</button>
               <button className="button secondary" onClick={confirmAll}>
                 <CheckCheck size={15} />
                 确认全部当前策划
@@ -675,9 +691,9 @@ export default function QuickDetail({
               </div>
             )}
             <div className="qd-output-note">
-              <strong>生成节点与原图分开保存</strong>
+              <strong>{onPlanReady ? '先核对范围，再制作候选' : '生成节点与原图分开保存'}</strong>
               <span>
-                确认策划后创建生图节点，保留参考图。图片在运行节点并收到模型结果后保存。
+                {onPlanReady ? '保存后展开颜色与语言变体。每个图位保留候选和审批记录；确认清单不会调用模型。' : '确认策划后创建生图节点，保留参考图。图片在运行节点并收到模型结果后保存。'}
               </span>
             </div>
             {rows.map((row, index) => {
@@ -691,6 +707,7 @@ export default function QuickDetail({
                   key={row.id}
                 >
                   <div className="detail-row-index">
+                    <input type="checkbox" aria-label={`选择第${index + 1}张策划`} checked={selectedRows.includes(row.id)} onChange={event => setSelectedRows(ids => event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id))}/>
                     {String(index + 1).padStart(2, "0")}
                   </div>
                   <div className="detail-row-content">
@@ -708,10 +725,15 @@ export default function QuickDetail({
                         value={row.copy}
                         placeholder="无图内文案可留空"
                         onChange={(event) =>
-                          update(row.id, { copy: event.target.value })
+                          update(row.id, { copy: event.target.value, languageCopy: Object.fromEntries(Object.entries(row.languageCopy || {}).filter(([locale]) => locale !== (row.languages?.map(value => value.trim()).find(Boolean) || row.language || language))) })
                         }
                       />
                     </label>
+                    <div className="two-fields"><label className="field">颜色变体（逗号分隔）<input value={(row.colors || []).join('、')} placeholder="奶白、灰色、棕色、黑色" onChange={event => update(row.id, { colors: event.target.value.split(/[,，、]/) })}/></label><label className="field">交付语言（逗号分隔）<input value={(row.languages || [row.language || language]).join('、')} onChange={event => update(row.id, { languages: event.target.value.split(/[,，、]/) })}/></label></div>
+                    {!row.textless && [...new Set((row.languages || []).map(value => value.trim()).filter(Boolean))].slice(1).map(locale => <label className="field" key={locale}>{locale} 准确文案<input value={row.languageCopy?.[locale] || ''} placeholder="填写此语种文案；缺失时只阻塞相关图位" onChange={event => update(row.id, { languageCopy: { ...row.languageCopy, [locale]: event.target.value }, confirmed: row.confirmed })}/></label>)}
+                    <label><input type="checkbox" checked={!!row.textless} onChange={event => update(row.id, { textless: event.target.checked, shareAcrossLanguages: false })}/>无字作品</label>
+                    {row.textless && <label><input type="checkbox" checked={!!row.shareAcrossLanguages} disabled={!!row.copy.trim()} onChange={event => update(row.id, { shareAcrossLanguages: event.target.checked })}/>确认可跨语言共用同一成图{row.copy.trim() ? '（请先清空图内文案）' : ''}</label>}
+                    <label className="field">全部变体共同缺口（可留空）<input value={row.blockedReason || ''} placeholder="例如：全部颜色的产品尺寸待确认" onChange={event => update(row.id, { blockedReason: event.target.value })}/></label>
                     <label className="field">
                       视觉策划 / 提示词
                       <textarea
@@ -910,7 +932,7 @@ export default function QuickDetail({
           <p className="muted small">
             {step === 1
               ? "草稿随项目保存，确认逐图策划后再生成。"
-              : "只生成参考图占位，不执行真实 AI 生成、翻译或升分辨率。"}
+              : "图位清单保存后再制作；此步不调用生图或翻译。"}
           </p>
           {step === 2 && (
             <button
@@ -944,13 +966,13 @@ export default function QuickDetail({
                   invalidCount > 0 ||
                   rows.some((row) => !row.confirmed)))
             }
-            onClick={step === 1 ? () => parseText() : generate}
+            onClick={step === 1 ? () => parseText() : onPlanReady ? () => { persistRef.current(); onPlanReady(); onClose(); } : generate}
           >
             {step === 1
               ? rows.length
                 ? "保留策划并继续"
                 : "整理逐图策划"
-              : "创建生图节点"}
+              : onPlanReady ? "保存并进入作品清单" : "创建生图节点"}
             <ArrowRight size={15} />
           </button>
         </div>

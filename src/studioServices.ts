@@ -5,8 +5,9 @@ import { projectFolders } from './projectResources';
 import { readLocalFile } from './localLibrary';
 import { importProjectFolders } from './projectFolderImport';
 import { agentScope, runAgentTask } from './agentTasks';
+import { productionScope } from './productionPlan';
 export const MAX_SKILL = { id: 'twin-stars-agent-max', version: '6.0-commercial-v1-studio.3' };
-export async function prepareSkillProject(project: Project): Promise<Project> {
+export async function prepareSkillProject(project: Project): Promise<Project & { productionScope: ReturnType<typeof productionScope> }> {
   const folders = new Set(projectFolders(project).map(folder => folder.id));
   const assets = [];
   for (const original of project.assets) {
@@ -23,13 +24,13 @@ export async function prepareSkillProject(project: Project): Promise<Project> {
     const sourceData = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); });
     return { ...document, sourceData };
   }));
-  return { ...project, assets, documents: await prepareDocuments(project.documents), brandDocuments: await prepareDocuments(project.brandDocuments), brandFontDocuments: await prepareDocuments(project.brandFontDocuments), brandLogoDocuments: await prepareDocuments(project.brandLogoDocuments), researchDocuments: await prepareDocuments(project.researchDocuments) };
+  return { ...project, productionScope: productionScope(project), assets, documents: await prepareDocuments(project.documents), brandDocuments: await prepareDocuments(project.brandDocuments), brandFontDocuments: await prepareDocuments(project.brandFontDocuments), brandLogoDocuments: await prepareDocuments(project.brandLogoDocuments), researchDocuments: await prepareDocuments(project.researchDocuments) };
 }
 export async function studioCall<T = any>(action: string, input?: unknown): Promise<T> {
   const bridge = window.studioDesktop?.services;
   if (!bridge) throw new Error('此功能需要新版 Windows 桌面安装版');
   const result = await bridge.call(action, input);
-  if (!result.ok) throw new Error(result.error || '软件工具执行失败');
+  if (!result.ok) throw Object.assign(new Error(result.error || '软件工具执行失败'), { code: result.code });
   return result.data as T;
 }
 export async function extractMaxProject(project: Project, prompt: string, onChange: (patch: Partial<Project>) => void, onProgress?: (message: string) => void, getProject?: () => Project) {

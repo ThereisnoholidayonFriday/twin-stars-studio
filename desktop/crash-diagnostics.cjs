@@ -15,7 +15,14 @@ function createCrashDiagnostics({ profile, version, process: host = process, app
   try { fs.mkdirSync(directory, { recursive: true }); previous = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch {}
   function memory() {
     const value = host.memoryUsage();
-    return { rss: value.rss, heapUsed: value.heapUsed, heapTotal: value.heapTotal, external: value.external, freeSystem: os.freemem(), totalSystem: os.totalmem() };
+    const sample = { rss: value.rss, heapUsed: value.heapUsed, heapTotal: value.heapTotal, external: value.external, freeSystem: os.freemem(), totalSystem: os.totalmem() };
+    // Electron metrics are in KiB. Record only numeric usage and process types;
+    // names, command lines, URLs and workspace contents never enter this log.
+    try { sample.processes = app?.getAppMetrics?.().slice(0, 32).map(row => ({
+      pid: row.pid, type: token(row.type),
+      ...Object.fromEntries(['workingSetSize', 'peakWorkingSetSize', 'privateBytes'].filter(key => Number.isFinite(row.memory?.[key])).map(key => [key, row.memory[key] * 1024])),
+    })); } catch { /* Metrics may be unavailable before ready or after a crash. */ }
+    return sample;
   }
   function record(event, fields = {}) {
     try {

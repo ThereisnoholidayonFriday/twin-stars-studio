@@ -40,3 +40,13 @@ it('bounds logs and tolerates an unwritable diagnostics path', async () => {
   await fs.writeFile(path.join(h.profile, 'diagnostics'), 'not a directory');
   expect(() => { h.diagnostics = createCrashDiagnostics({ profile: h.profile, process: h.host, app: h.app, version: '0.1.68' }); h.diagnostics.record('ready'); }).not.toThrow();
 });
+it('records renderer usage in bytes and excludes process names and command lines', async () => {
+  const h = await setup();
+  h.app.getAppMetrics = () => [{ pid: 456, type: 'Tab', name: 'private project', commandLine: 'secret', memory: { workingSetSize: 1024, peakWorkingSetSize: 2048, privateBytes: 512 } }];
+  h.diagnostics.record('memory-sample');
+  const rows = (await log(h)).trim().split('\n').map(JSON.parse);
+  expect(rows.at(-1).memory.processes).toEqual([{ pid: 456, type: 'Tab', workingSetSize: 1048576, peakWorkingSetSize: 2097152, privateBytes: 524288 }]);
+  expect(await log(h)).not.toMatch(/private project|commandLine|secret/);
+  h.app.getAppMetrics = () => { throw Error('not ready'); };
+  expect(() => h.diagnostics.record('renderer-process-gone', { reason: 'oom' })).not.toThrow();
+});

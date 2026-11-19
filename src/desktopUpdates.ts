@@ -19,7 +19,7 @@ export type DesktopUpdateState = {
 };
 export type DesktopBridge = {
   services?: {
-    call(action: string, input?: unknown): Promise<{ ok: boolean; data?: any; error?: string }>;
+    call(action: string, input?: unknown): Promise<{ ok: boolean; data?: any; error?: string; code?: string }>;
     onEvent(listener: (event: { service: string; id: string; label?: string; error?: string; projectId?: string }) => void): () => void;
   };
   web?: {
@@ -101,6 +101,7 @@ export type DesktopBridge = {
     remove(id: string): Promise<{ ok: boolean; error?: string }>;
   };
   images?: {
+    persist?(source: string): Promise<{ source?: string; error?: string }>;
     cache?(source: string): Promise<{ source?: string; error?: string }>;
     save(input: { source: string; name: string }): Promise<{
       status: "saved" | "cancelled" | "error";

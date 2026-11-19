@@ -3,6 +3,7 @@ import type { Project } from './types';
 import { createProjectExport, validateImportedProject, downloadFile } from './utils';
 import { readLocalFile, saveLocalFile, removeLocalFile } from './localLibrary';
 import { brandDocumentVersions, remapBrandSummary } from './brandProvenance';
+import { embedLocalMaterialImages } from './materialImageReferences';
 
 const groups = ['documents', 'brandDocuments', 'brandFontDocuments', 'brandLogoDocuments', 'researchDocuments'] as const;
 const LIMIT = 512 * 1024 * 1024;
@@ -12,7 +13,7 @@ const digest = async (bytes: Uint8Array<ArrayBuffer>) => [...new Uint8Array(awai
 export async function createProjectBundle(project: Project) {
   const files: Record<string, Uint8Array> = {};
   const entries: Entry[] = [], missing: string[] = [];
-  const record = createProjectExport(project);
+  const record = await embedLocalMaterialImages(createProjectExport(project));
   files['project.json'] = strToU8(JSON.stringify(record));
   let total = files['project.json'].length;
   for (const group of groups) for (const [index, doc] of (project[group] || []).entries()) {

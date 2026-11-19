@@ -53,6 +53,7 @@ import {
 } from "../assetOrganization";
 import AssetExportStatus, { useAssetExport } from './AssetExportStatus';
 import AssetFolderVersionDetails from './AssetFolderVersionDetails';
+import CanvasThumbnail from './CanvasThumbnail';
 import { folderReference } from '../assetFolderVersions';
 const ImageEditor = lazy(() => import("./ImageEditor"));
 
@@ -475,9 +476,10 @@ export default function LibraryHub({
                       onClick={() => setDetailId(a.id)}
                       aria-label={`查看资产 ${a.name}`}
                     >
-                      <img
-                        loading="lazy"
-                        decoding="async"
+                        <CanvasThumbnail
+                          viewportOnly
+                          sourceWidth={a.width}
+                          sourceHeight={a.height}
                         src={a.url}
                         alt={a.name}
                       />

@@ -3,10 +3,11 @@ import type { LinkedFolder } from './folderAgent';
 import { projectFolders } from './projectResources';
 import { saveLocalFile } from './localLibrary';
 import { studioCall } from './studioServices';
+import { documentLocations, type DocumentLocation } from './documentReading';
 
 type MaterialFile = { id: string; relativePath: string; version: string; size: number; status: string; images?: number; warnings?: string[]; reason?: string };
 type MaterialManifest = { status: string; files: MaterialFile[]; warnings: string[] };
-type Extraction = { file: MaterialFile; sourceData: string; content: string; images: { name: string; source: string; imageIndex: number; width: number; height: number }[] };
+type Extraction = { file: MaterialFile; sourceData: string; content: string; locations?: DocumentLocation[]; images: { name: string; source: string; imageIndex: number; width: number; height: number }[] };
 export type FolderImportReport = { files: number; images: number; unchanged: number; warnings: string[]; failed: number; pending?: number };
 const documentKeys = ['documents', 'brandDocuments', 'researchDocuments'] as const;
 const activeImports = new Set<string>();
@@ -29,7 +30,7 @@ export function mergeFolderExtraction(project: Project, folder: LinkedFolder, ex
   const patch: Partial<Project> = {};
   for (const key of documentKeys) {
     const list = (project[key] || []).filter(item => !sameFile(item.folderSource, folder.id, file.relativePath));
-    if (key === target) list.push({ ...(existing?.materialRole ? { materialRole: existing.materialRole } : {}), id: existing?.id || crypto.randomUUID(), name: file.relativePath.split(/[\\/]/).pop()!, relativePath: `${folder.name}/${file.relativePath}`.replace(/\\/g, '/'), size: file.size, ...stored, content: extraction.content, status: extraction.content ? 'parsed' : 'attached', folderSource: source });
+    if (key === target) list.push({ ...(existing?.materialRole ? { materialRole: existing.materialRole } : {}), id: existing?.id || crypto.randomUUID(), name: file.relativePath.split(/[\\/]/).pop()!, relativePath: `${folder.name}/${file.relativePath}`.replace(/\\/g, '/'), size: file.size, ...stored, content: extraction.content, reading: { state: 'ready', version: file.version, warnings: file.warnings || [], locations: documentLocations(extraction.content, extraction.locations) }, status: extraction.content ? 'parsed' : 'attached', folderSource: source });
     if (key === target || list.length !== (project[key] || []).length) patch[key] = list;
   }
   const assets = [...project.assets];
@@ -87,13 +88,16 @@ export async function importProjectFolders(getProject: () => Project, onChange: 
           const savedOriginal = document?.folderSource?.version === file.version && document.storageKey ? { storageKey: document.storageKey, type: document.type } : undefined;
           const pictureIndexes = new Set(pictures.map(item => item.folderSource?.imageIndex));
           const allPicturesSaved = Array.from({ length: file.images || 0 }, (_, index) => index).every(index => pictureIndexes.has(index));
-          if (savedOriginal && allPicturesSaved) {
+          // Compact legacy folder originals when this source is next synchronized.
+          // Edited derivatives/history remain untouched; no model calls are involved.
+          const hasInlineOriginal = pictures.some(item => !item.deletedAt && !item.archivedAt && item.url.startsWith('data:image/') && item.url.length >= 32 * 1024);
+          if (savedOriginal && allPicturesSaved && !hasInlineOriginal) {
             if (!(current[target] || []).some(item => item.id === document!.id)) publish(mergeFolderExtraction(current, folder, { file, sourceData: '', content: document!.content || '', images: [] }, savedOriginal));
             report.unchanged++; continue;
           }
           try {
             onProgress(`载入 ${folder.name}/${file.relativePath} · ${index + 1}/${manifest.files.length}`);
-            const extracted = await studioCall<Extraction>('materials.extract', { projectId, folderId: folder.id, fileId: file.id, version: file.version });
+            const extracted = await studioCall<Extraction>('materials.extract', { projectId, folderId: folder.id, fileId: file.id, version: file.version, imageDelivery: 'local', includeSource: !savedOriginal });
             let stored = savedOriginal;
             if (!stored) {
               const binary = atob(extracted.sourceData), bytes = new Uint8Array(binary.length);
@@ -105,9 +109,15 @@ export async function importProjectFolders(getProject: () => Project, onChange: 
             if (current.id !== projectId || !projectFolders(current).some(item => item.id === folder.id)) throw new Error('项目或关联目录已变化，未应用此文件');
             publish(mergeFolderExtraction(current, folder, extracted, stored));
             report.files++; report.images += extracted.images.length;
-          } catch (error) { report.failed++; report.warnings.push(`${folder.name}/${file.relativePath}：${(error as Error).message}`); }
+          } catch (error) {
+            if ((error as { code?: string }).code === 'MATERIAL_MEMORY_PRESSURE') throw error;
+            report.failed++; report.warnings.push(`${folder.name}/${file.relativePath}：${(error as Error).message}`);
+          }
         }
-      } catch (error) { report.failed++; report.warnings.push(`${folder.name}：${(error as Error).message}`); }
+      } catch (error) {
+        report.failed++; report.warnings.push(`${folder.name}：${(error as Error).message}`);
+        if ((error as { code?: string }).code === 'MATERIAL_MEMORY_PRESSURE') break;
+      }
     }
     onProgress(folderImportSummary(report));
     return { project: current, report };

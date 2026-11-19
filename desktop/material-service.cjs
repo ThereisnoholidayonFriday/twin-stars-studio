@@ -7,6 +7,8 @@ const { fileSizeIssue, assertMaterialSize } = require('./material-limits.cjs');
 const { hash, id, within, atomic, read, pendingWrites } = require('./service-storage.cjs');
 const { readDerivedCache, cacheIssue, buildMaterialCache, fragmentMetadata, fragmentSignatures } = require('./material-cache.cjs');
 const { SOURCE_PROTOCOL, SOURCE_BATCH_SIZE } = require('./source-observer.cjs');
+const { assertMaterialMemory } = require('./material-memory.cjs');
+const { createMaterialImages } = require('./material-images.cjs');
 const PARSER_VERSION = 'studio-materials-3';
 const parserVersion = name => ( /\.(xlsx|docx|pptx)$/i.test(name) ? PARSER_VERSION + '-' + OFFICE_TEXT_VERSION : PARSER_VERSION) + (/\.(pdf|ai|docx?|xlsx?|pptx?|rtf|odt|ods|odp|zip|xmind)$/i.test(name) ? '-glm-ocr-v1' : '');
 function sharedMaterialPaths(profile, files, { protocol, modelKey } = {}) {
@@ -76,6 +78,7 @@ async function fileHash(file) {
   return digest.digest('hex');
 }
 function createMaterialService(profile, folders, notify = () => {}) {
+  const imageStore = createMaterialImages(profile);
   const base = path.join(profile, 'material-tasks'), running = new Map(), stopped = new Set();
   const sharedRoot = path.join(profile, 'material-cache-v2');
   const parsedPath = file => path.join(sharedRoot, 'parsed', hash([parserVersion(file.relativePath), file.sha256, file.relativePath]) + '.json');
@@ -95,6 +98,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
     id(folderId);
     if (running.has(folderId)) return running.get(folderId);
     const task = (async () => {
+      assertMaterialMemory();
       stopped.delete(folderId);
       const { target: root } = await folders.resolve(folderId);
       const manifest = await readDerivedCache(manifestPath(folderId));
@@ -146,7 +150,9 @@ function createMaterialService(profile, folders, notify = () => {}) {
         if (file.status !== 'pending') continue;
         try {
           const { target } = await folders.resolve(folderId, file.relativePath);
-          assertMaterialSize(file.relativePath, (await fs.stat(target)).size);
+          const sourceSize = (await fs.stat(target)).size;
+          assertMaterialSize(file.relativePath, sourceSize);
+          assertMaterialMemory(sourceSize);
           const bytes = await fs.readFile(target);
           if (file.sha256 && file.sha256 !== hash(bytes)) throw new Error('原文件在扫描后发生变化，请重新读取资料');
           file.sha256 = hash(bytes);
@@ -170,7 +176,10 @@ function createMaterialService(profile, folders, notify = () => {}) {
           delete file.expectedFragmentShape;
           await atomic(path.join(base, folderId, file.version + '.json'), cached);
           if (!reusable) await atomic(parsedPath(file), { version: parserVersion(file.relativePath), sha256: file.sha256, digest: hash(cached), cache: cached });
-        } catch (e) { if (e.category === 'storage') throw e; file.status = 'failed'; file.reason = e.message; file.fragments = 0; }
+        } catch (e) {
+          if (e.code === 'MATERIAL_MEMORY_PRESSURE') { state.status = 'paused'; state.pauseReason = e.message; await save(state); throw e; }
+          if (e.category === 'storage') throw e; file.status = 'failed'; file.reason = e.message; file.fragments = 0;
+        }
         await save(state);
       }
       state.status = stopped.has(folderId) ? 'paused' : 'ready'; await save(state); return state;
@@ -342,7 +351,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
   }
   // Export only an authorized, version-checked file. One file per IPC request keeps
   // a large folder from becoming one unbounded base64 payload.
-  async function extract({ folderId, projectId, fileId, version }) {
+  async function extract({ folderId, projectId, fileId, version, imageDelivery, includeSource = true }) {
     if (!projectId) throw new Error('缺少项目范围');
     await folders.resolve(folderId, '', projectId);
     let state = (await readDerivedCache(manifestPath(id(folderId)))).value;
@@ -352,6 +361,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
     const { target } = await folders.resolve(folderId, file.relativePath, projectId);
     const stat = await fs.stat(target);
     assertMaterialSize(file.relativePath, stat.size);
+    assertMaterialMemory(stat.size);
     const bytes = await fs.readFile(target);
     if (!file.sha256 || hash(bytes) !== file.sha256) throw new Error('原文件已变化，请重新提取');
     let cached = await readDerivedCache(path.join(base, id(folderId), id(file.version) + '.json'));
@@ -369,16 +379,29 @@ function createMaterialService(profile, folders, notify = () => {}) {
       if (item.kind !== 'image') continue;
       const metadata = fragmentMetadata(folderId, file, fragmentIndex, item);
       if (/\.(png|jpe?g|webp|tiff?|bmp|gif)$/i.test(file.relativePath)) {
-        const png = await require('sharp')(bytes, { page: item.imageIndex, pages: 1, limitInputPixels: 80000000 }).rotate().png().toBuffer({ resolveWithObject: true });
-        images.push({ ...item.image, ...metadata, source: 'data:image/png;base64,' + png.data.toString('base64'), width: png.info.width, height: png.info.height });
+        const sharp = require('sharp');
+        const info = await sharp(bytes, { limitInputPixels: 80000000 }).metadata();
+        // Preserve native compressed still images instead of inflating every JPEG.
+        let data = bytes, extension = { jpeg: 'jpg', png: 'png', webp: 'webp' }[info.format];
+        let width = info.width, height = info.height;
+        if (!extension || (info.pages || 1) > 1 || (info.orientation || 1) !== 1) {
+          assertMaterialMemory(bytes.length, info.width * (info.pageHeight || info.height));
+          const png = await sharp(bytes, { page: item.imageIndex, pages: 1, limitInputPixels: 80000000 }).rotate().png().toBuffer({ resolveWithObject: true });
+          data = png.data; extension = 'png'; width = png.info.width; height = png.info.height;
+        }
+        const source = imageDelivery === 'local' ? await imageStore.save(data, extension) : `data:image/${extension === 'jpg' ? 'jpeg' : extension};base64,${data.toString('base64')}`;
+        images.push({ ...item.image, ...metadata, source, width, height });
         continue;
       }
       const match = /^data:image\/[^;]+;base64,(.+)$/s.exec(item.image.source);
       if (!match) throw new Error('资料图片没有可保存的本地内容');
-      const info = await require('sharp')(Buffer.from(match[1], 'base64')).metadata();
-      images.push({ ...item.image, ...metadata, width: info.width, height: info.height });
+      const data = Buffer.from(match[1], 'base64');
+      const info = await require('sharp')(data, { limitInputPixels: 80000000 }).metadata();
+      const extension = { jpeg: 'jpg', png: 'png', webp: 'webp' }[info.format];
+      const source = imageDelivery === 'local' && extension ? await imageStore.save(data, extension) : item.image.source;
+      images.push({ ...item.image, ...metadata, source, width: info.width, height: info.height });
     }
-    return { file, sourceData: bytes.toString('base64'), content: parsed.fragments.filter(row => row.kind === 'text').map(row => row.text).join(''), locations: parsed.locations || [], textFragments: parsed.fragments.flatMap((item, index) => item.kind === 'text' ? [{ ...item, ...fragmentMetadata(folderId, file, index, item) }] : []), images };
+    return { file, sourceData: includeSource ? bytes.toString('base64') : '', content: parsed.fragments.filter(row => row.kind === 'text').map(row => row.text).join(''), locations: parsed.locations || [], textFragments: parsed.fragments.flatMap((item, index) => item.kind === 'text' ? [{ ...item, ...fragmentMetadata(folderId, file, index, item) }] : []), images };
   }
   return { preflight, prepare, analyze, fragment, fragments, extract, status: folderId => read(manifestPath(folderId)), stop: folderId => stopped.add(id(folderId)) };
 }

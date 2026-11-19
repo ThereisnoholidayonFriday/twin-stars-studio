@@ -134,6 +134,7 @@ export default function ImageEditor({
   destination = "project",
   models = [],
   preferredModelId,
+  initialPrompt = '',
   onSave,
   onClose,
   onNotify,
@@ -175,8 +176,8 @@ export default function ImageEditor({
   const [redoStack, setRedoStack] = useState<EditSnapshot[]>([]);
   const [cropRatio, setCropRatio] = useState("1:1");
   const [saving, setSaving] = useState(false);
-  const [action, setAction] = useState<EditorAction | null>(null);
-  const [editPrompt, setEditPrompt] = useState("");
+  const [action, setAction] = useState<EditorAction | null>(initialPrompt ? 'quick' : null);
+  const [editPrompt, setEditPrompt] = useState(initialPrompt);
   const [oldText, setOldText] = useState("");
   const [newText, setNewText] = useState("");
   const [color, setColor] = useState({

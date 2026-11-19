@@ -2,7 +2,7 @@ import type { Node, Edge } from "@xyflow/react";
 import type { AssetFolderReference } from './assetFolderVersions';
 import type { BrandRule } from './brandProvenance';
 export type View =
-  "home" | "workbench" | "canvas" | "settings" | "assets" | "brand" | "skills";
+  "home" | "projects" | "workbench" | "canvas" | "settings" | "assets" | "brand" | "skills";
 export type Grade = "S" | "A" | "B" | "C";
 export type Stage =
   | "intake"
@@ -13,6 +13,7 @@ export type Stage =
   | "review"
   | "complete";
 export type Asset = {
+  productionBinding?: { key: string; specification: string };
   runImage?: { runId: string; attemptId: string; sha256: string };
   materialRole?: MaterialRole;
   folderSource?: FolderImportSource;
@@ -83,6 +84,7 @@ export type Task = {
   error?: string;
 };
 export type Message = {
+  proposalSource?: { conversationId: string; messageId: string };
   documentIds?: string[];
   inlineParts?: import('./inlineContent').InlinePart[];
   sourceRecords?: import("./projectResources").ResourceSource[];
@@ -102,6 +104,13 @@ export type Message = {
   attachments?: string[];
 };
 export type Requirement = {
+  languageCopy?: Record<string, string>;
+  sources?: { documentId: string; version: string; location: string; quote: string }[];
+  colors?: string[];
+  languages?: string[];
+  textless?: boolean;
+  shareAcrossLanguages?: boolean;
+  blockedReason?: string;
   purpose?: string;
   id: string;
   title: string;
@@ -113,6 +122,7 @@ export type Requirement = {
   language?: string;
 };
 export type DocumentAsset = {
+  reading?: { state: 'ready' | 'failed' | 'unavailable'; error?: string; warnings: string[]; version: string; locations: { label: string; text: string }[]; images?: { name: string; source: string; width: number; height: number }[] };
   materialRole?: MaterialRole;
   folderSource?: FolderImportSource;
   storageKey?: string;
@@ -142,6 +152,7 @@ export type CanvasPromptRecord = {
   operation?: string;
 };
 export type CanvasNodeData = {
+  productionBinding?: Asset['productionBinding'];
   sourceDocumentId?: string;
   promptHistory?: CanvasPromptRecord[];
   sidebarSourceId?: string;
@@ -170,6 +181,12 @@ export type CanvasNodeData = {
   [key: string]: unknown;
 };
 export type Project = {
+  entryRequest?: { id: string; text: string; intent: 'discussion' | 'single' | 'set' };
+  workspaceSection?: 'conversation' | 'works' | 'progress';
+  selectedWorkKey?: string;
+  selectedCandidateByWork?: Record<string, string>;
+  productionBlocks?: { id: string; key: string; reason: string; createdAt: string }[];
+  productionReviews?: import('./productionPlan').ProductionReview[];
   workflowDemo?: import('./projectFlowDemo').ProjectFlowDemoState;
   projectSchema?: 2;
   kind?: 'chat' | 'decision' | 'canvas';
@@ -281,6 +298,7 @@ export type ProjectConversation = ProjectItemState & {
   composerDraft?: import('./inlineContent').InlinePart[];
 };
 export type ComposerSession = {
+  productionWorkKey?: string;
   documentIds: string[];
   editingMessageId: string | null;
   beforeEdit: { text: string; images: string[]; documents: string[] } | null;
@@ -423,6 +441,7 @@ export type CanvasProps = {
   onCollect?: (nodeId: string) => void;
 };
 export type EditorProps = {
+  initialPrompt?: string;
   models?: ModelConfig[];
   preferredModelId?: string;
   asset: Asset;

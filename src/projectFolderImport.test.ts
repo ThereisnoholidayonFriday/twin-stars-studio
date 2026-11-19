@@ -150,3 +150,32 @@ it('prepares a never-imported folder once when no manifest exists', async () => 
 });
 
 it('keeps material purpose on folder refresh without changing existing identities',async()=>{await importProjectFolders(()=>project,update);project.documents[0].materialRole='requirements';project.assets[0].materialRole='reference';const did=project.documents[0].id,aid=project.assets[0].id;update(mergeFolderExtraction(project,folder,{...extracted,file:{...file,version:'v2'}},{storageKey:'v2',type:'text/plain'}));expect(project.documents[0]).toMatchObject({id:did,materialRole:'requirements'});expect(project.assets[0]).toMatchObject({id:aid,materialRole:'reference'});});
+it('requests disk-backed images and stops the import at memory pressure without losing prior files', async () => {
+  const files = [file, { ...file, id: 'large', relativePath: 'large.jpg' }, { ...file, id: 'later', relativePath: 'later.jpg' }];
+  vi.mocked(studioCall).mockImplementation(async (action, input: any) => {
+    if (action === 'materials.scanForProject') return { status: 'ready', files, warnings: [] };
+    if (input.fileId !== file.id) throw Object.assign(new Error('系统可用内存不足'), { code: 'MATERIAL_MEMORY_PRESSURE' });
+    return extracted;
+  });
+  const result = await importProjectFolders(() => project, update);
+  expect(result.report).toMatchObject({ files: 1, failed: 1 });
+  expect(project.documents).toHaveLength(1);
+  const calls = vi.mocked(studioCall).mock.calls.filter(([action]) => action === 'materials.extract');
+  expect(calls).toHaveLength(2);
+  expect(calls[0][1]).toMatchObject({ imageDelivery: 'local', includeSource: true });
+});
+it('compacts legacy inline originals without resaving documents or changing user derivatives', async () => {
+  await importProjectFolders(() => project, update);
+  const original = { ...project.assets[0], url: 'data:image/png;base64,' + 'A'.repeat(40000) };
+  const edited = { ...original, id: 'edited', parentId: original.id, origin: 'canvas' as const };
+  project = { ...project, assets: [original, edited] };
+  const source = 'twin-stars://studio/material-images/' + 'a'.repeat(64) + '.png';
+  vi.mocked(studioCall).mockClear().mockImplementation(async action => action === 'materials.scanForProject' ? { status: 'ready', files: [file], warnings: [] } : { ...extracted, sourceData: '', images: [{ ...extracted.images[0], source }] });
+  const result = await importProjectFolders(() => project, update);
+  expect(result.report.files).toBe(1);
+  expect(studioCall).toHaveBeenCalledWith('materials.extract', expect.objectContaining({ includeSource: false, imageDelivery: 'local' }));
+  expect(saveLocalFile).toHaveBeenCalledTimes(1);
+  expect(project.assets[0]).toMatchObject({ id: original.id, url: source, version: original.version });
+  expect(project.assets[1]).toBe(edited);
+  expect((await importProjectFolders(() => project, update)).report.unchanged).toBe(1);
+});

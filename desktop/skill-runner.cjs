@@ -379,7 +379,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
       await controller.write(job.id, 'inputs/memory-context.json', job.memoryContext);
       if (context.enabled && (context.project.length || context.brand.length)) notes.push({ source: '带来源的项目与品牌历史参考（不构成本次授权）', note: JSON.stringify(context) });
     }
-    notes.push({ source: '用户已填写的项目资料', note: JSON.stringify({ brand: job.input.brand, platform: job.input.platform, language: job.input.language, requirements: job.input.requirements, brandRules: job.input.brandRules, brandGuidance: job.input.brandGuidance, competitorLinks: job.input.competitorLinks, referenceLinks: job.input.referenceLinks }) });
+    notes.push({ source: '用户已填写的项目资料', note: JSON.stringify({ brand: job.input.brand, platform: job.input.platform, language: job.input.language, requirements: job.input.requirements, productionScope: job.input.productionScope, brandRules: job.input.brandRules, brandGuidance: job.input.brandGuidance, competitorLinks: job.input.competitorLinks, referenceLinks: job.input.referenceLinks }) });
     job.evidenceImages = evidenceFiles.mergeImageSources(evidenceImages);
     job.coverage = coverage;
     await controller.write(job.id, 'inputs/reading-notes.json', { notes, coverage });

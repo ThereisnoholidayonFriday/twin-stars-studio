@@ -1,6 +1,7 @@
 import type { StudioState } from './types';
 import { createLatestWriter } from './latestWriter';
 import { createWorkspaceCodec, isWorkspaceRecord, workspaceValueIds } from './workspaceCodec';
+import { hydrateWorkspaceValues } from './workspaceHydration';
 const qaId = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('qa') : null;
 const DB = qaId && /^[a-z0-9-]+$/i.test(qaId)
   ? qaId === '1' ? 'twin-stars-studio-qa' : `twin-stars-studio-qa-${qaId}` : 'twin-stars-studio';
@@ -25,32 +26,55 @@ function database(): Promise<IDBDatabase> {
 }
 async function readRecord(key: string): Promise<StudioState | null> {
   const db = await database();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(['workspace', 'workspace-values'], 'readonly');
-    const request = tx.objectStore('workspace').get(key);
-    const values = new Map<string, string>();
-    let stored: unknown, error: unknown;
-    request.onsuccess = () => {
-      try {
-        stored = key === 'state' ? request.result : request.result?.state;
-        if (isWorkspaceRecord(stored)) for (const id of workspaceValueIds(stored)) {
-          const value = tx.objectStore('workspace-values').get(id);
-          value.onsuccess = () => { if (typeof value.result === 'string') values.set(id, value.result); };
-        }
-      } catch (reason) { error = reason; }
-    };
-    tx.oncomplete = () => {
-      db.close();
-      try {
-        if (error) throw error;
-        const reader = key === 'state' ? codec : createWorkspaceCodec();
-        resolve((isWorkspaceRecord(stored) ? reader.restore(stored, values) : stored || null) as StudioState | null);
-      } catch (reason) { reject(reason); }
-    };
-    tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error('本地资料读取失败')); };
+  const read = (store: string, id: IDBValidKey) => new Promise<any>((resolve, reject) => {
+    const tx = db.transaction(store), request = tx.objectStore(store).get(id);
+    tx.oncomplete = () => resolve(request.result);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('本地资料读取失败'));
   });
+  try {
+    const record = await read('workspace', key);
+    const stored = key === 'state' ? record : record?.state;
+    if (!isWorkspaceRecord(stored)) return (stored || null) as StudioState | null;
+    const persist = window.studioDesktop?.images?.persist;
+    if (persist && key === 'state') await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('workspace', 'readwrite'), store = tx.objectStore('workspace');
+      const existing = store.get('image-migration-backup');
+      existing.onsuccess = () => {
+        if (!existing.result) store.put({ createdAt: new Date().toISOString(), state: stored }, 'image-migration-backup');
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('迁移前备份未完成，原项目尚未更改。'));
+    });
+    const values = await hydrateWorkspaceValues(workspaceValueIds(stored), {
+      read: id => read('workspace-values', id),
+      ...(persist ? {
+        cached: async (id: string) => {
+          const cached = await read('workspace', ['image-ref-v1', id]);
+          if (typeof cached?.source !== 'string' || !/^twin-stars:\/\/studio\/material-images\/[a-f0-9]{64}\.(png|jpg|webp|gif|bmp|avif)$/.test(cached.source)) return;
+          try { if ((await fetch(cached.source, { method: 'HEAD' })).ok) return cached.source; } catch { /* Recreate from the untouched original. */ }
+        },
+        persist: async (source: string) => {
+          const result = await persist(source);
+          if (!result.source) throw new Error(result.error || '原图尚未保存，已停止恢复；原资料仍然保留。');
+          return result.source;
+        },
+        remember: (id: string, source: string) => new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('workspace', 'readwrite');
+          tx.objectStore('workspace').put({ source }, ['image-ref-v1', id]);
+          tx.oncomplete = () => resolve();
+          tx.onerror = tx.onabort = () => reject(tx.error || new Error('图片恢复记录保存失败，原资料仍然保留。'));
+        }),
+      } : {}),
+    });
+    return (key === 'state' ? codec : createWorkspaceCodec()).restore(stored, values) as StudioState;
+  } finally { db.close(); }
 }
-export function loadWorkspace() { return readRecord('state'); }
+let loading: Promise<StudioState | null> | undefined;
+export function loadWorkspace() {
+  // StrictMode / repeated mount must share recovery rather than dispatching the
+  // same large originals through IPC twice at once.
+  return loading ||= readRecord('state').finally(() => { loading = undefined; });
+}
 export function loadWorkspaceBackup(key: 'recovery-backup' | 'update-backup') { return readRecord(key); }
 export const saveWorkspace = createLatestWriter(async (state: StudioState) => {
   const prepared = await codec.prepare(state);
