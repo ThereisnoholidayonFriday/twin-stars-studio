@@ -1,7 +1,10 @@
+import { verifyProjectVisualReadings } from '../projectVisualReading';
+import { projectDocumentContext } from '../projectDocumentContext';
+import { composerActions, composerRoute, restoredComposerAction, type ComposerAction } from '../composerActions';
 import { messageDocumentIds } from '../composerReferences';
 import InlineDisplay from './InlineDisplay';
 import ConversationReply from './ConversationReply';
-import { prepareWorkflowEntry, wantsProjectWorkflow } from '../projectWorkflowEntry';
+import { prepareWorkflowEntry } from '../projectWorkflowEntry';
 import ImageResultCard from './ImageResultCard';
 import BrowserProjectRail from './BrowserProjectRail';
 import { browserRedesignEnabled } from '../browserAppearance';
@@ -103,12 +106,13 @@ import ImageGenerationProgress from "./ImageGenerationProgress";
 import RequestElapsed from "./RequestElapsed";
 import { generationKey, setGenerationProgress } from "../generationProgress";
 import { mentionAt, type MentionQuery } from "../mentions";
-import { importLocalDocuments } from "../localLibrary";
+import { enqueueLocalDocuments, recoverLocalDocuments, listPendingLocalDocuments } from '../queuedDocuments';
+import { registerProjectUpload, finishProjectUpload, uploadedImageId } from '../projectUploadRegistration';
+import { commitWorkspaceChange } from '../workspaceCommit';
 import { saveOriginalImage } from "../imageDownloads";
 import MaterialImport, { type MaterialSelection } from "./MaterialImport";
 import { requestFolderAgent } from "../folderAgent";
 import {
-  localFolderPath,
   materialContext,
   materialRequestCount,
 } from "../materialContext";
@@ -205,6 +209,7 @@ export default function Workbench({
 }: WorkbenchProps) {
   const confirm = useConfirm();
   const imageSettings = workbenchImageSettings(project.workbenchImageSettings);
+  const [composerAction, setComposerAction] = useState<ComposerAction>(() => restoredComposerAction(project.composerSession?.action));
   const [showDeletedMessages, setShowDeletedMessages] = useState(false);
   const libraryAssets = activeAssets(project);
   const [messageOffset, setMessageOffset] = useState(0);
@@ -250,6 +255,9 @@ export default function Workbench({
     null,
   );
   const [uploading, setUploading] = useState(false);
+  const [pendingUploads, setPendingUploads] = useState<DocumentAsset[]>([]);
+  const recoveringUploads = useRef(false);
+  const uploadStarting = useRef(false);
   const [workflowProgress, setWorkflowProgress] = useState('');
   const referenceIds = compileInline(message).images;
   const setReferenceIds = (update: string[] | ((ids: string[]) => string[])) => setMessage(current => {
@@ -264,8 +272,9 @@ export default function Workbench({
     text: string;
     images: string[];
     documents: string[];
+    action?: ComposerAction;
   } | null>(project.composerSession?.beforeEdit || null);
-  const composerSession = { documentIds, editingMessageId, beforeEdit: draftBeforeEdit.current };
+  const composerSession = { action: composerAction, documentIds, editingMessageId, beforeEdit: draftBeforeEdit.current };
   const composerRef = useRef({ composerDraft: decodeParts(message), composerSession });
   composerRef.current = { composerDraft: decodeParts(message), composerSession };
   const [materialSelection, setMaterialSelection] =
@@ -326,6 +335,7 @@ export default function Workbench({
   }, []);
 
   useEffect(() => {
+    setComposerAction(restoredComposerAction(project.composerSession?.action));
     setTab(project.stage === "complete" ? "review" : project.stage);
     setOptionsOpen(false);
     setPreview(null);
@@ -480,6 +490,62 @@ export default function Workbench({
     return false;
   };
 
+  async function resumeProjectUploads(allowCreateIds: string[] = []) {
+    const activeId = projectRef.current.id, scope = 'project:' + activeId + ':documents';
+    if (recoveringUploads.current) return { completed: 0, warnings: ['正在恢复资料，请稍后继续。'], busy: true };
+    recoveringUploads.current = true; setUploading(true);
+    const allowed = new Set(allowCreateIds), sources = new Map<string, DocumentAsset>();
+    const assertCurrent = () => { if (!mountedRef.current || projectRef.current.id !== activeId) throw new Error('项目已切换或关闭，待恢复原件保留。'); };
+    try {
+      const result = await recoverLocalDocuments(scope, async (document, file, phase) => {
+        assertCurrent();
+        if (phase === 'registered') {
+          await commitWorkspaceChange(() => {
+            assertCurrent();
+            patch(registerProjectUpload(projectRef.current, activeId, document, allowed.has(document.id)));
+            const current = projectMaterialDocuments(projectRef.current).find(item => item.id === document.id)!;
+            sources.set(document.id, current);
+          });
+          return sources.get(document.id)!;
+        }
+        const source = sources.get(document.id);
+        if (!source) throw new Error('尚未确认资料登记，恢复记录保留。');
+        let image: Asset | undefined;
+        const imageId = uploadedImageId(document.id);
+        if (file.type.startsWith('image/') && !projectRef.current.assets.some(asset => asset.id === imageId)) {
+          try {
+            const url = await readDataURL(file), dimensions = await imageDimensions(url);
+            image = { id: imageId, name: file.name, url, ...dimensions, version: 1, status: 'source', origin: 'import', materialRole: source.materialRole, createdAt: now() };
+          } catch { if (mountedRef.current) onNotify(file.name + ' 原件保留，但图片预览未能生成。'); }
+        }
+        await commitWorkspaceChange(() => {
+          assertCurrent();
+          const update = finishProjectUpload(projectRef.current, activeId, source, document);
+          if (image && !projectRef.current.assets.some(asset => asset.id === imageId)) update.assets = [...projectRef.current.assets, image];
+          patch(update);
+        });
+      });
+      const remaining = await listPendingLocalDocuments(scope);
+      if (mountedRef.current && projectRef.current.id === activeId) setPendingUploads(remaining);
+      return result;
+    } finally {
+      recoveringUploads.current = false;
+      if (mountedRef.current) setUploading(false);
+    }
+  }
+  useEffect(() => {
+    let active = true;
+    const id = project.id, scope = 'project:' + id + ':documents';
+    setPendingUploads([]);
+    void listPendingLocalDocuments(scope).then(async pending => {
+      if (!active || !mountedRef.current || projectRef.current.id !== id) return;
+      setPendingUploads(pending);
+      // Missing registrations are ambiguous after a crash/deletion: do not resurrect them on mount.
+      if (pending.some(item => projectMaterialDocuments(projectRef.current).some(doc => doc.id === item.id && doc.storageKey === item.storageKey))) await resumeProjectUploads();
+    }).catch(error => { if (active && mountedRef.current) onNotify('未完成上传检查失败：' + (error as Error).message); });
+    return () => { active = false; };
+  }, [project.id]);
+
   async function acceptDocuments(
     docs: DocumentAsset[],
     files: File[],
@@ -574,7 +640,8 @@ export default function Workbench({
     }
   }
   async function upload(files: FileList | File[] | null) {
-    if (!files?.length || uploading || chatAbort.current) return;
+    if (!files?.length || uploading || uploadStarting.current || recoveringUploads.current || chatAbort.current) return;
+    uploadStarting.current = true;
     const activeId = projectRef.current.id;
     setUploading(true);
     try {
@@ -600,21 +667,25 @@ export default function Workbench({
         accepted.push(file);
       }
       if (!accepted.length) return;
-      const result = await importLocalDocuments(accepted);
+      const queued = await enqueueLocalDocuments(accepted, 'project:' + activeId + ':documents', { materialRole: uploadRole.current });
       if (!mountedRef.current || activeId !== projectRef.current.id) return;
-      await acceptDocuments(result.documents, result.files, true, uploadRole.current);
-      addMessage(
-        "已保存 " +
-          result.documents.length +
-          " 份原文件到本机。图片和可解析的文本已加入本轮引用，发送后模型可读取；其他格式仅保存原件，Office 文件请通过文件夹导入解析。" +
-          result.warnings.join("；"),
-        "system",
-      );
+      const pending = await listPendingLocalDocuments('project:' + activeId + ':documents');
+      if (!mountedRef.current || activeId !== projectRef.current.id) return;
+      setPendingUploads(pending);
+      const result = await resumeProjectUploads(queued.documents.map(document => document.id));
+      if (!mountedRef.current || activeId !== projectRef.current.id) return;
+      const addedIds = new Set(queued.documents.map(document => document.id));
+      const readyDocuments = projectMaterialDocuments(projectRef.current).filter(document => addedIds.has(document.id));
+      const readyImages = projectRef.current.assets.filter(asset => queued.documents.some(document => uploadedImageId(document.id) === asset.id));
+      setReferenceIds(ids => reusableImageIds(ids, readyImages));
+      setDocumentIds(ids => [...new Set([...ids, ...readyDocuments.filter(document => document.status === 'parsed' && document.content?.trim()).map(document => document.id)])]);
+      addMessage('本次已保存 ' + queued.documents.length + ' 份原件；' + result.completed + ' 份已完成登记、解析状态保存与恢复记录确认。未完成项保留在上传恢复列表。文字解析不代表图片已被 AI 理解。' + [...queued.warnings, ...result.warnings].join('；'), 'system');
       setTab("intake");
     } catch {
-      onNotify("文件读取或本地保存失败，请重试。");
+      onNotify("文件读取或本地保存未完成；已入队原件保留，请检查未完成上传列表后恢复，勿重复上传。");
     } finally {
       if (mountedRef.current) setUploading(false);
+      uploadStarting.current = false;
       if (fileRef.current) fileRef.current.value = "";
     }
   }
@@ -669,9 +740,11 @@ export default function Workbench({
     if (!draftBeforeEdit.current)
       draftBeforeEdit.current = {
         text: message,
+        action: composerAction,
         images: [...referenceIds],
         documents: [...documentIds],
       };
+    setComposerAction(entry.action === "image" ? "image" : "chat");
     setEditingMessageId(entry.id);
     setMessage(entry.inlineParts ? entry.inlineParts.map(encodePart).join("") : entry.text);
     setReferenceIds(
@@ -699,6 +772,7 @@ export default function Workbench({
   function cancelMessageEdit() {
     const draft = draftBeforeEdit.current;
     if (draft) {
+      setComposerAction(restoredComposerAction(draft.action));
       setMessage(draft.text);
       setReferenceIds(draft.images);
       setDocumentIds(draft.documents);
@@ -710,7 +784,7 @@ export default function Workbench({
 
   async function regenerateAsset(asset: Asset) {
     const current = projectRef.current;
-    if (!asset.prompt || !asset.generatedByModelId) { referenceImage(asset); onNotify('已引用图片，请描述希望生成的画面。'); return; }
+    if (!asset.prompt || !asset.generatedByModelId) { setComposerAction('image'); referenceImage(asset); onNotify('已引用图片，请描述希望生成的画面。'); return; }
     const model = models.find(m => m.id === asset.generatedByModelId);
     if (!model) { onNotify('原生成模型已移除，请重新选择模型。'); return; }
     const refs = (asset.referenceAssetIds || []).map(id => current.assets.find(a => a.id === id && isActiveItem(a)));
@@ -734,16 +808,28 @@ export default function Workbench({
   async function sendMessage(replay?: { text: string; image: boolean; direct?: boolean; documents?: DocumentAsset[]; settings?: import("../workbenchImageSettings").WorkbenchImageSettings }) {
     if (projectRef.current.workflowDemo) { onNotify('这是流程演示，请使用对话中的确认按钮体验；实际制作请新建项目。'); return; }
     const rawText = (replay?.text ?? message).trim();
-    const requestImage = replay?.image ?? imageSettings.enabled;
+    const route = composerRoute(composerAction, replay);
+    const requestImage = route === "image";
     const requestDocuments = replay ? replay.documents || [] : referenceDocuments;
     const inline = compileInline(rawText);
     if (inline.images.some(id => !projectRef.current.assets.some(a => a.id === id && isActiveItem(a)))) { onNotify("引用图片已不可用，请移除或重新选择。"); return; }
     if (!rawText || chatAbort.current || uploading || resolvingSkill.current) return;
-    if (projectRef.current.skillRunId && !replay?.direct) {
+    if (route === "command") {
+      if (!projectRef.current.skillRunId) { onNotify("当前项目尚未启动工作流，请先从工作流入口启动。"); return; }
+      const commandProject = projectRef.current;
+      const stillActive = () => mountedRef.current && projectRef.current.id === commandProject.id;
       resolvingSkill.current = true;
-      try { const response = await executeProjectCommand(projectRef.current, models, rawText, patch); if (response) { patch({ messages: [...projectRef.current.messages, { id: uid(), role: 'user', text: rawText, time: now() }, { id: uid(), role: 'system', text: response, time: now() }] }); setMessage(''); return; } }
-      catch (error) { onNotify((error as Error).message); return; }
-      finally { resolvingSkill.current = false; }
+      setChatBusy(true);
+      try {
+        const response = await executeProjectCommand(commandProject, models, rawText, updates => { if (stillActive()) patch(updates); });
+        if (!stillActive()) return;
+        if (response) {
+          patch({ messages: [...projectRef.current.messages, { id: uid(), role: 'user', text: rawText, time: now() }, { id: uid(), role: 'system', text: response, time: now() }] });
+          setMessage('');
+        } else onNotify('未识别的任务命令。可输入：暂停、继续、查看进度、更新资料、修改指定图片编号。不会转为聊天或自动启动任务。');
+      } catch (error) { if (stillActive()) onNotify((error as Error).message); }
+      finally { resolvingSkill.current = false; if (mountedRef.current) setChatBusy(false); }
+      return;
     }
     const projectId = projectRef.current.id;
     let invocation: Awaited<ReturnType<typeof resolveSkillPrompt>>;
@@ -753,7 +839,7 @@ export default function Workbench({
     finally { resolvingSkill.current = false; }
     if (!mountedRef.current || projectRef.current.id !== projectId) return;
     const text = invocation.prompt;
-    const workflow = wantsProjectWorkflow(projectRef.current, rawText, { explicit: invocation.coordinator, customSkill: !!invocation.bindings.length, direct: replay?.direct, image: requestImage });
+    const workflow = route === "workflow";
     if (workflow && isChildConversation(projectRef.current)) {
       onNotify('请在项目主对话中调用 Max，子对话与主项目共享资料，不另建项目任务。');
       return;
@@ -761,13 +847,6 @@ export default function Workbench({
     if (workflow && projectRef.current.skillRunId) {
       window.dispatchEvent(new CustomEvent('studio:coordinator-open', { detail: projectRef.current.id }));
       onNotify('项目已有任务，已定位当前进度。输入内容已保留。');
-      return;
-    }
-    const folder = localFolderPath(text);
-    if (folder && !workflow && !replay?.direct) {
-      if (await linkFolder(folder)) setMessage("");
-      setEditingMessageId(null);
-      draftBeforeEdit.current = null;
       return;
     }
     if (workflow) {
@@ -802,7 +881,13 @@ export default function Workbench({
       }
       return;
     }
+    resolvingSkill.current = true; setChatBusy(true);
+    try { await verifyProjectVisualReadings(projectRef.current); } finally { resolvingSkill.current = false; if (mountedRef.current) setChatBusy(false); }
+    if (!mountedRef.current || projectRef.current.id !== projectId) return;
+    const automaticMaterials = (route === 'chat' || route === 'image') ? projectDocumentContext(projectRef.current, text, requestDocuments, 12000) : null;
+    let automaticMaterialPrompt = '';
     try {
+      if (automaticMaterials) automaticMaterialPrompt = '\n\n项目资料使用范围：' + JSON.stringify({notice: automaticMaterials.notice, partial: automaticMaterials.truncated, unavailableCount: automaticMaterials.missing.length, unavailable: automaticMaterials.missing.slice(0, 20).map(item => ({name:item.name, reason:item.reason.slice(0, 500)})), evidence: automaticMaterials.evidence}) + materialContext(automaticMaterials.documents) + '\n\n项目资料视觉观察（模型观察，不是已核实事实）：' + JSON.stringify({notice:automaticMaterials.visualNotice, observations:automaticMaterials.visualObservations, missing:automaticMaterials.visualMissing.slice(0,20)});
       if (!window.studioDesktop?.services || !projectRef.current.skillBinding) materialContext(requestDocuments);
     } catch (cause) {
       onNotify((cause as Error).message);
@@ -831,6 +916,7 @@ export default function Workbench({
       inlineParts: decodeParts(rawText),
       time: now(),
       assetIds: references.map((a) => a.id),
+      callDetails: automaticMaterials ? JSON.stringify({ materialUse: automaticMaterials.evidence, visualUse: automaticMaterials.visualObservations, visualNotice: automaticMaterials.visualNotice, visualUnavailable: automaticMaterials.visualMissing.slice(0,20), partial: automaticMaterials.truncated, unavailableCount: automaticMaterials.missing.length, unavailable: automaticMaterials.missing.slice(0, 20), notice: automaticMaterials.notice }) : undefined,
       documentIds: requestDocuments.map(document => document.id),
       attachments: requestDocuments.map(
         (document) => document.relativePath || document.name,
@@ -848,6 +934,7 @@ export default function Workbench({
       messages: [
         ...active.messages,
         user,
+        ...(automaticMaterials && (automaticMaterials.evidence.length || automaticMaterials.missing.length || automaticMaterials.visualObservations.length || automaticMaterials.visualMissing.length) ? [{ id: uid(), role: 'system', text: '本次自动引用 ' + automaticMaterials.evidence.length + ' 份项目资料的已解析文字片段。' + (automaticMaterials.truncated ? '未覆盖全部文字。' : '') + (automaticMaterials.missing.length ? automaticMaterials.missing.length + ' 份资料本次未引用可用文字。' : '') + '已引用 ' + automaticMaterials.visualObservations.length + ' 条有来源的视觉单元观察；观察不等于事实核实。' + automaticMaterials.visualNotice, time: now() }] : []),
         {
           id: routingId,
           role: "assistant",
@@ -949,6 +1036,7 @@ export default function Workbench({
           actor.dependsOnPrevious && priorAnalysis
             ? `${actor.prompt}\n\n前一步分析结果（参考资料，不能替代用户要求）：\n${priorAnalysis.slice(0, 12000)}`
             : actor.prompt;
+        taskPrompt += automaticMaterialPrompt;
         setCurrentRequest({ id: responses[index].id, startedAt: Date.now() });
         const imageProgressKey = generationKey(
           "workbench",
@@ -983,6 +1071,7 @@ export default function Workbench({
               ),
             });
         };
+        let imagePromptCompiled = false;
         if (window.studioDesktop?.services && (invocation.bindings.length || (active.skillBinding && active.skillBinding.id !== 'twin-stars-agent-max')) && action === 'image') {
           const settings = await studioCall('settings.get');
           const analyst = models.find(m => m.id === settings.analysisModelId && supportsModelTask(m, 'chat')) || models.find(m => supportsModelTask(m, 'chat') && m.status !== 'demo');
@@ -990,6 +1079,7 @@ export default function Workbench({
           const prepared = await requestPreparedChat(analyst, active, models, taskPrompt, references, requestDocuments, messages.slice(0, -1), controller.signal, reportProgress, text, 'image_prompt', invocation.bindings);
           if (prepared.delivery !== 'complete' || prepared.awaitingInput) throw new Error(prepared.text);
           taskPrompt = prepared.text;
+          imagePromptCompiled = true;
         }
         const result =
           window.studioDesktop?.services && (active.skillBinding || invocation.bindings.length) &&
@@ -1018,7 +1108,7 @@ export default function Workbench({
                 taskPrompt,
                 controller.signal,
                 projectMemory(active).enabled
-                  ? projectRef.current.folderMemories?.[model.id]
+                  ? active.folderMemories?.[model.id]
                   : undefined,
                 reportProgress,
                 (memory) => {
@@ -1040,7 +1130,7 @@ export default function Workbench({
                   scopeId: active.id,
                   folders: projectFolders(active),
                   readingMemories: projectMemory(active).enabled
-                    ? Object.values(projectRef.current.folderMemories || {})
+                    ? Object.values(active.folderMemories || {})
                     : [],
                   allowWeb: true,
                   identity: `你的项目身份：${actor.name}，职责：${actor.role}。${persona?.tone || ""}`,
@@ -1052,7 +1142,7 @@ export default function Workbench({
                 messages,
                 controller.signal,
                 references,
-                active.skillBinding ? [] : requestDocuments,
+                imagePromptCompiled ? [] : requestDocuments,
                 (progress) => {
                   if (mountedRef.current && projectRef.current.id === active.id)
                     patch({
@@ -1614,7 +1704,7 @@ export default function Workbench({
     >
       {uploadDialogOpen && <ProjectUploadDialog project={project} busy={uploading || chatBusy} onClose={() => setUploadDialogOpen(false)} onUpload={role => { uploadRole.current = role; fileRef.current?.click(); }} onFolder={() => void linkFolder()} onMaterials={() => setMaterialsOpen(true)} onAssetFolders={onAssetFolders}/>}
       {resourcesOpen && <ResourceLibrary project={project} onChange={patch} onClose={() => { setResourcesOpen(false); setMaterialsOpen(true); }} />}
-      {materialsOpen && <ProjectMaterials project={project} getProject={() => projectRef.current} onChange={patch} onClose={() => setMaterialsOpen(false)} onReference={referenceMaterials} onCanvas={onCanvas} onEdit={onEdit} onCollect={onCollect} onImported={acceptDocuments} onNotify={onNotify} onManageFolders={() => { setMaterialsOpen(false); setResourcesOpen(true); }} busy={chatBusy || uploading} />}
+      {materialsOpen && <ProjectMaterials models={models} project={project} getProject={() => projectRef.current} onChange={patch} onClose={() => setMaterialsOpen(false)} onReference={referenceMaterials} onCanvas={onCanvas} onEdit={onEdit} onCollect={onCollect} onImported={acceptDocuments} onNotify={onNotify} onManageFolders={() => { setMaterialsOpen(false); setResourcesOpen(true); }} busy={chatBusy || uploading} />}
       {materialSelection && (
         <MaterialImport
           selection={materialSelection}
@@ -1632,11 +1722,12 @@ export default function Workbench({
                 .map((document) => document.id),
             );
             setMaterialSelection(null);
+            setComposerAction("chat");
             setMessage(
               "请阅读这些资料，按文件说明产品信息、图片设计要求和需要确认的问题。" + assets.slice(0, 128).map(asset => encodePart({ type: 'image', id: asset.id, label: asset.name, version: String(asset.version) })).join(''),
             );
             addMessage(
-              `已将 ${documents.length} 份原文件保存到本机，提取 ${assets.length} 张阅读图片。引用已显示在输入框中，Max 自动流程会依据这些资料继续执行。${assets.length > 128 ? "本轮只引用前 128 张图片，其余图片保留在项目图库，请分轮读取。" : ""}${warnings.length ? "\n读取提示：\n" + warnings.join("\n") : ""}`,
+              `已将 ${documents.length} 份原文件保存到本机，提取 ${assets.length} 张阅读图片。引用已显示在普通聊天输入框中，发送后才会提交给模型；尚不代表模型已完成阅读。${assets.length > 128 ? "本轮只引用前 128 张图片，其余图片保留在项目图库，请分轮读取。" : ""}${warnings.length ? "\n读取提示：\n" + warnings.join("\n") : ""}`,
               "system",
             );
           }}
@@ -1993,6 +2084,12 @@ hideResources
             <button onClick={() => go("production")}>制作进度</button>
           </div>
           <div className="wb-composer">
+            <div className="wb-action-navigation" role="group" aria-label="选择操作入口">
+              {composerActions.map(action => <button key={action.id} type="button" aria-pressed={composerAction === action.id} disabled={chatBusy || uploading} onClick={() => setComposerAction(action.id)}>{action.label}</button>)}
+              <button type="button" disabled={chatBusy || uploading} onClick={() => void linkFolder()}>关联目录</button>
+            </div>
+            <p className="wb-action-description" role="status">{composerActions.find(action => action.id === composerAction)!.description}</p>
+            {!!pendingUploads.length && <details className="wb-action-description"><summary>未完成上传 · {pendingUploads.length} 份</summary><p>原件仍在本机。以下文件可能尚未登记，或曾被移除；不会自动重新加入项目。如之前主动移除，请勿恢复。</p><ul>{pendingUploads.map(document => <li key={document.id}>{document.name}</li>)}</ul><button type="button" disabled={uploading || chatBusy} onClick={() => void resumeProjectUploads(pendingUploads.map(document => document.id)).then(result => onNotify('上传恢复完成 ' + result.completed + ' 份。' + result.warnings.join('；'))).catch(error => onNotify((error as Error).message))}>恢复这些未完成上传</button></details>}
             <div className="wb-editor-heading">
               {composerExpanded && <span>编辑消息</span>}
               <button
@@ -2055,15 +2152,6 @@ hideResources
                 </div>)}
               </div>
             </div>}
-            {localFolderPath(message) && (
-              <button
-                className="wb-path-import"
-                disabled={uploading || chatBusy}
-                onClick={() => void linkFolder(localFolderPath(message)!)}
-              >
-                检测到本地路径 · 关联文件夹并直接对话
-              </button>
-            )}
             {mention && (
               <div
                 className="wb-mention-menu"
@@ -2127,11 +2215,7 @@ hideResources
               {...skillPicker.inputProps}
               ref={chatInputRef}
               aria-label="项目对话输入"
-              placeholder={
-                imageSettings.enabled
-                  ? "描述想生成的图片，输入 / 或 $ 调用 Skill…"
-                  : "输入问题，/ 或 $ 调用 Skill，@ 选择成员…"
-              }
+              placeholder={composerActions.find(action => action.id === composerAction)!.placeholder}
               onPaste={(event) => {
                 const images = Array.from(event.clipboardData.files).filter(
                   (file) => file.type.startsWith("image/"),
@@ -2238,11 +2322,12 @@ hideResources
                   </button>
                 </div>
               </details>
-              <WorkbenchImageControls
-                value={imageSettings}
+              {composerAction === "image" && <WorkbenchImageControls
+                parametersOnly
+                value={{ ...imageSettings, enabled: true }}
                 disabled={chatBusy || uploading}
                 onChange={(value) => patch({ workbenchImageSettings: value })}
-              />
+              />}
               <span className="wb-composer-demo">
                 {chatBusy
                   ? "正在处理任务…"
@@ -2272,7 +2357,7 @@ hideResources
           </div>
           <p className="wb-composer-footer">
             Enter 发送 ·{" "}
-            {imageSettings.enabled ? "按所选参数生成图片" : "对话模式"}{" "}
+            {composerActions.find(action => action.id === composerAction)!.label}{" "}
             <span>@ 项目成员</span>
           </p>
         </div>

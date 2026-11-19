@@ -44,8 +44,8 @@ function createFolderReader(profile) {
       })();
     return loading;
   }
-  async function save() {
-    const snapshot = JSON.stringify(await load());
+  async function save(next) {
+    const snapshot = JSON.stringify(next);
     saving = saving
       .catch(() => {})
       .then(async () => {
@@ -55,6 +55,12 @@ function createFolderReader(profile) {
       });
     await saving;
   }
+  let mutation = Promise.resolve();
+  function transact(fn) {
+    const result = mutation.then(fn);
+    mutation = result.catch(() => {});
+    return result;
+  }
   async function selected(id, scope) {
     const g = (await load()).find((g) => g.id === id);
     if (closed) throw new Error("资料后台已停止");
@@ -62,7 +68,8 @@ function createFolderReader(profile) {
       throw Object.assign(new Error("此文件夹尚未关联，请重新选择文件夹。"), { code: 'FOLDER_NOT_GRANTED', category: 'authorization' });
     return g;
   }
-  async function grant(input, scope) {
+  function grant(input, scope) {
+    return transact(async () => {
     if (typeof input !== "string" || !path.isAbsolute(input))
       throw new Error("请选择完整的本机文件夹路径。");
     const root = await fs.realpath(input);
@@ -79,10 +86,13 @@ function createFolderReader(profile) {
         path: root,
         ...(scope ? { scope } : {}),
       };
-      grants.push(g);
-      await save();
+      const next = [...grants, g];
+      await save(next);
+      grants = next;
+      loading = Promise.resolve(grants);
     }
     return { ...g };
+    });
   }
   async function resolve(id, relative = "", scope) {
     const g = await selected(id, scope);
@@ -411,17 +421,18 @@ function createFolderReader(profile) {
     for (const key of cache.keys())
       if (key.startsWith(id + "|")) cache.delete(key);
   }
-  async function manage(id, input = {}) {
-    const g = await selected(id, input.scope);
-    if (input.action === "claim")
-      return { folder: await grant(g.path, input.scope) };
-    if (input.action === "revoke") {
+  async function revoke(id, input) {
+      await selected(id, input.scope);
+      const next = grants.filter((g) => g.id !== id);
+      try { await save(next); }
+      catch (cause) {
+        throw Object.assign(new Error('撤销未完成，原目录授权仍然有效；请修复保存问题后重试。' + (cause.message || ''), { cause }), { code: 'FOLDER_REVOKE_SAVE_FAILED', category: 'storage' });
+      }
+      grants = next;
+      loading = Promise.resolve(grants);
       stopWatch(id);
       const job = jobs.get(id);
       if (job) job.cancelled = true;
-      grants = grants.filter((g) => g.id !== id);
-      loading = Promise.resolve(grants);
-      await save();
       if (job) await job.promise;
       indexes.delete(id);
       for (const key of cache.keys())
@@ -431,6 +442,11 @@ function createFolderReader(profile) {
       await semantic.revoke(id);
       return { revoked: true };
     }
+  async function manage(id, input = {}) {
+    if (input.action === "revoke") return transact(() => revoke(id, input));
+    const g = await selected(id, input.scope);
+    if (input.action === "claim")
+      return { folder: await grant(g.path, input.scope) };
     const data = await index(id);
     if (input.action === "semantic_start") {
       if (!data.paused) await sync(id);

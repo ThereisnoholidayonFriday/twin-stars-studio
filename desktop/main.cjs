@@ -48,6 +48,7 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow;
 let background;
+let workspaceLifecycle;
 const errors = [];
 let smokeTimer;
 let smokeImage;
@@ -171,7 +172,7 @@ else {
         {
           label: "视图",
           submenu: [
-            { role: "reload", label: "重新载入" },
+            { label: "重新载入", accelerator: "CmdOrCtrl+R", click: () => void workspaceLifecycle?.reload() },
             { role: "resetZoom", label: "实际大小" },
             { role: "zoomIn", label: "放大界面" },
             { role: "zoomOut", label: "缩小界面" },
@@ -279,9 +280,7 @@ else {
       const folderReader = require("./folder-service.cjs").createFolderService(
         profilePath,
       );
-      app.on("before-quit", () => {
-        void folderReader.close();
-      });
+
       for (const action of ["choose", "tool", "manage"])
         ipcMain.handle(`studio:folder:${action}`, async (event, value) => {
           if (
@@ -404,13 +403,19 @@ else {
         dialog, window: mainWindow, shell,
         notify: (value) => { if (!mainWindow.isDestroyed()) mainWindow.webContents.send('studio:services:event', value); },
       });
-      let agentClosed = false, agentClosing = false;
-      app.on('before-quit', event => {
-        if (agentClosed) return;
-        event.preventDefault();
-        if (agentClosing) return;
-        agentClosing = true;
-        void studioServices.close().catch(error => errors.push('agent shutdown: ' + error.message)).finally(() => { agentClosed = true; app.quit(); });
+      const {createWorkspaceLifecycle,flushRendererWorkspace}=require('./workspace-lifecycle.cjs');
+      workspaceLifecycle=createWorkspaceLifecycle({
+        flush:()=>smoke?Promise.resolve():flushRendererWorkspace(mainWindow),
+        lock:()=>{if(!mainWindow.isDestroyed())mainWindow.setEnabled(false);},
+        unlock:()=>{if(!mainWindow.isDestroyed())mainWindow.setEnabled(true);},
+        shutdown:async()=>{await studioServices.close().catch(error=>errors.push('agent shutdown: '+error.message));await folderReader.close().catch(error=>errors.push('folder shutdown: '+error.message));},
+        quit:()=>app.quit(),
+        reload:()=>mainWindow.webContents.reload(),
+        onFailure:async(error,action)=>{background?.cancelQuit?.();errors.push('workspace '+action+': '+error.message);if(!mainWindow.isDestroyed()){mainWindow.setEnabled(true);await dialog.showMessageBox(mainWindow,{type:'error',title:'最后编辑尚未确认保存',message:'未执行'+(action==='quit'?'退出':'重新载入')+'，当前窗口与任务已保留。',detail:error.message+'\n请重试保存或导出备份后再操作。',buttons:['保留窗口']});}},
+      });
+      app.on('before-quit',event=>{void workspaceLifecycle.beforeQuit(event);});
+      mainWindow.webContents.on('before-input-event',(event,input)=>{
+        if(input.type==='keyDown'&&(input.key==='F5'||(input.control||input.meta)&&input.key.toLowerCase()==='r')){event.preventDefault();void workspaceLifecycle.reload();}
       });
       ipcMain.handle('studio:services:call', async (event, request) => {
         if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || !isAppUrl(event.senderFrame.url)) throw new Error('不允许的软件工具请求');
@@ -538,7 +543,7 @@ else {
           },
           15 * 60 * 1000,
         );
-        app.on("before-quit", () => {
+        app.on("will-quit", () => {
           clearTimeout(firstCheck);
           clearInterval(checks);
         });

@@ -71,3 +71,14 @@ it('shows source migration differences, retained work and unknown cost before en
   const stale = renderToStaticMarkup(<SourceRefreshPreview preview={preview} busy={false} stale onConfirm={vi.fn()} onCancel={vi.fn()}/>);
   expect(stale).toContain('disabled="">确认变更范围并更新资料');
 });
+
+it('explains that a rejected candidate cannot be repaired by repeatedly resuming',()=>{
+ const html=renderToStaticMarkup(<RunRecovery run={{id:'R',failure:{kind:'validation',code:'CONTROL_BIND_REJECTED',recovery:'review-controls',message:'rejected',details:{candidateHash:'abc'}}}} busy={false} perform={vi.fn()}/>);
+ expect(html).toContain('不会自动修复内容');expect(html).toContain('不要反复点击继续');expect(html).toContain('不提供自动覆盖事实或批准');expect(html).not.toContain('确认后重试这次分析');
+});
+
+it('offers a preview-only path for source conflicts and does not call retained text verified evidence',()=>{
+ const failure={kind:'validation',code:'CONTROL_RECORD_CONFLICT',recovery:'review-source-conflict',message:'conflict',details:{comparisonKind:'accepted-vs-incoming',expected:'10 ft',actual:'12 ft',location:'.product_master.facts',identity:'fact_id:F1'}};
+ const html=renderToStaticMarkup(<RunConversationContent project={{assets:[]} as unknown as Project} models={[]} run={{id:'R',status:'blocked',failure}} busy={false} error='' pendingAction='' onRun={vi.fn()} perform={vi.fn()}/>);
+ expect(html).toContain('预览资料变更（不重试模型）');expect(html).toContain('已保留值（不等于已证实原文）');expect(html).toContain('新响应提出的值');expect(html).toContain('fact_id:F1');expect(html).toContain('不要为了继续而修改真实资料');
+});

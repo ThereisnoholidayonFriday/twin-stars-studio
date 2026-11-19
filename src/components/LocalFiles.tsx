@@ -1,3 +1,5 @@
+import { useScopedUploads, PendingUploadNotice } from './useScopedUploads';
+import { localUploadScope } from '../scopedUpload';
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -18,7 +20,6 @@ import {
   collectDirectoryFiles,
   downloadLocalFile,
   getSavedDirectory,
-  importLocalDocuments,
   pickLocalDirectory,
   readSavedDirectory,
   supportsDirectoryPicker,
@@ -33,6 +34,7 @@ export type LocalFilesProps = {
   scopeKey?: string;
   onDocumentsChange: (documents: DocumentAsset[]) => void;
   onPathChange?: (path: string) => void;
+  onRegister?: (current: DocumentAsset[], document: DocumentAsset) => DocumentAsset[];
   onImported?: (added: DocumentAsset[], files: File[]) => void | Promise<void>;
   onNotify: (message: string) => void;
   title?: string;
@@ -49,6 +51,7 @@ export default function LocalFiles({
   onDocumentsChange,
   onPathChange,
   onImported,
+  onRegister,
   onNotify,
   title = "本地资料",
   description = "选择文件或文件夹，把原始文件保存在当前电脑。",
@@ -88,6 +91,7 @@ export default function LocalFiles({
       active = false;
     };
   }, [scopeKey]);
+  const uploadTask = useScopedUploads({ scope: localUploadScope(scopeKey), documents, change: onDocumentsChange, register: onRegister, onParsed: (doc,file) => latest.current.onImported?.([doc],[file]) });
   const announce = (message: string) => {
     if (mounted.current) setFeedback(message);
     onNotify(message);
@@ -112,19 +116,9 @@ export default function LocalFiles({
         warnings.push(`${file.name} 未导入：不属于此栏支持的文件格式。`);
       return matches;
     });
-    const result = await importLocalDocuments(accepted);
+    const result = await uploadTask.upload(accepted);
     if (!mounted.current || latest.current.scopeKey !== targetScope) return;
-    if (latest.current.onImported)
-      await latest.current.onImported(result.documents, result.files);
-    else
-      latest.current.onDocumentsChange([
-        ...latest.current.documents,
-        ...result.documents,
-      ]);
-    const notes = [...warnings, ...result.warnings];
-    announce(
-      `已保存 ${result.documents.length} 份原文件到本机。${notes.length ? ` ${notes.join(" ")}` : "文本可预览；PDF、Word 等原文件可下载，内容未自动解析。"}`,
-    );
+    announce('已保存 '+result.documents.length+' 份原件，'+result.completed+' 份完成登记与解析状态提交；本地解析不代表 AI 已理解图片。'+[...warnings,...result.warnings].join('；'));
   }
   async function upload(files: File[]) {
     if (!files.length || busy) return;
@@ -180,6 +174,7 @@ export default function LocalFiles({
         </div>
         <span>{documents.length} 份</span>
       </header>
+      <PendingUploadNotice task={uploadTask} onNotify={onNotify}/>
       {children}
       {onPathChange && (
         <label className="lf-path">

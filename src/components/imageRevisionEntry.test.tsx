@@ -1,0 +1,10 @@
+import { expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import RunConversationContent from './RunConversationContent';
+import RunDeliverables from './RunDeliverables';
+const asset={assetId:'A',attemptId:'a1',sha256:'hash',inScope:true,remaining:2,history:[],issues:[],status:'passed',width:100,height:100};
+const run={id:'R',status:'complete',budgetVersion:'B',assetTasks:[asset]};
+it('main conversation renders a single-image revision entry on the actual compact gallery',()=>{const html=renderToStaticMarkup(<RunConversationContent project={{assets:[]} as any} models={[]} run={run} busy={false} error="" pendingAction="" onRun={vi.fn()} perform={vi.fn()}/>);expect(html).toContain('修改这张图');expect(html).not.toContain('局部返修 · 已选');});
+it('both gallery layouts expose the same revision entry when connected',()=>{for(const compact of [true,false]){const html=renderToStaticMarkup(<RunDeliverables run={run} busy={false} compact={compact} onPartial={vi.fn()} onReviseImage={vi.fn()}/>);expect(html).toContain('修改这张图');}});
+it('running and queued galleries disable revision',()=>{for(const status of ['running','queued']){const html=renderToStaticMarkup(<RunDeliverables run={{...run,status}} busy={false} onPartial={vi.fn()} onReviseImage={vi.fn()}/>);expect(html).toMatch(/disabled="">修改这张图/);}});
+it('outline and direction waiting use the existing decision cards, not a second revision gallery',()=>{for(const kind of ['outline','direction']){const html=renderToStaticMarkup(<RunConversationContent project={{assets:[]} as any} models={[]} run={{...run,waiting:{kind}}} busy={false} error="" pendingAction="" onRun={vi.fn()} perform={vi.fn()}/>);expect(html).not.toContain('修改这张图');}});

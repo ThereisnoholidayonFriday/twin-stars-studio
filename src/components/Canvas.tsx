@@ -1,3 +1,4 @@
+import { useScopedUploads, PendingUploadNotice } from './useScopedUploads';
 import { retainedCanvasUndo } from '../canvasUndo';
 import { browserRedesignEnabled } from '../browserAppearance';
 import BrowserProjectRail from './BrowserProjectRail';
@@ -505,6 +506,7 @@ function CanvasWorkspace({
   projectRef.current = project;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const attachmentUploads = useScopedUploads({scope:'project:'+project.id+':documents',documents:project.documents,change:documents=>{const next={...projectRef.current,documents};projectRef.current=next;onChangeRef.current({documents});}});
   useEffect(() => {
     const flushEdits = () => {
       if (!nodeDragging.current && !viewportMoving.current) return;
@@ -3105,24 +3107,21 @@ function CanvasWorkspace({
   const importAttachments = async (files: File[]) => {
     const projectId = projectRef.current.id;
     const textFiles = files.filter(isCanvasTextFile);
-    if (textFiles.length) await importCanvasFiles(textFiles, undefined, editingOperation?.id);
-    files = files.filter(file => !isCanvasTextFile(file));
     if (!files.length || projectRef.current.id !== projectId) return;
     try {
-      const { importLocalDocuments } = await import("../localLibrary");
-      const { documents, warnings } = await importLocalDocuments(files);
+      const canvasId = projectRef.current.activeCanvasId;
+      const operationId = editingOperation?.id;
+      const { documents, warnings } = await attachmentUploads.upload(files);
       const p = projectRef.current;
-      if (p.id !== projectId) {
-        onNotify("项目已切换，本次附件未加入其他项目。");
-        return;
-      }
-      projectRef.current = { ...p, documents: [...p.documents, ...documents] };
-      onChange({ documents: projectRef.current.documents });
-      const ids = documents.map((d) => d.id);
-      if (editingOperation)
-        patchById(editingOperation.id, {
+      if (p.id !== projectId || p.activeCanvasId !== canvasId) { onNotify('范围已切换，原件保留在原项目；未挂接到其他画布。'); return; }
+      if (textFiles.length) await importCanvasFiles(textFiles, undefined, operationId);
+      if (projectRef.current.id !== projectId || projectRef.current.activeCanvasId !== canvasId) return;
+      if (operationId && !projectRef.current.nodes.some(node=>node.id===operationId)) { onNotify('原操作节点已移除，原件保留在项目资料中，未挂接其他节点。'); return; }
+      const ids = documents.filter(doc => !textFiles.some(file=>file.name===doc.name && file.type===doc.type)).map((d) => d.id);
+      if (operationId && p.nodes.some(node=>node.id===operationId))
+        patchById(operationId, {
           attachmentIds: [
-            ...(editingOperation.data.attachmentIds || []),
+            ...(p.nodes.find(node=>node.id===operationId)?.data.attachmentIds || []),
             ...ids,
           ],
         });
@@ -3403,7 +3402,7 @@ function CanvasWorkspace({
         onPreview={onEdit} onBrand={onBrand} onClose={() => setProjectRailOpen(false)}
         onOptions={() => { setProjectRailOpen(false); setInspectorOpen(true); setAssistantOpen(false); setNodeSidebarOpen(false); }}
       />}
-      {visible && materialsOpen && <ProjectMaterials
+      {visible && materialsOpen && <ProjectMaterials models={models}
         project={project} getProject={() => projectRef.current} onChange={patchMaterials}
         onClose={() => setMaterialsOpen(false)} onReference={addProjectMaterials}
         onCanvas={asset => addProjectMaterials([asset], [])} onEdit={onEdit} onNotify={onNotify}
@@ -3412,6 +3411,7 @@ function CanvasWorkspace({
       />}
       {visible && materialFoldersOpen && <ResourceLibrary project={project} onChange={patchMaterials}
         onClose={() => { setMaterialFoldersOpen(false); setMaterialsOpen(true); }} />}
+      <PendingUploadNotice task={attachmentUploads} onNotify={onNotify}/>
       <input
         ref={fileInput}
         type="file"

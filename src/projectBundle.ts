@@ -6,6 +6,8 @@ import { brandDocumentVersions, remapBrandSummary } from './brandProvenance';
 
 const groups = ['documents', 'brandDocuments', 'brandFontDocuments', 'brandLogoDocuments', 'researchDocuments'] as const;
 const LIMIT = 512 * 1024 * 1024;
+export const PROJECT_BUNDLE_ENTRY_LIMIT = 2000;
+export const PROJECT_BUNDLE_ORIGINAL_LIMIT = PROJECT_BUNDLE_ENTRY_LIMIT - 2;
 type Entry = { group: typeof groups[number]; index: number; path: string; sha256: string; size: number };
 const digest = async (bytes: Uint8Array<ArrayBuffer>) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(v => v.toString(16).padStart(2, '0')).join('');
 /** A portable project plus originals. Service credentials and live job permissions never travel. */
@@ -19,6 +21,7 @@ export async function createProjectBundle(project: Project) {
     if (doc.status === 'demo') continue;
     const blob = doc.storageKey ? await readLocalFile(doc.storageKey) : null;
     if (!blob) { missing.push(`${group}: ${doc.name}`); continue; }
+    if (entries.length >= PROJECT_BUNDLE_ORIGINAL_LIMIT) throw Error(`项目资料包最多包含 ${PROJECT_BUNDLE_ORIGINAL_LIMIT} 份原文件，请拆分项目后导出。未生成无法恢复的文件。`);
     total += blob.size;
     if (total > LIMIT) throw Error('项目资料包超过 512 MB，请拆分项目后导出。未生成不完整文件。');
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -29,8 +32,10 @@ export async function createProjectBundle(project: Project) {
   files['bundle.json'] = strToU8(JSON.stringify({ format: 'twin-stars-bundle', version: 1, entries, missing,
     brandDocumentVersions: brandDocumentVersions(project.brandDocuments || []),
     scope: '项目记录、图片及可读取的文档原文件；不含 API 密钥、目录授权和后台执行检查点。导入后任务暂停。' }));
+  total += files['bundle.json'].length;
   if (total > LIMIT) throw Error('项目资料包超过 512 MB，请拆分项目后导出。');
   const bytes = await new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => zip(files, { level: 1 }, (error, data) => error ? reject(error) : resolve(data as Uint8Array<ArrayBuffer>)));
+  if (bytes.length > LIMIT) throw Error('压缩后的项目资料包超过 512 MB，请拆分项目后导出。');
   return { bytes, missing, originals: entries.length };
 }
 export async function exportProjectBundle(project: Project) {
@@ -44,7 +49,7 @@ export async function importProjectBundle(file: File): Promise<{ project: Projec
   const input = new Uint8Array(await file.arrayBuffer());
   const files = await new Promise<Record<string, Uint8Array<ArrayBuffer>>>((resolve, reject) => unzip(input, { filter(entry) {
     expanded += entry.originalSize; count++;
-    if (expanded > LIMIT || count > 2000 || !/^(project\.json|bundle\.json|originals\/\d+\.bin)$/.test(entry.name)) {
+    if (expanded > LIMIT || count > PROJECT_BUNDLE_ENTRY_LIMIT || !/^(project\.json|bundle\.json|originals\/\d+\.bin)$/.test(entry.name)) {
       reject(Error('资料包条目、路径或解压大小无效。')); return false;
     }
     return true;

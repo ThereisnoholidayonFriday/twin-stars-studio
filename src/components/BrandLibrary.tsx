@@ -470,7 +470,7 @@ function BrandEditor({
         documents={brand.brandDocuments || []}
         scopeKey={`${brand.id}:brand`}
         onDocumentsChange={(brandDocuments) => onChange({ brandDocuments })}
-        onImported={documents => onChange({ brandDocuments: mergeBrandManuals(brand.brandDocuments || [], documents) })}
+        onRegister={(current, document) => mergeBrandManuals(current, [document])}
         onNotify={onNotify}
         title="品牌规范文档"
         description="上传 PDF / PPT 品牌手册。同路径同名文件重新上传会更新原件引用；旧版本原件与项目副本保留。"

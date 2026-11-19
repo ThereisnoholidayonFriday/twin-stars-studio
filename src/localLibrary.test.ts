@@ -87,3 +87,33 @@ describe("local directory intake", () => {
     expect(isReadableText("图需.md")).toBe(true);
   });
 });
+
+it('re-reads a saved original without replacing identity or creating duplicates', async () => {
+ const {rereadLocalDocument}=await import('./localLibrary');
+ const original={id:'old',name:'old.docx',storageKey:'saved-key',type:'application/octet-stream',size:3,status:'attached' as const};
+ const result=await rereadLocalDocument(original,{read:async key=>{expect(key).toBe('saved-key');return new Blob(['abc']);},parse:async()=>({content:'saved evidence',reading:{state:'text-extracted',version:'hash',warnings:[]}})});
+ expect(result).toMatchObject({id:'old',storageKey:'saved-key',name:'old.docx',status:'parsed',content:'saved evidence'});
+ expect(original.status).toBe('attached');
+});
+it('reports missing or corrupt saved originals without losing identity or existing content',async()=>{
+ const {rereadLocalDocument}=await import('./localLibrary');
+ const original={id:'old',name:'old.docx',storageKey:'saved-key',type:'application/octet-stream',size:3,content:'previous extraction',status:'parsed' as const};
+ const missing=await rereadLocalDocument(original,{read:async()=>null});
+ expect(missing).toMatchObject({id:'old',storageKey:'saved-key',content:'previous extraction',status:'attached',reading:{state:'failed'}});
+ const corrupt=await rereadLocalDocument(original,{read:async()=>new Blob(['bad']),parse:async()=>{throw Error('corrupt');}});
+ expect(corrupt.reading?.warnings.join()).toContain('corrupt');expect(corrupt.content).toBe(original.content);
+});
+it('retains previous text when the parser returns a structured failure',async()=>{
+ const {rereadLocalDocument}=await import('./localLibrary');
+ const original={id:'old',name:'old.docx',storageKey:'saved-key',type:'',size:3,content:'previous extraction',status:'parsed' as const};
+ const result=await rereadLocalDocument(original,{read:async()=>new Blob(['bad']),parse:async()=>({content:'',reading:{state:'failed',version:'bad-hash',warnings:['corrupt archive']}})});
+ expect(result.content).toBe('previous extraction');expect(result.status).toBe('attached');expect(result.reading?.state).toBe('failed');
+});
+it('retains offline small text parsing without a desktop bridge while refusing Office pseudo-parsing',async()=>{
+ const {rereadLocalDocument}=await import('./localLibrary');
+ const base={id:'d',storageKey:'key',type:'text/plain',size:3,status:'attached' as const};
+ const text=await rereadLocalDocument({...base,name:'spec.txt'},{read:async()=>new Blob(['offline facts'],{type:'text/plain'})});
+ expect(text.status).toBe('parsed');expect(text.content).toBe('offline facts');expect(text.reading).toMatchObject({state:'text-extracted',version:'key'});
+ const office=await rereadLocalDocument({...base,name:'spec.docx',type:'application/octet-stream'},{read:async()=>new Blob(['binary'],{type:'application/octet-stream'})});
+ expect(office.status).toBe('attached');expect(office.reading?.state).toBe('failed');expect(office.content).toBeUndefined();
+});

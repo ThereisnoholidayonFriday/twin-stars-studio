@@ -273,7 +273,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
       for (let index = 0; index < (file.fragments || 0); index++) {
         signal?.throwIfAborted();
         const key = `${file.version}:${index}`;
-        const cached = hasNote(key);
+        let cached = hasNote(key);
         const progress = { folderId, folderName: state.name, file: file.relativePath, fragment: index + 1, fragments: file.fragments, total, completed, totalFiles: state.files.length, completedFiles, cached, reusedShared, requests: newRequests };
         await onProgress(`${cached ? '复用已完成' : stoppedError ? '待补读' : resuming ? '补读' : '读取'} ${file.relativePath} · ${index + 1}/${file.fragments}`, progress);
         let locator = `第 ${index + 1} 个片段`;
@@ -282,6 +282,10 @@ function createMaterialService(profile, folders, notify = () => {}) {
           const value = sourceCache?.value?.fragments[index];
           if (!value) throw new Error('资料片段已过期');
           const item = { ...value, ...fragmentMetadata(folderId, file, index, value) }; locator = item.locator;
+          if (item.kind === 'image' && options.lookupObservation) {
+            const bound = await options.lookupObservation(item);
+            if (bound) { if (!validNote(bound) || !bound.projectBinding) throw new Error('Invalid project-bound visual observation'); if (!cached) { completed++; const count = (cachedCounts.get(file.version) || 0) + 1; cachedCounts.set(file.version, count); if (count === file.fragments) completedFiles++; } notes[key] = bound; cached = true; }
+          }
           if (!cached) {
             if (batchFailures.has(index)) throw batchFailures.get(index);
             if (stoppedError) {
@@ -291,11 +295,12 @@ function createMaterialService(profile, folders, notify = () => {}) {
               continue;
             }
             const indices = [index], items = [item];
-            if (options.shared && options.batchSize > 1 && item.kind === 'image') {
+            if (options.shared && options.batchSize > 1 && item.kind === 'image' && (!options.lookupObservation || await options.lookupObservation.canBatch?.(item) === true)) {
               let bytes = item.image.source.length;
               for (let next = index + 1; next < file.fragments && items.length < Math.min(SOURCE_BATCH_SIZE, options.batchSize); next++) {
                 const value = sourceCache.value.fragments[next];
                 if (value.kind !== 'image' || hasNote(`${file.version}:${next}`)) break;
+                if (options.lookupObservation && await options.lookupObservation.canBatch?.({ ...value, ...fragmentMetadata(folderId, file, next, value) }) !== true) break;
                 if (bytes + value.image.source.length > 12 * 1024 * 1024) break;
                 indices.push(next); items.push({ ...value, ...fragmentMetadata(folderId, file, next, value) }); bytes += value.image.source.length;
               }
@@ -314,11 +319,11 @@ function createMaterialService(profile, folders, notify = () => {}) {
             }
             const additions = Object.fromEntries(indices.map((i, n) => [`${file.version}:${i}`, results[n]]));
             try {
-              await atomic(notePath, { ...notes, ...additions });
+              await atomic(notePath, Object.fromEntries(Object.entries({ ...notes, ...additions }).filter(([, note]) => !note?.projectBinding)));
               Object.assign(notes, additions);
               if (options.shared) for (let n = 0; n < indices.length; n++) {
                 // Only explicitly pure observations can escape project scope.
-                if (results[n]?.protocol === SOURCE_PROTOCOL) await atomic(factPath(file, indices[n]), { protocol: SOURCE_PROTOCOL, digest: hash(results[n]), note: results[n] });
+                if (results[n]?.protocol === SOURCE_PROTOCOL && !results[n]?.projectBinding) await atomic(factPath(file, indices[n]), { protocol: SOURCE_PROTOCOL, digest: hash(results[n]), note: results[n] });
               }
             }
             catch (error) { stoppedError = Object.assign(new Error('阅读结果未能保存到本机，已停止后续请求：' + error.message), { code: 'CACHE_WRITE_FAILED', category: 'storage' }); throw stoppedError; }

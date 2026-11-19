@@ -1,3 +1,4 @@
+import { portableDocumentSizeLimit } from './documentLimits';
 import { isInlineParts } from './inlineContent';
 import { resolveAutoImageSize, type ImageResolution } from './imageSizing';
 import { validProjectMemory } from "./projectMemory";
@@ -606,7 +607,7 @@ export function validateImportedProject(data: unknown): Project {
     if (
       !str(doc.name) ||
       !str(doc.type) ||
-      !finite(doc.size, 0, 100000000) ||
+      !finite(doc.size, 0, portableDocumentSizeLimit(doc.name)) ||
       !oneOf(doc.status, ["attached", "parsed", "demo"]) ||
       (doc.materialRole !== undefined && !oneOf(doc.materialRole, ['product', 'requirements', 'training', 'reference', 'custom'])) ||
       (doc.content !== undefined && !str(doc.content, 10000000)) ||

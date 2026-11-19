@@ -19,8 +19,8 @@ export type LocalDirectoryHandle = {
   queryPermission?: (options: { mode: "read" }) => Promise<PermissionState>;
   requestPermission?: (options: { mode: "read" }) => Promise<PermissionState>;
 };
-export const LOCAL_FILE_LIMIT = 50 * 1024 * 1024;
-export const localFileLimit = (name: string) => /\.(xlsx|pptx|docx)$/i.test(name) ? 256 * 1024 * 1024 : LOCAL_FILE_LIMIT;
+import { LOCAL_FILE_LIMIT, localFileLimit } from './documentLimits';
+export { LOCAL_FILE_LIMIT, localFileLimit } from './documentLimits';
 export const LOCAL_BATCH_LIMIT = 512 * 1024 * 1024;
 export const LOCAL_FILE_COUNT_LIMIT = 250;
 const key = () => `local-${crypto.randomUUID()}`;
@@ -92,7 +92,7 @@ export function isReadableText(name: string, mime = "") {
 }
 export async function saveLocalFile(
   file: File,
-  options: { relativePath?: string } = {},
+  options: { relativePath?: string; pendingUpload?: PendingLocalUpload } = {},
 ): Promise<StoredLocalFile> {
   if (file.size > localFileLimit(file.name))
     throw new Error(`${file.name} 超过单文件 ${localFileLimit(file.name) / 1024 / 1024} MB 上限`);
@@ -107,7 +107,7 @@ export async function saveLocalFile(
       ) || undefined,
     createdAt: new Date().toISOString(),
   };
-  await put("files", metadata.storageKey, { ...metadata, blob: file });
+  await put("files", metadata.storageKey, { ...metadata, blob: file, ...(options.pendingUpload ? { pendingUpload: options.pendingUpload } : {}) });
   return metadata;
 }
 export async function readLocalFile(storageKey: string): Promise<Blob | null> {
@@ -166,7 +166,22 @@ export async function importLocalDocuments(
       bytes += file.size;
       const readable =
         isReadableText(file.name, file.type) && file.size <= 2 * 1024 * 1024;
-      const content = readable ? await file.text() : undefined;
+      let content = readable ? await file.text() : undefined;
+      let reading: DocumentAsset['reading'];
+      if (typeof window !== "undefined" && window.studioDesktop?.services) {
+        try {
+          const sourceData = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file); });
+          const result = await window.studioDesktop.services.call('materials.readUpload', { name: file.name, sourceData });
+          if (!result.ok) throw new Error(result.error || '解析服务不可用');
+          content = result.data.content;
+          reading = result.data.reading;
+        } catch (error) {
+          reading = { version: stored.storageKey, state: 'failed', warnings: ['自动解析失败：' + (error as Error).message + '；原件已保留。'] };
+        }
+      } else if (!readable) {
+        reading = { version: stored.storageKey, state: 'unsupported', warnings: ['原件已保存；此格式需要桌面版自动解析，目前未读取内容。'] };
+      }
+      if (reading) warnings.push(...reading.warnings.map(message => file.name + '：' + message));
       documents.push({
         id: key(),
         name: stored.name,
@@ -175,7 +190,8 @@ export async function importLocalDocuments(
         storageKey: stored.storageKey,
         relativePath: stored.relativePath,
         content,
-        status: readable ? "parsed" : "attached",
+        status: content?.trim() ? "parsed" : "attached",
+        reading,
       });
       files.push(file);
     } catch (error) {
@@ -273,4 +289,75 @@ export async function readSavedDirectory(scopeKey: string) {
       throw new Error("文件夹尚未授权，请重新选择对应文件夹。");
   }
   return handle;
+}
+
+/** Re-read an existing saved original. Identity and bytes are never replaced. */
+export async function rereadLocalDocument(
+  document: DocumentAsset,
+  dependencies: {
+    read?: (key: string) => Promise<Blob | null>;
+    parse?: (blob: Blob, name: string) => Promise<{ content: string; reading: NonNullable<DocumentAsset['reading']> }>;
+  } = {},
+): Promise<DocumentAsset> {
+  try {
+    if (!document.storageKey) throw new Error('原件没有本机存储记录，请重新选择原文件导入');
+    const blob = await (dependencies.read || readLocalFile)(document.storageKey);
+    if (!blob) throw new Error('本机原件不存在，请重新选择原文件导入');
+    const parse = dependencies.parse || (async (source: Blob, name: string) => {
+      if (typeof window === 'undefined' || !window.studioDesktop?.services) {
+        if (isReadableText(name, source.type) && !/\.(pdf|docx?|xlsx?|pptx?|png|jpe?g|webp|gif|zip)$/i.test(name) && source.size <= 2 * 1024 * 1024) {
+          const content = await source.text();
+          return { content, reading: { version: document.storageKey!, state: content.trim() ? 'text-extracted' as const : 'needs-vision' as const, warnings: content.trim() ? [] : ['未提取到可用文字，不能视为已读内容。'] } };
+        }
+        throw new Error('此格式补读需要桌面版解析服务；原件已保留');
+      }
+      const sourceData = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(reader.error); reader.readAsDataURL(source); });
+      const result = await window.studioDesktop.services.call('materials.readUpload', { name, sourceData });
+      if (!result.ok) throw new Error(result.error || '解析服务不可用');
+      return result.data;
+    });
+    const result = await parse(blob, document.name);
+    return { ...document, content: result.reading.state === 'failed' ? document.content : result.content, reading: result.reading, status: result.reading.state === 'text-extracted' && result.content?.trim() ? 'parsed' : 'attached' };
+  } catch (error) {
+    return { ...document, status: 'attached', reading: { version: document.reading?.version || document.storageKey || 'missing-original', state: 'failed', warnings: [`补读失败：${(error as Error).message}。已有记录和原件未修改。`] } };
+  }
+}
+
+export type PendingLocalUpload = { scope: string; documentId: string; token: string; materialRole?: DocumentAsset['materialRole'] };
+export type PendingLocalFile = StoredLocalFile & { blob: Blob; pendingUpload: PendingLocalUpload };
+/** The original and its registration journal share a single IndexedDB record. */
+export async function pendingLocalFiles(scope: string): Promise<PendingLocalFile[]> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const result: PendingLocalFile[] = [];
+    const tx = db.transaction('files', 'readonly');
+    const cursor = tx.objectStore('files').openCursor();
+    cursor.onsuccess = () => {
+      const entry = cursor.result;
+      if (!entry) return;
+      if (entry.value?.pendingUpload?.scope === scope) result.push(entry.value);
+      entry.continue();
+    };
+    tx.oncomplete = () => { db.close(); resolve(result); };
+    tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error('无法读取待恢复资料')); };
+  });
+}
+/** Acknowledge only the exact journal that was durably applied; never delete bytes. */
+export async function acknowledgeLocalUpload(storageKey: string, scope: string, token: string): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    let matched = false;
+    const tx = db.transaction('files', 'readwrite'), store = tx.objectStore('files');
+    const request = store.get(storageKey);
+    request.onsuccess = () => {
+      const value = request.result;
+      if (value?.pendingUpload?.scope === scope && value.pendingUpload.token === token) {
+        matched = true;
+        delete value.pendingUpload;
+        store.put(value, storageKey);
+      }
+    };
+    tx.oncomplete = () => { db.close(); if (matched) resolve(); else reject(new Error('资料恢复记录已变化或移除，未清理其他版本')); };
+    tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error('待恢复记录确认失败，原件仍保留')); };
+  });
 }

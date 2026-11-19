@@ -1,0 +1,11 @@
+import { expect,it,vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ProjectOptionsQuestions from './ProjectOptionsQuestions';
+import CoordinatorQuestions from './CoordinatorQuestions';
+vi.mock('../runSubscription',()=>({useRunSubscription:()=>({}),runSubscriptions:{publish:vi.fn()}}));
+const answers={grade:'B',route:'model_api',sample:'single',mobile:'off',source:'off'};
+it('explicit off hides keyword requirement and discloses limitations',()=>{const html=renderToStaticMarkup(<ProjectOptionsQuestions draft={{step:3,answers:{...answers,research:'off'},notes:'',publicQuery:''}} onChange={vi.fn()} onSubmit={vi.fn()}/>);expect(html).not.toContain('aria-label="公开搜索关键词"');expect(html).toContain('不会标记为已调研');expect(html).not.toMatch(/disabled="">确认选项并继续/);});
+it('default on keeps keyword requirement',()=>{const html=renderToStaticMarkup(<ProjectOptionsQuestions draft={{step:3,answers,notes:'',publicQuery:''}} onChange={vi.fn()} onSubmit={vi.fn()}/>);expect(html).toContain('aria-label="公开搜索关键词"');expect(html).toMatch(/disabled="">确认选项并继续/);});
+it('persisted skip wins over an older saved on draft at card initialization',()=>{vi.stubGlobal('localStorage',{getItem:()=>JSON.stringify({step:3,answers:{...answers,research:'on'},notes:'',publicQuery:'old'})});try{const html=renderToStaticMarkup(<CoordinatorQuestions project={{id:'P',assets:[]} as any} models={[]} run={{id:'R',status:'waiting',waiting:{kind:'options',version:'v'},settings:{research_enabled:false}}}/>);expect(html).not.toContain('aria-label="公开搜索关键词"');expect(html).toContain('不会标记为已调研');}finally{vi.unstubAllGlobals();}});
+import WorkflowSteps from './WorkflowSteps';
+it('skipped research is not presented as researched completion in stage history',()=>{const html=renderToStaticMarkup(<WorkflowSteps run={{settings:{research_enabled:false},stages:[{key:'research',title:'研究',status:'complete'}]}} busy={false} perform={vi.fn()}/>);expect(html).toContain('已按要求跳过');expect(html).toContain('不代表已完成外部调研');expect(html).not.toContain('<span>✓</span>');});

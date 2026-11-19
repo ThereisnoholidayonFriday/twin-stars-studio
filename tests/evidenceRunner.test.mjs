@@ -81,13 +81,12 @@ it.each(['transport', 'syntax', 'semantics', 'binding'])('authors all original p
   expect(state.error).toContain(failure === 'transport' ? 'second-packet timeout' : failure === 'syntax' ? '结果格式仍不完整' : failure === 'binding' ? 'final bundle validation' : 'source reference outage');
   if (failure !== 'transport') expect(state.failure.kind).toBe('validation');
   const firstCalls = packetCalls.get(1);
-  if (failure === 'binding') expect(firstCalls).toBeGreaterThanOrEqual(2);
-  else expect(firstCalls).toBe(1); // One page response; only reference ranges are repaired.
+  expect(firstCalls).toBe(1); // One page response; only reference ranges are repaired.
   expect((await controller.snapshot(runId)).controls.requirements).toBeUndefined();
   outage = false;
   await runner.resume(runId); await runner.whenIdle(runId); state = await runner.get(runId);
   expect(state.waiting?.stage, state.error).toBe('requirements');
-  expect(packetCalls.get(1)).toBe(firstCalls + (failure === 'binding' ? 1 : 0));
+  expect(packetCalls.get(1)).toBe(firstCalls);
   expect(state.copies.find(row => row.copy_id === 'TAIL-COPY').text).toBe('ORIGINAL-TAIL-DO-NOT-LOSE');
   const audit = JSON.parse(await fs.readFile(path.join(controller.root(runId), 'inputs/source-control-coverage.json'), 'utf8'));
   expect(new Set(audit.sources.map(row => row.source_id)).size).toBe(state.evidencePackage.records);

@@ -45,6 +45,6 @@ function createBackgroundController({
   app.on("will-quit", () => {
     if (!tray.isDestroyed()) tray.destroy();
   });
-  return { show, quit, isAvailable: () => !tray.isDestroyed() };
+  return { show, quit, cancelQuit: () => { quitting = false; }, isAvailable: () => !tray.isDestroyed() };
 }
 module.exports = { createBackgroundController };

@@ -112,7 +112,11 @@ export type Requirement = {
   resolution?: string;
   language?: string;
 };
+export type VisualUnit = { id: string; kind: 'original-image' | 'page' | 'embedded-image'; locator: string; page?: number; imageHash: string; status: 'pending' | 'ready' | 'unknown'; observation?: string; digest?: string };
+export type VisualReading = { projectId: string; documentId: string; sourceVersion: string; sourceStorageKey?: string; status: 'ready' | 'partial' | 'needs-model' | 'failed' | 'unknown' | 'budget-unverified' | 'unsupported'; scope: 'original-image' | 'pdf-pages' | 'embedded-images'; digest?: string; observation?: string; modelId?: string; modelName?: string; imageCount: number; readCount: number; warnings: string[]; updatedAt: string; ownerRunId?: string; requestId?: string; observationProtocol?: string; coverageVersion?: string; coverageHash?: string; coverageComplete?: boolean; totalPages?: number; totalExtracted?: number; units?: VisualUnit[] };
 export type DocumentAsset = {
+  visualReading?: VisualReading;
+  reading?: { version: string; state: "text-extracted" | "needs-vision" | "failed" | "unsupported"; warnings: string[]; locations?: { offset: number; length?: number; label: string }[]; imageCount?: number };
   materialRole?: MaterialRole;
   folderSource?: FolderImportSource;
   storageKey?: string;
@@ -281,9 +285,10 @@ export type ProjectConversation = ProjectItemState & {
   composerDraft?: import('./inlineContent').InlinePart[];
 };
 export type ComposerSession = {
+  action?: import("./composerActions").ComposerAction;
   documentIds: string[];
   editingMessageId: string | null;
-  beforeEdit: { text: string; images: string[]; documents: string[] } | null;
+  beforeEdit: { text: string; images: string[]; documents: string[]; action?: import("./composerActions").ComposerAction } | null;
 };
 export type BrandProfile = Pick<Project, 'brand' | 'language' | 'brandRules' | 'brandGuidance' | 'brandDocuments' | 'brandFontDocuments' | 'brandLogoDocuments' | 'brandSummary' | 'brandRuleRevisions'> & {
   version?: number;

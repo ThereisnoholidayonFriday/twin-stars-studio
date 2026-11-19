@@ -89,13 +89,13 @@ function createCallLedger(profile) {
         const row = await read(path.join(directory, name));
         if (!row || row.callId + '.json' !== name || !['requesting', 'completed', 'uncertain'].includes(row.status) || typeof row.action !== 'string' || typeof row.startedAt !== 'string' || !Number.isFinite(Date.parse(row.startedAt))) throw new Error('无效调用记录');
         if (runId && row.runId !== runId) continue;
-        rows.push({ ...row, status: row.status === 'requesting' && !active.has(row.callId) ? 'uncertain' : row.status });
+        rows.push({ ...row, usage: normalizedUsage(row.usage), status: row.status === 'requesting' && !active.has(row.callId) ? 'uncertain' : row.status });
       } catch { issues.push(name); }
     }
     rows.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     const knownCosts = {};
     for (const row of rows) { const cost = normalizedCost(row.cost); if (cost) knownCosts[cost.currency] = (knownCosts[cost.currency] || 0) + cost.amount; }
-    return { total: rows.length, active: rows.filter(r => r.status === 'requesting').length, uncertain: rows.filter(r => r.status === 'uncertain').length, images: rows.filter(r => r.action === 'image').length, queries: rows.filter(r => r.action === 'query').length, tokens: rows.reduce((n, r) => n + (r.usage?.totalTokens || 0), 0), missingUsage: rows.filter(r => r.action !== 'connection' && !r.usage).length, cost: null, knownCosts, missingCost: rows.filter(row => row.action !== 'connection' && !normalizedCost(row.cost)).length, rows: rows.slice(0, 100), issues };
+    return { total: rows.length, active: rows.filter(r => r.status === 'requesting').length, uncertain: rows.filter(r => r.status === 'uncertain').length, images: rows.filter(r => r.action === 'image').length, queries: rows.filter(r => r.action === 'query').length, tokens: rows.reduce((n, r) => n + (r.usage?.totalTokens || 0), 0), missingUsage: rows.filter(r => r.action !== 'connection' && !r.usage).length, missingTotalUsage: rows.filter(r => r.action !== 'connection' && !Number.isSafeInteger(r.usage?.totalTokens)).length, cost: null, knownCosts, missingCost: rows.filter(row => row.action !== 'connection' && !normalizedCost(row.cost)).length, rows: rows.slice(0, 100), issues };
   }
   async function completeText(trace, text) {
     if (!trace?.runId || !trace.callId) return;

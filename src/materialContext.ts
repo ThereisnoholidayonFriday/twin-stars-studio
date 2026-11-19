@@ -5,12 +5,14 @@ export function localFolderPath(text: string): string | null {
 }
 export function materialContext(documents: DocumentAsset[]): string {
   const readable = documents.filter(
-    (document) => document.status === "parsed" && document.content?.trim(),
+    (document) => document.status === "parsed" && document.content?.trim() && (!document.reading || document.reading.state === "text-extracted"),
   );
   const context = readable
     .map((document) =>
       JSON.stringify({
         file: document.relativePath || document.name,
+        version: document.reading?.version || document.folderSource?.version,
+        coverageWarnings: document.reading?.warnings,
         content: document.content,
       }),
     )

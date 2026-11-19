@@ -9,7 +9,7 @@ function createAgentProcess(options) {
   let current, starting, closed = false, lastExit = null;
   const spawn = options.spawn || (() => require('electron').utilityProcess.fork(path.join(__dirname, 'agent-worker.cjs'), [], { serviceName: 'Twin Stars Agent', stdio: 'ignore' }));
   function health() {
-    return { mode: 'process', state: closed ? 'closed' : !current ? lastExit ? 'exited' : 'idle' : current.ready ? Date.now() - current.heartbeat > 15000 ? 'unresponsive' : 'running' : 'starting', pid: current?.child.pid, heartbeatAt: current?.heartbeat ? new Date(current.heartbeat).toISOString() : null, lastExit };
+    return { mode: 'process', state: closed ? 'closed' : !current ? lastExit ? 'exited' : 'idle' : current.ready ? Date.now() - current.heartbeat > 15000 ? 'unresponsive' : 'running' : 'starting', pid: current?.child.pid, heartbeatAt: current?.heartbeat ? new Date(current.heartbeat).toISOString() : null, lastExit, taskRecovery: current?.recovery || null };
   }
   async function ensure() {
     if (closed) throw new Error('Agent 正在关闭');
@@ -31,7 +31,8 @@ function createAgentProcess(options) {
       }));
       const timer = setTimeout(() => child.kill(), 30000); timer.unref?.();
       try {
-        await slot.rpc.call('initialize', [{ profile: options.profile, resourcesPath: require('./resource-path.cjs')() }]);
+        const initialized = await slot.rpc.call('initialize', [{ profile: options.profile, resourcesPath: require('./resource-path.cjs')() }]);
+        slot.recovery = initialized?.recovery || null;
         slot.ready = true; return slot;
       } catch (error) {
         slot.child.kill(); await slot.exited; throw error;
@@ -55,3 +56,4 @@ function createAgentProcess(options) {
   };
 }
 module.exports = { createAgentProcess, RUN_METHODS, SERVICES, TASK_METHODS };
+

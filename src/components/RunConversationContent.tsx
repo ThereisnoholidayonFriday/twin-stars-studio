@@ -33,11 +33,12 @@ export default function RunConversationContent({ project, models, run, busy, err
     {view.progress && <p className="project-progress-count">{view.progress}</p>}
     <RunLiveProgress run={run} receivedAt={receivedAt}/>
     {(error || !run.failure && run.error) && <p role="alert">{error || run.error}</p>}
+    {run.failure?.recovery === 'review-source-conflict' && <button className="button secondary" disabled={busy || run.workerActive || run.storage?.state === 'failed' || !!run.inFlight} onClick={() => void perform('runs.refresh', { project, models })}>预览资料变更（不重试模型）</button>}
     <RunRecovery key={`${run.id}:${run.failure?.kind}:${run.failure?.requestId}`} run={run} busy={busy} perform={perform} compact/>
     {['blocked', 'paused'].includes(run.status) && <button className="button secondary" disabled={busy || run.workerActive || run.storage?.state === 'failed' || refreshRequired && !!run.inFlight || unknownRequestBlocksResume(run)} onClick={() => void (refreshRequired ? perform('runs.refresh', { project, models }) : perform('runs.resume'))}>{refreshRequired ? '更新资料并恢复' : run.inFlight ? '查询原请求并恢复' : run.failure?.kind === 'parse' ? '补读未完成资料' : '继续执行'}</button>}
     {run.waiting?.kind === 'stage' && <WorkflowSteps run={run} busy={blocked} perform={perform} compact/>}
     <CoordinatorQuestions project={project} models={models} run={run} onRun={onRun} layout="form" disabled={blocked || run.workerActive}/>
-    {!['outline','direction'].includes(run.waiting?.kind) && <RunDeliverables run={run} busy={blocked} compact onPartial={() => void perform('runs.control', { action: 'export-partial' })} onProbe={asset => void perform('runs.control', { action: 'authorize-probe', value: { assetId: asset.assetId, version: asset.probeVersion } })}/>}
+    {!['outline','direction'].includes(run.waiting?.kind) && <RunDeliverables onReviseImage={value => perform('runs.control', { action: 'revise', value })} run={run} busy={blocked} compact onPartial={() => void perform('runs.control', { action: 'export-partial' })} onProbe={asset => void perform('runs.control', { action: 'authorize-probe', value: { assetId: asset.assetId, version: asset.probeVersion } })}/>}
     {run.waiting?.kind === 'source' && <SourceConfirmation run={run} disabled={blocked} perform={perform}/>}
     <BudgetConfirmation key={run.budgetVersion} run={run} disabled={blocked || run.workerActive} perform={perform}/>
     <RunUsage runId={run.id} analysisBudget={run.analysisBudget}/>

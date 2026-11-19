@@ -11,10 +11,12 @@ export default function WorkbenchImageControls({
   value,
   onChange,
   disabled,
+  parametersOnly = false,
 }: {
   value: WorkbenchImageSettings;
   onChange: (value: WorkbenchImageSettings) => void;
   disabled: boolean;
+  parametersOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -42,7 +44,7 @@ export default function WorkbenchImageControls({
   }, [disabled, value.enabled]);
   return (
     <div className="wb-image-controls" ref={root}>
-      <div className="wb-task-selector" role="group" aria-label="本次任务">
+      {!parametersOnly && <div className="wb-task-selector" role="group" aria-label="本次任务">
       <button type="button" className="wb-image-toggle" aria-pressed={!value.enabled} disabled={disabled} onClick={() => { onChange({ ...value, enabled: false }); setOpen(false); }}><MessageCircle size={16} /><span>对话</span></button>
       <button
         type="button"
@@ -58,7 +60,7 @@ export default function WorkbenchImageControls({
         <ImagePlus size={16} />
         <span>生成图片</span>
       </button>
-      </div>
+      </div>}
       {value.enabled && (
         <button
           ref={summary}

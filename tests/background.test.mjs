@@ -83,3 +83,7 @@ it("does not hide a window when its tray is no longer available", () => {
   window.emit("close", { preventDefault });
   expect(preventDefault).not.toHaveBeenCalled();
 });
+
+it('restores tray hiding after a quit was cancelled because saving failed',()=>{
+ const {controller,window}=setup();controller.quit();controller.cancelQuit();const preventDefault=vi.fn();window.emit('close',{preventDefault});expect(preventDefault).toHaveBeenCalled();expect(window.hide).toHaveBeenCalled();
+});

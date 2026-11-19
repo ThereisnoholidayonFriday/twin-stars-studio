@@ -3622,3 +3622,5 @@
 .wb-reference-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:18px}
 .wb-reference-thumbnail .wb-reference-remove{position:absolute;right:-3px;top:-3px;display:grid;place-items:center;width:22px;height:22px;padding:0;border:1px solid #dce2ec;border-radius:50%;background:#fff;color:#526078}
 .wb-reference-preview:hover,.wb-reference-preview:focus-visible{outline:2px solid #91b8fa;outline-offset:1px}
+
+.wb-action-navigation{display:flex;flex-wrap:wrap;gap:6px;padding:8px 0}.wb-action-navigation button{border:1px solid var(--border,#ddd);border-radius:8px;padding:6px 10px;background:transparent;color:inherit;cursor:pointer}.wb-action-navigation button[aria-pressed="true"]{background:#294d76;color:white}.wb-action-navigation button:disabled{opacity:.5;cursor:default}.wb-action-description{font-size:12px;line-height:1.5;opacity:.8;margin:0 0 8px}

@@ -1,3 +1,4 @@
+import { focusProjectRun } from '../deliveryPresentation';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ModelConfig, Project } from "../types";
 import { coordinatorAssignments } from "../projectCoordinator";
@@ -144,12 +145,7 @@ export default function ProjectCoordinator({
   useEffect(() => {
     const show = (event: Event) => {
       const detail = (event as CustomEvent).detail;
-      if (
-        (typeof detail === "string" ? detail : detail?.projectId) === project.id
-      )
-        document
-          .getElementById(`project-flow-${project.id}`)
-          ?.scrollIntoView({ block: "start", behavior: "smooth" });
+      focusProjectRun(project.id, detail);
     };
     window.addEventListener("studio:coordinator-open", show);
     return () => window.removeEventListener("studio:coordinator-open", show);
@@ -158,6 +154,7 @@ export default function ProjectCoordinator({
     <div
       className="project-conversation-results"
       id={`project-flow-${project.id}`}
+      tabIndex={-1}
     >
       {error && <p role="alert">{error}</p>}
       {project.skillRunId ? (

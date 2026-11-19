@@ -16,10 +16,11 @@ export async function prepareSkillProject(project: Project): Promise<Project> {
     } else assets.push(asset);
   }
   const prepareDocuments = async (documents: Project['documents'] = []) => Promise.all(documents.map(async original => {
-    const document = { ...original, materialRole: effectiveMaterialRole(original, project) };
-    if (!document.storageKey || folders.has(document.folderSource?.folderId || '')) return document;
+    const { visualReading: _untrustedVisualReading, ...sourceDocument } = original;
+    const document = { ...sourceDocument, materialRole: effectiveMaterialRole(original, project) };
+    if (!document.storageKey || folders.has(document.folderSource?.folderId || '')) return document.reading && document.reading.state !== 'text-extracted' ? { ...document, content: undefined } : document;
     const blob = await readLocalFile(document.storageKey);
-    if (!blob) return document;
+    if (!blob) return document.reading && document.reading.state !== 'text-extracted' ? { ...document, content: undefined } : document;
     const sourceData = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); });
     return { ...document, sourceData };
   }));
@@ -48,6 +49,9 @@ export async function extractMaxProject(project: Project, prompt: string, onChan
   return result.project;
 }
 export async function startMaxProject(project: Project, models: ModelConfig[], prompt: string, onChange: (patch: Partial<Project>) => void, onProgress?: (message: string) => void, getProject?: () => Project) {
+  onProgress?.('正在检查本地配置、资料目录与存储；不会调用模型。');
+  const readiness = await studioCall<{ existingRun?: any }>('workflow.preflight', { project, models });
+  if (readiness.existingRun) return readiness.existingRun;
   const imported = await extractMaxProject(project, prompt, onChange, onProgress, getProject);
   onProgress?.('资料已保存，正在启动项目…');
   const result = await runAgentTask('max', { project: await prepareSkillProject(imported), models, prompt }, agentScope(project));

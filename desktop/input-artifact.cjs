@@ -7,7 +7,9 @@ async function externalizeInput(root, record) {
   if (record.input === undefined) return record;
   const known = record.input && typeof record.input === 'object' ? references.get(record.input) : null;
   const sha256 = known?.root === root ? known.sha256 : hash(record.input), relative = `inputs/request-${sha256}.json`;
-  if (record.inputRef?.sha256 !== sha256) await atomic(within(root, relative), record.input);
+  // A serialized reference alone is not proof the payload exists. Legacy
+  // migration must durably write inline bytes before dropping them from state.
+  if (known?.root !== root || known.sha256 !== sha256 || record.inputRef?.sha256 !== sha256) await atomic(within(root, relative), record.input);
   if (record.input && typeof record.input === 'object') references.set(record.input, { root, sha256 });
   const { input, ...metadata } = record;
   metadata.inputRef = { path: relative, sha256 };

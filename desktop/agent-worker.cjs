@@ -11,8 +11,8 @@ const methods = { initialize: async ({ profile, resourcesPath }) => {
   const operations = Object.fromEntries(['execute', 'stop', 'controlRun', 'reconcile'].map(method => [method, (...args) => rpc.call('operations.' + method, args)]));
   const tasks = require('./agent-tasks.cjs').createAgentTasks({ profile, operations, notify: value => { void rpc.call('notify', [value]).catch(() => {}); } });
   for (const method of TASK_METHODS) runner['task' + method[0].toUpperCase() + method.slice(1)] = (...args) => tasks[method](...args);
-  await tasks.recover();
-  return { pid: process.pid };
+  const recovery = await tasks.recover();
+  return { pid: process.pid, recovery };
 } };
 require('./resource-path.cjs');
 for (const method of RUN_METHODS) methods['runner.' + method] = (...args) => {
@@ -24,3 +24,4 @@ const rpc = createAgentRpc(send, methods);
 if (port) port.on('message', event => void rpc.receive(event.data));
 else { process.on('message', message => void rpc.receive(message)); process.on('disconnect', () => process.exit(0)); }
 setInterval(() => send({ type: 'heartbeat' }), 3000).unref();
+

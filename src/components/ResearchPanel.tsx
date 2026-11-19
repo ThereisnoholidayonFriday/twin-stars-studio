@@ -1,3 +1,4 @@
+import { mergeUploadImages } from '../scopedUpload';
 import { isActiveItem } from "../lifecycle";
 import { useRef } from "react";
 import { ArrowRight, Plus, X } from "lucide-react";
@@ -109,23 +110,10 @@ export default function ResearchPanel({
         }
         onNotify={onNotify}
         onImported={async (documents, files) => {
-          const images = [];
-          for (const file of files.filter((f) => f.type.startsWith("image/"))) {
-            try {
-              images.push(await importImage(file));
-            } catch (e) {
-              onNotify((e as Error).message);
-            }
-          }
-          const p = latest.current;
-          onChange({
-            assets: [...p.assets, ...images],
-            researchDocuments: [...(p.researchDocuments ?? []), ...documents],
-            researchAssetIds: [
-              ...(p.researchAssetIds ?? []),
-              ...images.map((a) => a.id),
-            ],
-          });
+          const targetId = project.id; const images = [];
+          for (let index=0; index<files.length; index++) { const file=files[index],doc=documents[index]; if(!file.type.startsWith('image/')||!doc)continue; try{images.push({...await importImage(file),id:doc.id+':original-image'});}catch(e){onNotify((e as Error).message);}}
+          const p=latest.current; const merged=mergeUploadImages(p,targetId,p.researchDocuments||[],documents,images);
+          onChange({assets:merged.assets,researchAssetIds:[...new Set([...(p.researchAssetIds||[]),...merged.addedIds])]});
         }}
       >
         <div className="ds-reference-links">

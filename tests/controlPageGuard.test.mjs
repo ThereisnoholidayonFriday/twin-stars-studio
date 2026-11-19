@@ -75,7 +75,7 @@ it('recovers the durable counter from a checkpoint if its guard file is missing'
   expect(() => reservePage({ guard })).toThrow('持久分页');
 });
 
-it('keeps one guard per research role through real runner binder corrections and explicit resume', async () => {
+it('preserves authored roles on binder rejection and resumes without new inference', async () => {
   const profile = await directory(), controller = createMaxController(profile), id = 'guard-integration';
   const { controls } = await fixture(controller, id);
   await controller.command(id, 'bind-bundle', Object.fromEntries(['policy', 'product_master', 'requirements', 'copy_master', 'research', 'aesthetics'].map(role => [role, controls[role]])));
@@ -94,16 +94,19 @@ it('keeps one guard per research role through real runner binder corrections and
     return JSON.stringify({ [role]: controls[role] });
   } } });
   runners.push(runner);
-  for (const expected of [3, 6]) {
+  for (const expected of [1, 1]) {
     await runner.resume(id); await runner.whenIdle(id);
     expect(await runner.get(id)).toMatchObject({ status: 'blocked', failure: { kind: 'validation' } });
     const names = (await fs.readdir(path.join(controller.root(id), 'checkpoints'))).filter(name => name.startsWith('control-role-guard-'));
     expect(names).toHaveLength(2);
     for (const name of names) expect((await read(path.join(controller.root(id), 'checkpoints', name))).calls).toBe(expected);
+    const rejected=(await fs.readdir(path.join(controller.root(id),'inputs'))).filter(name=>name.startsWith('rejected-controls-'));
+    expect(rejected).toHaveLength(1);
+    expect((await read(path.join(controller.root(id),'inputs',rejected[0]))).resolution.automaticRegeneration).toBe(false);
   }
 }, 60000);
 
-it('keeps source-control correction attempts on the same evidence guard', async () => {
+it('preserves source controls on binder rejection and resumes without new inference', async () => {
   const profile = await directory(), controller = createMaxController(profile), id = 'source-guard-integration';
   const { controls } = await fixture(controller, id);
   await controller.command(id, 'bind-bundle', { policy: controls.policy });
@@ -122,7 +125,7 @@ it('keeps source-control correction attempts on the same evidence guard', async 
       _coverage: records.map(row => ({ source_id: row.id, record_ids: row.id === source.id ? ['R1'] : [], reason: 'Synthetic source coverage' })), _page: { complete: true, next: '' } });
   } } });
   runners.push(runner);
-  for (const expected of [3, 6]) {
+  for (const expected of [1, 1]) {
     await runner.resume(id); await runner.whenIdle(id);
     const run = await runner.get(id);
     expect(run, run.error).toMatchObject({ status: 'blocked', failure: { kind: 'validation' } });

@@ -29,7 +29,7 @@ export function mergeFolderExtraction(project: Project, folder: LinkedFolder, ex
   const patch: Partial<Project> = {};
   for (const key of documentKeys) {
     const list = (project[key] || []).filter(item => !sameFile(item.folderSource, folder.id, file.relativePath));
-    if (key === target) list.push({ ...(existing?.materialRole ? { materialRole: existing.materialRole } : {}), id: existing?.id || crypto.randomUUID(), name: file.relativePath.split(/[\\/]/).pop()!, relativePath: `${folder.name}/${file.relativePath}`.replace(/\\/g, '/'), size: file.size, ...stored, content: extraction.content, status: extraction.content ? 'parsed' : 'attached', folderSource: source });
+    if (key === target) list.push({ ...(existing?.materialRole ? { materialRole: existing.materialRole } : {}), id: existing?.id || crypto.randomUUID(), name: file.relativePath.split(/[\\/]/).pop()!, relativePath: `${folder.name}/${file.relativePath}`.replace(/\\/g, '/'), size: file.size, ...stored, content: extraction.content, status: extraction.content ? 'parsed' : 'attached', reading: { version: file.version, state: extraction.content?.trim() ? 'text-extracted' : 'needs-vision', imageCount: file.images || extraction.images.length, warnings: [...(file.warnings || []), ...((file.images || extraction.images.length) ? ['已提取图片资源，但尚未分析图片内容。'] : [])] }, folderSource: source });
     if (key === target || list.length !== (project[key] || []).length) patch[key] = list;
   }
   const assets = [...project.assets];

@@ -27,16 +27,18 @@ export default function UpdateSettings({
   const [installing, setInstalling] = useState(false);
   useEffect(() => {
     if (!bridge) return;
-    let active = true;
+    let active = true, received = false;
+    const stop = bridge.onState(value => { received = true; if (active) setState(value); });
     void bridge.getState().then((value) => {
-      if (active) setState(value);
+      if (active && !received) setState(value);
+    }).catch(() => {
+      if (active && !received) onNotify("暂时无法读取更新状态，请稍后重试。");
     });
-    const stop = bridge.onState(setState);
     return () => {
       active = false;
       stop();
     };
-  }, [bridge]);
+  }, [bridge, onNotify]);
   const install = async () => {
     if (!bridge || installing) return;
     setInstalling(true);
@@ -152,3 +154,4 @@ export default function UpdateSettings({
     </>
   );
 }
+

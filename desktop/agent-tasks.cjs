@@ -146,35 +146,52 @@ function createAgentTasks({ profile, operations, notify = () => {} }) {
     if (result !== undefined) return result;
     throw new Error(task.error || "任务结果尚未确认；请查看记录，不会重复提交");
   }
-  async function list(projectId, before = "", limit = 30, scope) {
+  // Coalesce only simultaneous identical polls. No persistent index/cache may
+  // hide repaired, externally changed, or migrated historical records.
+  const listing = new Map(), readQueue = [];
+  let listReads = 0;
+  async function readListTask(file) {
+    if (listReads >= 8) await new Promise(resolve => readQueue.push(resolve));
+    else listReads++;
+    try { return await readDisplayTask(file); }
+    finally { const next = readQueue.shift(); if (next) next(); else listReads--; }
+  }
+  async function scanList(projectId, before, limit, scope) {
+    const names = await fs.readdir(root).catch(e => { if (e.code === 'ENOENT') return []; throw e; });
+    const candidates = names.filter(n => /^[a-f0-9]{48}\.json$/.test(n));
+    let unreadableCount = 0, cursor = 0;
+    const rows = [];
+    async function worker() {
+      while (cursor < candidates.length) {
+        const name = candidates[cursor++];
+        let task;
+        try {
+          task = await readListTask(path.join(root, name));
+          if (task && (typeof task !== 'object' || task.id !== name.slice(0, -5))) throw new Error('Invalid task record');
+        } catch { unreadableCount++; continue; }
+        if (!task || task.projectId !== projectId || (before && task.createdAt + task.id >= before) ||
+            (scope?.sessionId && task.scope?.sessionId !== scope.sessionId)) continue;
+        rows.push(task);
+        rows.sort((a,b) => (b.createdAt + b.id).localeCompare(a.createdAt + a.id));
+        // Keep only the requested page and one hasMore sentinel, not all tasks.
+        if (rows.length > limit + 1) rows.pop();
+      }
+    }
+    await Promise.all(Array.from({length: Math.min(8, candidates.length)}, worker));
+    const tasks = rows.slice(0, limit).map(visible);
+    return {tasks, unreadableCount, hasMore: rows.length > limit,
+      cursor: tasks.at(-1) ? tasks.at(-1).createdAt + tasks.at(-1).id : before};
+  }
+  async function list(projectId, before = '', limit = 30, scope) {
     id(projectId);
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
-      throw new Error("无效分页");
-    const names = await fs.readdir(root).catch((e) => {
-      if (e.code === "ENOENT") return [];
-      throw e;
-    });
-    const rows = (
-      await Promise.all(
-        names
-          .filter((n) => /^[a-f0-9]{48}\.json$/.test(n))
-          .map((n) => readDisplayTask(path.join(root, n))),
-      )
-    )
-      .filter(
-        (t) =>
-          t && t.projectId === projectId &&
-          (!before || t.createdAt + t.id < before) &&
-          (!scope?.sessionId || t.scope.sessionId === scope.sessionId),
-      )
-      .sort((a, b) => (b.createdAt + b.id).localeCompare(a.createdAt + a.id));
-    return {
-      tasks: rows.slice(0, limit).map(visible),
-      hasMore: rows.length > limit,
-      cursor: rows.slice(0, limit).at(-1)
-        ? rows.slice(0, limit).at(-1).createdAt + rows.slice(0, limit).at(-1).id
-        : before,
-    };
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid page size');
+    const key = JSON.stringify([projectId, before, limit, scope?.sessionId || null]);
+    let pending = listing.get(key);
+    if (!pending) {
+      pending = scanList(projectId, before, limit, scope).finally(() => { if (listing.get(key) === pending) listing.delete(key); });
+      listing.set(key, pending);
+    }
+    return structuredClone(await pending);
   }
   async function control(taskId, projectId, action) {
     const task = await get(taskId, projectId);
@@ -233,34 +250,47 @@ function createAgentTasks({ profile, operations, notify = () => {} }) {
     return visible(task);
   }
   async function recover() {
+    const report = { checkedAt: new Date().toISOString(), recovered: [], issues: [] };
     const names = await fs.readdir(root).catch((e) => {
       if (e.code === "ENOENT") return [];
       throw e;
     });
     for (const name of names.filter((n) => /^[a-f0-9]{48}\.json$/.test(n))) {
-      const task = await read(path.join(root, name));
-      // One-time local migration; no execution or provider request is involved.
-      if (task.input !== undefined) await atomic(path.join(root, name), await externalizeInput(path.join(root, task.id), task));
-      if (["running", "queued", "uncertain"].includes(task.status)) {
-        const receipt = await results.load(task.id);
-        if (receipt) {
-          task.resultRef = "result.json";
-          task.runId = receipt.runId;
-          task.status = receipt.runId
-            ? "linked"
-            : receipt.awaitingInput
-              ? "waiting"
-              : receipt.ok === false
-                ? "uncertain"
-                : "complete";
-          task.error = receipt.error;
-        } else {
-          task.status = "uncertain";
-          task.error = "软件重启前结果未确认，保留请求记录，不自动重发";
+      try {
+        const task = await read(path.join(root, name));
+        if (!task || typeof task !== 'object' || task.id !== name.slice(0, -5)) throw new Error('Invalid task record');
+        // One-time local migration; no execution or provider request is involved.
+        if (task.input !== undefined) await atomic(path.join(root, name), await externalizeInput(path.join(root, task.id), task));
+        if (["running", "queued", "uncertain"].includes(task.status)) {
+          const receipt = await results.load(task.id);
+          if (receipt) {
+            task.resultRef = "result.json";
+            task.runId = receipt.runId;
+            task.status = receipt.runId
+              ? "linked"
+              : receipt.awaitingInput
+                ? "waiting"
+                : receipt.ok === false
+                  ? "uncertain"
+                  : "complete";
+            task.error = receipt.error;
+          } else {
+            task.status = "uncertain";
+            task.error = "软件重启前结果未确认，保留请求记录，不自动重发";
+          }
+          await save(task, "task.recovered");
+          report.recovered.push(task.id);
         }
-        await save(task, "task.recovered");
+      } catch (error) {
+        // Isolate a damaged task or failed migration; preserve its original file.
+        // A recovery error is never permission to execute or resend the task.
+        report.issues.push({ id: name.slice(0, -5), reasonCode: error.category === 'storage' ? 'task_recovery_storage_failed' : 'invalid_task_record' });
       }
     }
+    try { await atomic(path.join(profile, 'diagnostics', 'task-recovery.json'), report); }
+    catch { report.reportWriteFailed = true; }
+    if (report.issues.length || report.reportWriteFailed) notify({ service: 'runtime', state: 'recovery-issues', error: '部分任务记录未能恢复；原文件已保留，其他任务仍可使用。', count: report.issues.length });
+    return report;
   }
   return {
     submit,
@@ -291,3 +321,4 @@ function createAgentTasks({ profile, operations, notify = () => {} }) {
   };
 }
 module.exports = { createAgentTasks };
+

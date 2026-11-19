@@ -1,0 +1,10 @@
+import { expect,it,vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+const state=vi.hoisted(()=>({run:null as any}));
+vi.mock('../runSubscription',()=>({useRunSubscription:()=>({run:state.run}),runSubscriptions:{}}));
+import ProjectRunHeader from './ProjectRunHeader';
+import RunDeliverables from './RunDeliverables';
+const project={id:'P',documents:[]} as any;
+it('renders task and delivery navigation in both actual header layouts',()=>{state.run={id:'R',assetTasks:[{}],status:'complete'};for(const compact of [true,false]){const html=renderToStaticMarkup(<ProjectRunHeader project={project} compact={compact}/>);expect(html).toContain('当前任务');expect(html).toContain('图片与交付');expect(html).toContain('尚未登记进项目的上传原件');}});
+it('does not advertise missing or hidden targets',()=>{for(const run of [null,{id:'R',assetTasks:[]},{id:'R',assetTasks:[{}],waiting:{kind:'outline'}}]){state.run=run;expect(renderToStaticMarkup(<ProjectRunHeader project={project} compact/>)).not.toContain('图片与交付');}});
+it('stale delivery cannot be presented as current completion and retains export lock',()=>{const run={id:'R',assetTasks:[{assetId:'A',inScope:false,issues:[],history:[]}],deliveryInfo:{status:'complete',stale:true,assetIds:[]}};const html=renderToStaticMarkup(<RunDeliverables run={run} busy={false} compact onPartial={vi.fn()}/>);expect(html).toContain('交付包已过期');expect(html).not.toContain('当前范围交付完成');expect(html).toContain('不是项目完整备份');expect(html).toMatch(/disabled="">保存本次清单中的图片与交付文件/);expect(html).toContain('data-run-delivery="R"');expect(html).toContain('tabindex="-1"');});

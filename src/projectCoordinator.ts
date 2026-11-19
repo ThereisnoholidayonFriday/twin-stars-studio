@@ -16,7 +16,7 @@ export const coordinatorRoles = [
 export function coordinatorAssignments(project: Project, models: ModelConfig[]) {
   const members = projectMemberModels(project, models);
   return coordinatorRoles.map(role => {
-    const candidates = members.filter(model => !memberTaskIssue(model, role.task));
+    const candidates = members.filter(model => !memberTaskIssue(model, role.task) && (role.key !== 'imageModelId' || !memberTaskIssue(model, 'generate')));
     const selectedId = project.coordinator?.[role.key];
     const preferredId = role.key === 'imageModelId' ? project.generationModelId : project.activeChatModelId;
     const selected = selectedId ? candidates.find(model => model.id === selectedId) : candidates.find(model => model.id === preferredId) || candidates[0];

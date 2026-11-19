@@ -82,6 +82,7 @@ export default function AgentTaskTimeline({
   const [tasks, setTasks] = useState<any[]>([]),
     [more, setMore] = useState(false),
     [error, setError] = useState(""),
+    [unreadableCount, setUnreadableCount] = useState(0),
     [details, setDetails] = useState<Record<string, any>>({});
   const opened = useRef(new Set<string>());
   const cursor = useRef(""),
@@ -118,6 +119,7 @@ export default function AgentTaskTimeline({
           cursor.current = value.cursor;
           setMore(value.hasMore);
         }
+        setUnreadableCount(value.unreadableCount || 0);
         setError("");
       } catch (e) {
         if (version === generation.current) setError((e as Error).message);
@@ -135,6 +137,7 @@ export default function AgentTaskTimeline({
     setTasks([]);
     setDetails({});
     setMore(false);
+    setUnreadableCount(0);
     setError("");
     if (window.studioDesktop?.services) void refresh();
     const stop = window.studioDesktop?.services?.onEvent((e) => {
@@ -193,10 +196,11 @@ export default function AgentTaskTimeline({
       setError((e as Error).message);
     }
   }
-  if (!tasks.length && !error) return null;
+  if (!tasks.length && !error && !unreadableCount) return null;
   return (
     <section className="project-task-timeline" aria-label="项目任务记录">
       {error && <p role="alert">{error}</p>}
+      {unreadableCount > 0 && <p role="alert">工作空间有 {unreadableCount} 个任务记录暂时无法读取，原文件未更改；其他任务仍可查看。请保留资料并检查运行环境自检中的恢复报告，不要重复提交原请求。</p>}
       {more && <button onClick={() => void refresh(true)}>更早的任务</button>}
       {tasks.map((t) => (
         <article key={t.id}>
@@ -252,3 +256,4 @@ export default function AgentTaskTimeline({
     </section>
   );
 }
+

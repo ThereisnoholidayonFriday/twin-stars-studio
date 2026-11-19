@@ -1,3 +1,4 @@
+import { mergeUploadImages } from './scopedUpload';
 import { makeFlowDemoProject } from './projectFlowDemo';
 import { observeProjectLearning } from './backgroundLearning';
 import { ensureBrandLibrary } from './brandLibrary';
@@ -115,7 +116,7 @@ const MultiAngle = lazy(() => import("./components/MultiAngle"));
 import QuickDetail from "./components/QuickDetail";
 import BrandLibrary from "./components/BrandLibrary";
 import LocalFiles from "./components/LocalFiles";
-import { importLocalDocuments } from "./localLibrary";
+import { useScopedUploads, PendingUploadNotice } from './components/useScopedUploads';
 import {
   activeModeProject,
   activateProjectMode,
@@ -1851,7 +1852,7 @@ function AssetLibrary({
     const images: Asset[] = [];
     for (const file of files.filter((file) => file.type.startsWith("image/"))) {
       try {
-        images.push(await importImage(file));
+        images.push({...await importImage(file), id: documents[files.indexOf(file)].id + ':original-image'});
       } catch (error) {
         onNotify(
           error instanceof Error
@@ -1860,17 +1861,17 @@ function AssetLibrary({
         );
       }
     }
-    const assets = [...assetsRef.current, ...images];
-    const nextDocuments = [...documentsRef.current, ...documents];
+    const { assets } = mergeUploadImages(latest.current, project.id, latest.current.documents, documents, images);
+    const nextDocuments = documentsRef.current;
     assetsRef.current = assets;
     documentsRef.current = nextDocuments;
     onChange({ assets, documents: nextDocuments });
   };
+  const uploadTask = useScopedUploads({scope:'project:'+project.id+':documents', documents:project.documents, change:documents=>{documentsRef.current=documents;onChange({documents});},onParsed:(doc,file)=>acceptLocalFiles([doc],[file])});
   const upload = async (files: FileList | null) => {
     if (!files?.length) return;
     try {
-      const result = await importLocalDocuments(Array.from(files));
-      await acceptLocalFiles(result.documents, result.files);
+      const result = await uploadTask.upload(Array.from(files));
       onNotify(
         `已保存 ${result.documents.length} 份文件到本机。${result.warnings.join("；")}`,
       );

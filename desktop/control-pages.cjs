@@ -7,7 +7,7 @@ function conflict(location, left, right, key) {
     ? [...new Set([...Object.keys(left), ...Object.keys(right)])].filter(field => stable(left[field]) !== stable(right[field])) : [];
   return Object.assign(new Error(key ? '分页重复ID内容冲突：' + location + ' ' + key : '分页控制字段发生冲突：' + location), {
     category: 'validation', code: key ? 'CONTROL_RECORD_CONFLICT' : 'CONTROL_FIELD_CONFLICT', referenceRecovery: true,
-    details: { location, ...(key ? { identity: key } : {}), changedFields, decision: 'preserve-accepted-and-incoming', bodyChanged: false },
+    details: { ...require('./conflict-diagnostics.cjs').comparison(left, right), location, ...(key ? { identity: key } : {}), changedFields, decision: 'preserve-accepted-and-incoming', bodyChanged: false },
   });
 }
 function validateKeys(value) {

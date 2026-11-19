@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { deliveryPresentation } from '../deliveryPresentation';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { studioCall } from '../studioServices';
 import { saveOriginalImage } from '../imageDownloads';
 import './RunDeliverables.css';
+import RunImageRevision, { type SubmitImageRevision } from './RunImageRevision';
 
 const labels: Record<string, string> = {
   in_flight: '原请求待返回', budget_exhausted: '额度已用完', revision_pending: '待修订',
@@ -10,7 +12,7 @@ const labels: Record<string, string> = {
 };
 const deliveryLabels: Record<string, string> = { complete: '完整交付', partial: '部分交付', delivered_unreviewed: '未审核交付' };
 
-function RunGalleryImage({ run, asset, disabled }: { run: any; asset: any; disabled: boolean }) {
+function RunGalleryImage({ run, asset, disabled, onReviseImage }: { run: any; asset: any; disabled: boolean; onReviseImage?: SubmitImageRevision }) {
   const [url, setUrl] = useState(''), [error, setError] = useState(''), [saving, setSaving] = useState(false), [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true; setUrl(''); setError('');
@@ -21,6 +23,7 @@ function RunGalleryImage({ run, asset, disabled }: { run: any; asset: any; disab
   return <article><div className="run-gallery-image">{url ? <img src={url} alt={`${asset.assetId} 当前图片`}/> : <p>{error || '正在读取图片…'}</p>}</div>
     <strong>{asset.assetId}</strong><small>{asset.width} × {asset.height} · {labels[asset.status] || asset.status}</small>
     <RunImagePreview runId={run.id} asset={asset}/>
+    {onReviseImage && <RunImageRevision key={JSON.stringify([run.id, asset.assetId, asset.attemptId, asset.sha256])} run={run} asset={asset} disabled={disabled} onSubmit={onReviseImage}/>}
     <button className="button secondary" disabled={disabled || saving || !downloadReady} onClick={async () => {
       setSaving(true); setError('');
       try { const file = await studioCall('runs.download-image', { id: run.id, assetId: asset.assetId, version: run.deliveryInfo.version }); await saveOriginalImage(file.source, file.name); }
@@ -32,31 +35,49 @@ function RunGalleryImage({ run, asset, disabled }: { run: any; asset: any; disab
 
 export function RunImagePreview({ runId, asset }: { runId: string; asset: any }) {
   const [url, setUrl] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false), [zoom, setZoom] = useState(false), [size, setSize] = useState('');
-  useEffect(() => { setUrl(''); setError(''); }, [runId, asset.attemptId]);
+  // Every identity change, dismissal and unmount invalidates in-flight reads.
+  // Layout cleanup prevents a stale image from flashing under a newer label.
+  const requestVersion = useRef(0);
+  function closePreview() {
+    requestVersion.current += 1;
+    setUrl(''); setError(''); setBusy(false); setZoom(false); setSize('');
+  }
+  useLayoutEffect(() => {
+    closePreview();
+    return () => { requestVersion.current += 1; };
+  }, [runId, asset.assetId, asset.attemptId]);
   useEffect(() => {
-    if (!url) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setUrl(''); };
+    if (!url && !busy) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') closePreview(); };
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
-  }, [url]);
+  }, [url, busy]);
   return <><button className="run-preview-button" disabled={busy} onClick={async () => {
+    const version = ++requestVersion.current;
     setBusy(true); setError(''); setZoom(false); setSize('');
-    try { setUrl(await studioCall('runs.image', { id: runId, assetId: asset.assetId, attemptId: asset.attemptId })); }
-    catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
+    try {
+      const image = await studioCall('runs.image', { id: runId, assetId: asset.assetId, attemptId: asset.attemptId });
+      if (version === requestVersion.current) setUrl(image);
+    } catch (cause) {
+      if (version === requestVersion.current) setError((cause as Error).message);
+    } finally {
+      if (version === requestVersion.current) setBusy(false);
+    }
   }}>{busy ? '读取原图…' : `查看 ${asset.assetId} 原图`}</button>
     {error && <small role="alert">{error}</small>}
-    {url && <div className="run-image-backdrop" role="dialog" aria-modal="true" aria-label={`${asset.assetId} 当前原图`} onClick={() => setUrl('')}>
-      <section onClick={event => event.stopPropagation()}><header><b>{asset.assetId} · 目标 {asset.width} × {asset.height}{size && ` · 实图 ${size}`}</b><button autoFocus onClick={() => setZoom(!zoom)}>{zoom ? '适应窗口' : '100% 尺寸'}</button><button onClick={() => setUrl('')}>关闭原图</button></header><div className="run-image-scroll"><img className={zoom ? 'actual-size' : ''} src={url} alt={`${asset.assetId} 当前真实版本`} onLoad={event => setSize(`${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight}`)} /></div><small>{asset.reviewed ? '当前版本已通过独立终检；套图交付状态以交付清单为准。' : '样图自检用于方向选择；成品还需独立终检。'}</small></section>
+    {url && <div className="run-image-backdrop" role="dialog" aria-modal="true" aria-label={`${asset.assetId} 当前原图`} onClick={closePreview}>
+      <section onClick={event => event.stopPropagation()}><header><b>{asset.assetId} · 目标 {asset.width} × {asset.height}{size && ` · 实图 ${size}`}</b><button autoFocus onClick={() => setZoom(!zoom)}>{zoom ? '适应窗口' : '100% 尺寸'}</button><button onClick={closePreview}>关闭原图</button></header><div className="run-image-scroll"><img className={zoom ? 'actual-size' : ''} src={url} alt={`${asset.assetId} 当前真实版本`} onLoad={event => setSize(`${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight}`)} /></div><small>{asset.reviewed ? '当前版本已通过独立终检；套图交付状态以交付清单为准。' : '样图自检用于方向选择；成品还需独立终检。'}</small></section>
     </div>}
   </>;
 }
 
-export default function RunDeliverables({ run, busy, onPartial, onProbe, onRevise, compact = false }: { run: any; busy: boolean; onPartial: () => void; onProbe?: (asset: any) => void; onRevise?: (assetIds: string[], request: string) => Promise<boolean>; compact?: boolean }) {
+export default function RunDeliverables({ run, busy, onPartial, onProbe, onRevise, onReviseImage, compact = false }: { run: any; busy: boolean; onPartial: () => void; onReviseImage?: SubmitImageRevision; onProbe?: (asset: any) => void; onRevise?: (assetIds: string[], request: string) => Promise<boolean>; compact?: boolean }) {
   const [saving, setSaving] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
   const [selected, setSelected] = useState<string[]>([]), [revision, setRevision] = useState('');
   useEffect(() => { setMessage(''); setError(''); }, [run?.id, run?.deliveryInfo?.version]);
   if (!run?.assetTasks?.length) return null;
   const delivery = run.deliveryInfo;
+  const presentation = deliveryPresentation(delivery);
   const active = ['running', 'queued'].includes(run.status) || run.workerActive;
   async function act(action: string) {
     setSaving(true); setError(''); setMessage('');
@@ -65,9 +86,9 @@ export default function RunDeliverables({ run, busy, onPartial, onProbe, onRevis
       if (result.directory) setMessage(`已保存 ${result.assetCount} 张：${result.directory}`);
     } catch (cause) { setError((cause as Error).message); } finally { setSaving(false); }
   }
-  return <section className="run-deliverables" aria-label="逐图制作与交付">
+  return <section data-run-delivery={run.id} tabIndex={-1} className="run-deliverables" aria-label="逐图制作与交付">
     <h3>{compact ? '当前图片与交付' : '制作清单与交付'}</h3>{!compact && <p>每张图片关联需求、文案、提示词、当前版本和审核。样图、失败与返修共用额度。</p>}
-    <div className="run-delivery-gallery">{run.assetTasks.filter((asset: any) => asset.inScope && asset.attemptId).map((asset: any) => <RunGalleryImage key={asset.assetId} run={run} asset={asset} disabled={busy || active}/>)}</div>
+    <div className="run-delivery-gallery">{run.assetTasks.filter((asset: any) => asset.inScope && asset.attemptId).map((asset: any) => <RunGalleryImage key={asset.assetId} run={run} asset={asset} disabled={busy || active} onReviseImage={onReviseImage}/>)}</div>
     {onRevise && <div className="coordinator-scoped-revision"><strong>局部返修 · 已选 {selected.length} 张</strong><textarea aria-label="局部返修要求" value={revision} onChange={event => setRevision(event.target.value)} placeholder="说明需要修改的内容和必须保留的部分" maxLength={6000}/><button className="button secondary" disabled={busy || active || !selected.length || !revision.trim() || run.storage?.state === 'failed'} onClick={() => void onRevise(selected, revision.trim()).then(ok => { if (ok) { setRevision(''); setSelected([]); } })}>仅修订选中图片</button></div>}
     {compact && run.assetTasks.filter((asset:any)=>asset.inScope && asset.needsProbe && !asset.reviewed).map((asset:any)=><details key={asset.assetId}><summary>{asset.assetId} · 输出规格需要验证</summary><p>按 {asset.width} × {asset.height} 试做，为本图追加 1 次调用额度；成功后可复用为成品。</p><button className="button secondary" disabled={busy || active || !onProbe} onClick={()=>onProbe?.(asset)}>授权本图试做并追加 1 次</button></details>)}
     {!compact && <div className="skill-table-wrap"><table className="skill-table"><thead><tr><th>图片 / 尺寸</th><th>当前结果</th><th>已用 / 上限</th><th>问题与版本</th></tr></thead><tbody>
@@ -80,11 +101,11 @@ export default function RunDeliverables({ run, busy, onPartial, onProbe, onRevis
       </td></tr>)}
     </tbody></table></div>}
     <div className="run-delivery-summary">
-      <b>{delivery ? deliveryLabels[delivery.status] || '交付记录需核对' : '尚未生成交付包'}</b>
+      <b>{presentation.title}</b><p>{presentation.description}</p><p>这里导出的是本次成品交付清单，不是项目完整备份，也不保证包含未登记或待恢复的上传原件。</p>
       {delivery && <><p>{delivery.assetIds?.length || 0} 张图片 · {delivery.fileCount || 0} 个文件{delivery.contents?.length ? `，包含${delivery.contents.join('、')}。` : '。'}</p>{delivery.status === 'partial' && <p>单图已通过；本包不代表整套审核完成。</p>}{delivery.status === 'delivered_unreviewed' && <p>按明确要求跳过终检，图片质量尚未认证。</p>}
         {delivery.unfinished?.length > 0 && <details open><summary>尚未完成 {delivery.unfinished.length} 张</summary>{delivery.unfinished.map((item: any) => <p key={item.asset_id}>{item.asset_id}：{item.reason}</p>)}</details>}
-        {delivery.stale && <p role="alert">交付包需重新生成：{delivery.issues.join('；')}</p>}
-        <div className="skill-actions"><button className="button primary" disabled={busy || saving || active || delivery.stale} onClick={() => void act('runs.export')}>{saving ? '核对并保存…' : '下载全部图片及交付文件'}</button><button className="button secondary" disabled={busy || saving || active || delivery.stale} onClick={() => void act('runs.open-delivery')}>打开交付文件夹</button></div>
+        {delivery.stale && <p role="alert">交付包需重新生成：{(delivery.issues || []).join('；')}</p>}
+        <div className="skill-actions"><button className="button primary" disabled={busy || saving || active || delivery.stale} onClick={() => void act('runs.export')}>{saving ? '核对并保存…' : '保存本次清单中的图片与交付文件'}</button><button className="button secondary" disabled={busy || saving || active || delivery.stale} onClick={() => void act('runs.open-delivery')}>打开交付文件夹</button></div>
       </>}
       {run.coordinator?.reviewedAssets > 0 && run.status !== 'complete' && <button className="button secondary" disabled={busy || saving || active} onClick={onPartial}>生成当前合格图片的交付包</button>}
       {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
