@@ -28,7 +28,8 @@ if (!await stat(archive).catch(() => null) || await hashFile(archive) !== manife
 }
 if ((await stat(archive)).size !== manifest.size || await hashFile(archive) !== manifest.sha256)
   throw new Error('Runtime checksum mismatch; packaging stopped.');
-execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+// CI installs PowerShell 7; avoid Windows PowerShell loading an incompatible Archive module.
+execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
   "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath 'build-cache/studio-runtime-v1.zip' -DestinationPath 'resources' -Force"], { stdio: 'inherit', windowsHide: true });
 execFileSync(process.execPath, ['scripts/verify-skill-runtime.mjs'], { stdio: 'inherit' });
 console.log('Pinned desktop runtime restored and verified.');
