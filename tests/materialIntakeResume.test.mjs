@@ -1,3 +1,4 @@
+import './offlineOcrFixture.mjs';
 import { afterEach, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';

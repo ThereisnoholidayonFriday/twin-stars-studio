@@ -195,7 +195,7 @@ async function currentSources(project, materials, signal) {
         const bytes = Buffer.from(document.sourceData, 'base64'); file.fileSha256 = hash(bytes); file.version = file.fileSha256;
         // Only local parsing. Office XML text/embedded media is sufficient for a migration diff;
         // visual rendering/observation is separately disclosed as pending analysis.
-        const parsed = await parseMaterial(bytes, document.name, { renderOffice: false, fullText: true });
+        const parsed = await parseMaterial(bytes, document.name, { renderOffice: false, fullText: true, ocrEnabled: false });
         content = parsed.content; images = parsed.images; locations = parsed.locations; file.warnings.push(...parsed.warnings);
       } else {
         file.fileSha256 = hash(content); file.version = file.fileSha256;

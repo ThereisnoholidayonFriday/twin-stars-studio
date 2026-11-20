@@ -372,14 +372,22 @@ async function parseMaterial(bytes, name, options = {}) {
     content +=
       "\n[读取说明：已提取正文/单元格缓存值及可解码的内嵌图片；未渲染版式、图表、形状或重新计算公式。内嵌图片名称中的定位信息表示其锚点或页面；没有定位信息时不能推断其与某单元格/页面的对应关系。]";
     if (options.renderOffice && !options.lazyImages) {
-      try { const preview = await officePreview(bytes, name); images.push(...preview.images); warnings.push(...preview.warnings); }
+      try { const preview = await officePreview(bytes, name, options); images.push(...preview.images); warnings.push(...preview.warnings); }
       catch (error) { warnings.push(`版式预览未完成：${error.message}`); }
     }
   } else if (extra.test(name)) {
-    const parsed = await parseExtra(bytes, name, parseMaterial, options.depth || 0);
+    const parsed = await parseExtra(bytes, name, parseMaterial, options.depth || 0, options);
     content = parsed.content; images.push(...parsed.images); warnings.push(...parsed.warnings);
   } else throw new Error("暂不支持解析此格式。");
   if (/\.gif$/i.test(name)) warnings.push('GIF 按静态首帧预览读取，不表示动画全部帧已分析');
+  if (options.readImages) {
+    const recognize = options.recognizeImage || require('./glm-ocr.cjs').ocr;
+    for (const image of images) {
+      if (image.ocr) continue;
+      image.ocr = await recognize(image.bytes || image.source);
+      content += `\n[${image.name} · GLM OCR]\n${image.ocr.text || '未识别到文字，请结合原图查看。'}\n`;
+    }
+  }
   return {
     content,
     images,

@@ -5,6 +5,7 @@ const { atomic, read, id, hash } = require('./service-storage.cjs');
 const { createMaterialService, materialObservationKey } = require('./material-service.cjs');
 const { createSourceObserver, SOURCE_PROTOCOL, SOURCE_BATCH_SIZE } = require('./source-observer.cjs');
 function createStudioServices({ profile, folders, web, credentials, notify, dialog, window, shell, runnerFactory }) {
+  const sourceOcr = require('./source-ocr.cjs').createSourceOcr(profile);
   const registry = require('./skill-registry.cjs').createSkillRegistry(profile);
   const materials = createMaterialService(profile, folders, notify);
   const controller = require('./max-controller.cjs').createMaxController(profile);
@@ -34,6 +35,10 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
       if (kind === 'model') {
         const context = await taskRuleContext(input.project, trace.taskId);
         const payload = { ...input.payload };
+        if (input.action === 'chat') {
+          if (payload.messages?.some(message => message.role === 'user' && message.images?.length && !message.ocrRead)) await progress({ label: '正在通过 GLM OCR 读取图片文字' });
+          payload.messages = await require('./source-ocr.cjs').readImageMessages(payload.messages, sourceOcr, { signal: trace.signal });
+        }
         if (context && input.action === 'chat') payload.messages = [{ role: 'system', content: context }, ...(payload.messages || [])];
         if (context && input.action === 'image') payload.prompt = context + '\n当前用户任务（优先）：\n' + payload.prompt;
         return models.call(input.model, input.action, payload, trace.signal, progress, { runId: trace.taskId, callId: trace.taskId, role: input.action });
@@ -118,6 +123,7 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
       // Respect an explicitly assigned reading model even when the leader can see images.
       const visual = visualId ? input.models.find(m => m.id === visualId && m.capabilities.includes('vision')) : main.capabilities.includes('vision') ? main : undefined;
       const observeSource = createSourceObserver({ text: main, vision: visual,
+        recognize: source => sourceOcr(source, { signal: abort.signal }),
         ask: (model, prompt, images) => models.sourceText(model, prompt, images, abort.signal, undefined, { runId: input.id, projectId: input.project?.id }),
       });
       const progress = (label, reading) => { notify({ service: 'chat', id: input.id, label, reading }); void input.taskProgress?.({ label, reading })?.catch(() => {}); };
@@ -125,6 +131,7 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
         // These observations deliberately exclude the question and history. The
         // final answer and question-specific image/web observations remain fresh.
         const result = await materials.analyze(folder.id, materialObservationKey(main, visual), createSourceObserver({ text: main, vision: visual,
+          recognize: source => sourceOcr(source, { signal: abort.signal, check: () => materials.preflight(folder.id, input.project?.id) }),
           ask: (model, prompt, images) => models.sourceText(model, prompt, images, abort.signal, undefined, { runId: input.id, projectId: input.project?.id }),
           onPart: part => progress(`读取文字 · ${part.index}/${part.total}`),
         }), abort.signal, progress, { protocol: SOURCE_PROTOCOL, batchSize: SOURCE_BATCH_SIZE });
@@ -280,7 +287,7 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
         await atomic(settingsPath, value); return value;
       }
       case 'skills.list': return registry.list();
-      case 'ocr.status': return { configured: !!await require('./glm-ocr.cjs').credentialKey(credentials), model: 'glm-ocr' };
+      case 'ocr.status': return { configured: !!await require('./glm-ocr.cjs').credentialKey(credentials), model: 'glm-ocr', default: true };
       case 'ocr.save': {
         const { CREDENTIAL_ID, ENDPOINT } = require('./glm-ocr.cjs');
         await credentials.save({ id: CREDENTIAL_ID, baseUrl: ENDPOINT, key: input.key });
@@ -324,8 +331,8 @@ function createStudioServices({ profile, folders, web, credentials, notify, dial
         return result;
       }
       case 'materials.extract': return materials.extract(input);
-      case 'materials.readDocument': return require('./uploaded-material.cjs').readUploadedMaterial(input);
-      case 'brands.readDocument': return require('./brand-documents.cjs').readBrandDocument(input);
+      case 'materials.readDocument': return require('./uploaded-material.cjs').readUploadedMaterial(input, undefined, sourceOcr);
+      case 'brands.readDocument': return require('./brand-documents.cjs').readBrandDocument(input, undefined, sourceOcr);
       case 'chat': return chat(input);
       case 'chat.cancel': chats.get(input.id)?.abort(); return true;
       case 'runs.start': return runner.start({ ...input, settings: { ...await settings(), ...input.settings } });

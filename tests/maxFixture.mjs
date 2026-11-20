@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
+import './offlineOcrFixture.mjs';
 import { fingerprint } from '../desktop/skill-runner.cjs';
 export const user = { type: 'user_message', reference: 'test-ui:click', quote: 'Synthetic test only: approve this exact scope' };
 export const stamp = value => ({ schema_version: '6.0', project_id: 'test-project', ...value });

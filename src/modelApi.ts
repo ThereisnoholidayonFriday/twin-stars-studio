@@ -84,6 +84,7 @@ export type ChatInput = {
   role: "system" | "user" | "assistant";
   content: string;
   images?: string[];
+  ocrRead?: boolean;
 };
 // Renderer cache is restored from the desktop's encrypted vault, never project exports.
 const keys = new Map<string, { baseUrl: string; key: string }>();

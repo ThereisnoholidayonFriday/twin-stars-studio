@@ -20,6 +20,7 @@ const model = { id: 'm', modelId: 'test', baseUrl: 'https://example.invalid', pr
 const options = { protocol: SOURCE_PROTOCOL, batchSize: 3 };
 const key = materialObservationKey(model, model);
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const recognize = async () => ({ text: '离线 OCR 识别结果', engine: 'glm-ocr' });
 async function root() { const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'workflow-opt-')); roots.push(dir); return dir; }
 afterEach(async () => {
   for (const close of closers.splice(0)) await close();
@@ -35,7 +36,7 @@ async function sources() {
 
 it('shares verified parsing and pure facts across authorized project folders, with current source bindings and changed-content invalidation', async () => {
   const h = await sources(); let calls = 0;
-  const observe = createSourceObserver({ text: model, vision: model, ask: async () => { calls++; return '准确文案 KEEP-COPY；宽度 1600 毫米。'; } });
+  const observe = createSourceObserver({ recognize, text: model, vision: model, ask: async () => { calls++; return '准确文案 KEEP-COPY；宽度 1600 毫米。'; } });
   const a = await h.service.analyze(h.first.id, key, observe, undefined, undefined, options);
   const b = await h.service.analyze(h.second.id, key, observe, undefined, undefined, options);
   expect(calls).toBe(1); expect(b.notes[0].folderId).toBe(h.second.id); expect(a.notes[0].folderId).toBe(h.first.id);
@@ -51,7 +52,7 @@ it('shares verified parsing and pure facts across authorized project folders, wi
 it('never promotes legacy project notes into shared pure facts', async () => {
   const h = await sources(); let calls = 0;
   await h.service.analyze(h.first.id, key, async () => '只属于项目一的规则解释');
-  const observe = createSourceObserver({ text: model, ask: async () => { calls++; return '纯资料事实'; } });
+  const observe = createSourceObserver({ recognize, text: model, ask: async () => { calls++; return '纯资料事实'; } });
   await h.service.analyze(h.first.id, key, observe, undefined, undefined, options);
   const next = await h.service.analyze(h.second.id, key, observe, undefined, undefined, options);
   expect(calls).toBe(1); expect(next.notes[0].note.observation).toBe('纯资料事实');
@@ -59,7 +60,7 @@ it('never promotes legacy project notes into shared pure facts', async () => {
 
 it('coalesces simultaneous cross-project reading instead of making duplicate paid requests', async () => {
   const h = await sources(); let calls = 0;
-  const observe = createSourceObserver({ text: model, ask: async () => { calls++; await new Promise(r => setTimeout(r, 20)); return '事实'; } });
+  const observe = createSourceObserver({ recognize, text: model, ask: async () => { calls++; await new Promise(r => setTimeout(r, 20)); return '事实'; } });
   const results = await Promise.all([h.first, h.second].map(f => h.service.analyze(f.id, key, observe, undefined, undefined, options)));
   expect(calls).toBe(1); expect(results.every(r => r.complete)).toBe(true);
 });
@@ -73,7 +74,7 @@ it('covers all 68 fragments with 27 calls for 8662 text characters plus 67 image
   await atomic(path.join(h.profile, 'material-tasks', h.first.id, file.version + '.json'), cache);
   await atomic(path.join(h.profile, 'material-tasks', h.first.id, 'manifest.json'), state);
   const calls = [];
-  const observe = createSourceObserver({ text: model, vision: model, ask: async (_model, prompt, images) => {
+  const observe = createSourceObserver({ recognize, text: model, vision: model, ask: async (_model, prompt, images) => {
     calls.push(images.length);
     if (images.length < 2) return '已读事实';
     return JSON.stringify({ observations: images.map((_, i) => ({ id: `IMAGE-${i + 1}`, observation: '逐图事实 ' + i })) });
@@ -86,7 +87,7 @@ it('covers all 68 fragments with 27 calls for 8662 text characters plus 67 image
 
 it('rejects missing or duplicate image identities without retrying a billed batch', async () => {
   let calls = 0;
-  const observe = createSourceObserver({ text: model, vision: model, ask: async () => { calls++; return JSON.stringify({ observations: [{ id: 'IMAGE-1', observation: 'one' }, { id: 'IMAGE-1', observation: 'duplicate' }] }); } });
+  const observe = createSourceObserver({ recognize, text: model, vision: model, ask: async () => { calls++; return JSON.stringify({ observations: [{ id: 'IMAGE-1', observation: 'one' }, { id: 'IMAGE-1', observation: 'duplicate' }] }); } });
   await expect(observe([1, 2].map(i => ({ kind: 'image', locator: String(i), image: { source: png } })))).rejects.toMatchObject({ code: 'SOURCE_BATCH_INCOMPLETE' });
   expect(calls).toBe(1);
 });
@@ -94,7 +95,7 @@ it('rejects missing or duplicate image identities without retrying a billed batc
 it('does not cache an invalid batch as complete and permits a later explicit reread', async () => {
   const profile = await root(); let calls = 0;
   const sourceText = createSourceText(profile, { text: async () => { calls++; return calls === 1 ? '{"observations":[]}' : JSON.stringify({ observations: [1, 2].map(i => ({ id: 'IMAGE-' + i, observation: 'fact-' + i })) }); } });
-  const observe = createSourceObserver({ vision: model, ask: (model, prompt, images) => sourceText(model, prompt, images, undefined, undefined, { runId: 'r' }) });
+  const observe = createSourceObserver({ recognize, vision: model, ask: (model, prompt, images) => sourceText(model, prompt, images, undefined, undefined, { runId: 'r' }) });
   const batch = [1, 2].map(i => ({ kind: 'image', locator: String(i), image: { source: png } }));
   await expect(observe(batch)).rejects.toMatchObject({ code: 'SOURCE_BATCH_INCOMPLETE' }); expect(calls).toBe(1);
   expect(await observe(batch)).toHaveLength(2); expect(calls).toBe(2);

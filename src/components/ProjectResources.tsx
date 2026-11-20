@@ -111,6 +111,7 @@ function ResourceThumbnail({
             path: source.path,
             imageIndex: index,
             thumbnail: true,
+            ocr: false,
           },
           project.id,
         )
@@ -909,8 +910,8 @@ export function ResourceLibrary({
         )}
         <p className="resource-footnote">
           目前支持
-          PDF、TXT、Markdown、CSV、JSON、YAML、Word（DOCX）、Excel（XLSX）、PPT（PPTX）及图片。扫描页打开后自动进行中英文
-          OCR；图片文字可按需识别。识别时会将对应图片或页面发送至智谱 GLM OCR，识别后的内容可搜索。
+          PDF、TXT、Markdown、CSV、JSON、YAML、Word（DOCX）、Excel（XLSX）、PPT（PPTX）及图片。读取 PDF 页面或查看图片时默认通过
+          GLM OCR 识别文字；正文和单元格保留原始内容。识别时会将对应图片或页面发送至智谱，识别后的内容可搜索。
         </p>
       </section>
       {preview && (

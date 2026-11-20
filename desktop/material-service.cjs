@@ -159,7 +159,7 @@ function createMaterialService(profile, folders, notify = () => {}) {
           const shared = await readDerivedCache(parsedPath(file));
           const envelope = shared.value;
           const reusable = envelope?.version === parserVersion(file.relativePath) && envelope.sha256 === file.sha256 && envelope.digest === hash(envelope.cache) && !cacheIssue(envelope.cache, { sha256: file.sha256 });
-          const parsed = reusable ? null : await parseMaterial(bytes, file.relativePath, { renderOffice: true, fullText: true });
+          const parsed = reusable ? null : await parseMaterial(bytes, file.relativePath, { renderOffice: true, fullText: true, ocrEnabled: false });
           const cached = reusable ? envelope.cache : buildMaterialCache(parsed, file);
           const characters = cached.fragments.reduce((sum, item) => sum + (item.text?.length || 0), 0), images = cached.fragments.filter(item => item.kind === 'image').length;
           // If a repair would renumber old parent fragments, do not attach old

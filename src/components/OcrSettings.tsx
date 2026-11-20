@@ -22,9 +22,9 @@ export default function OcrSettings() {
     finally { setBusy(false); }
   }
   return <details className="settings-ocr" aria-label="GLM OCR 文字识别">
-    <summary>文字识别 · GLM OCR · {configured ? '已配置' : '待配置'}</summary>
+    <summary>默认资料识别 · GLM OCR · {configured ? '已配置' : '待配置'}</summary>
     <h2>文字识别 · GLM OCR</h2>
-    <p>{configured ? '密钥已配置' : '待配置密钥'} · 用于扫描文档、图片文字识别及成图文案检查。</p>
+    <p>{configured ? '密钥已配置' : '待配置密钥'} · 读取资料、PDF 页面和图片时默认使用 GLM OCR，也用于成图文案检查。原图保留供视觉模型核对结构和材质。</p>
     <p>识别时将图片或页面发送至智谱，需要联网，费用由智谱账户承担。密钥加密保存在本机，不随项目导出。</p>
     <label className="api-model-search">GLM OCR API Key
       <input type="password" autoComplete="off" value={key} disabled={!desktop || busy}

@@ -125,6 +125,7 @@ function createFolderReader(profile) {
         : await parseMaterial(bytes, path.basename(target), {
             fullText: true,
             lazyImages: true,
+            ocrEnabled: false,
           });
       await check();
       const weight =
@@ -630,7 +631,7 @@ function createFolderReader(profile) {
             input.page ??
             (input.tool === "open_image" ? (input.imageIndex ?? 0) + 1 : 1),
           preview: input.tool === "open_image",
-          forceOcr: input.ocr === true,
+          forceOcr: input.ocr !== false,
           check,
         });
         if (result.ocr) await indexOcr(id, relative, version, result, check);
@@ -657,11 +658,11 @@ function createFolderReader(profile) {
         };
       }
       const data = await parsed(id, relative, scope);
-      if (input.tool === "read_file" && input.ocr === true) {
+      if (input.tool === "read_file" && (input.ocr === true || (input.ocr !== false && (input.imageIndex !== undefined || /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(relative))))) {
         const i = input.imageIndex ?? 0;
         if (!Number.isInteger(i) || !data.images[i])
           throw new Error("此文件没有对应图片，请先读取图片清单。");
-        const result = await documents.image(data.images[i].bytes, {
+        const result = await documents.image(data.images[i].bytes || data.images[i].source, {
           id,
           key: relative + ":" + version + ":image:" + i,
           check,
@@ -681,6 +682,9 @@ function createFolderReader(profile) {
           location,
           imageIndex: i,
           offset,
+          imageCount: data.images.length,
+          images: data.images.slice(0, 40).map((image, index) => ({ index, name: image.name, location: image.location, width: image.width, height: image.height })),
+          totalCharacters: result.text.length,
           text: result.text.slice(offset, offset + 12000),
           nextOffset:
             offset + 12000 < result.text.length ? offset + 12000 : null,
@@ -738,12 +742,19 @@ function createFolderReader(profile) {
       if (!Number.isInteger(i) || i < 0 || i >= data.images.length)
         throw new Error("图片索引不存在，请先 read_file 查看图片清单。");
       const image = await imagePreview(
-        data.images[i].bytes,
+        data.images[i].bytes || Buffer.from(data.images[i].source.split(',')[1], 'base64'),
         data.images[i].name,
         input.thumbnail === true ? 320 : 2048,
       );
+      const recognized = input.ocr === false ? {} : await documents.image(data.images[i].bytes || data.images[i].source, {
+        id, key: relative + ":" + version + ":image:" + i, check,
+      });
+      if (recognized.ocr) await indexOcr(id, relative, version, {
+        ...recognized, location: `图片 ${i + 1}${data.images[i].location ? ' · ' + data.images[i].location : ''} · OCR`, imageIndex: i,
+      }, check);
       await check();
       return {
+        ...recognized,
         path: relative,
         version: data.version,
         imageIndex: i,

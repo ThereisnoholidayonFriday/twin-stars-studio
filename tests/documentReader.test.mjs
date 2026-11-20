@@ -204,6 +204,10 @@ it("lists embedded images lazily with stable indices and only decodes a requeste
     "p",
   );
   expect(thumb.width).toBe(320);
+  expect(thumb).toMatchObject({ ocr: true, engine: 'glm-ocr', text: '产品包装尺寸 42 cm' });
+  const text = await reader.tool(id, { tool: 'read_file', path: 'images.docx', imageIndex: 104 }, 'p');
+  expect(text.cached).toBe(true);
+  expect(request).toHaveBeenCalledTimes(1);
 });
 it("reports damaged PDF instead of marking it read", async () => {
   const { reader, dir, id } = await setup();
@@ -239,13 +243,13 @@ it("does not return or keep an OCR result after its directory is revoked mid-rea
   ).rejects.toThrow();
 }, 30000);
 
-it("reuses explicit OCR on mixed/text pages and invalidates it when the source changes", async () => {
+it("defaults mixed/text pages to GLM OCR and invalidates it when the source changes", async () => {
   const { reader, dir, id } = await setup(),
     file = path.join(dir, "mixed.pdf");
   await fs.writeFile(file, pdfFixture());
   const first = await reader.tool(
     id,
-    { tool: "read_file", path: "mixed.pdf", page: 1, ocr: true },
+    { tool: "read_file", path: "mixed.pdf", page: 1 },
     "p",
   );
   expect(first.ocr).toBe(true);
@@ -267,6 +271,7 @@ it("reuses explicit OCR on mixed/text pages and invalidates it when the source c
     { tool: "read_file", path: "mixed.pdf", page: 1 },
     "p",
   );
-  expect(changed.ocr).toBeUndefined();
-  expect(changed.text).toContain("specification");
+  expect(changed.ocr).toBe(true);
+  expect(changed.nativeText).toContain("specification");
+  expect(request).toHaveBeenCalledTimes(2);
 }, 30000);

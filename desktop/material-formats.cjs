@@ -22,7 +22,7 @@ function archive(bytes) {
   } });
 }
 const { ocr } = require('./glm-ocr.cjs');
-async function pdf(bytes, name, { ocrEnabled = true } = {}) {
+async function pdf(bytes, name, { ocrEnabled = true, recognizeImage = ocr } = {}) {
   const canvas = require('@napi-rs/canvas');
   global.DOMMatrix ||= canvas.DOMMatrix;
   global.ImageData ||= canvas.ImageData;
@@ -40,14 +40,14 @@ async function pdf(bytes, name, { ocrEnabled = true } = {}) {
       const target = canvas.createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
       await page.render({ canvasContext: target.getContext('2d'), viewport, canvas: target }).promise;
       const png = target.toBuffer('image/png');
-      let recognized = '';
-      if (ocrEnabled && text.trim().length < 30) {
-        try { const result = await ocr(png); recognized = result.text; if (typeof result.confidence === 'number' && result.confidence < 60) warnings.push(`第 ${pageNumber} 页 OCR 置信度较低`); }
+      let recognized = '', reading;
+      if (ocrEnabled) {
+        try { reading = await recognizeImage(png); recognized = reading.text; }
         catch (error) { warnings.push(`第 ${pageNumber} 页 OCR 未完成：${error.message}`); }
       }
       const locator = `${name} 第 ${pageNumber} 页`;
       content.push(`[${locator}]\n${text}\n${recognized ? '[OCR]\n' + recognized : ''}`);
-      images.push({ name: locator, source: `data:image/png;base64,${png.toString('base64')}`, width: target.width, height: target.height });
+      images.push({ name: locator, source: `data:image/png;base64,${png.toString('base64')}`, width: target.width, height: target.height, ...(reading ? { ocr: reading } : {}) });
       units.push({ locator, kind: 'page', text: text || recognized, imageIndex: images.length - 1 });
       page.cleanup();
     }
@@ -71,12 +71,12 @@ async function officePreview(bytes, name, options) {
     return result;
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
-async function parseExtra(bytes, name, parse, depth = 0) {
+async function parseExtra(bytes, name, parse, depth = 0, options = {}) {
   if (/\.(pdf|ai)$/i.test(name)) {
     if (!bytes.subarray(0, 1024).includes(Buffer.from('%PDF-'))) throw new Error('没有可读取的 PDF 兼容内容，请导出 PDF 预览');
-    return pdf(bytes, name);
+    return pdf(bytes, name, options);
   }
-  if (/\.(doc|xls|ppt|rtf|odt|ods|odp)$/i.test(name)) return officePreview(bytes, name);
+  if (/\.(doc|xls|ppt|rtf|odt|ods|odp)$/i.test(name)) return officePreview(bytes, name, options);
   if (/\.svg$/i.test(name)) {
     const source = bytes.toString('utf8');
     if (/<!DOCTYPE|<!ENTITY|<script|<foreignObject|(?:href|url)\s*[=(]\s*["']?\s*(?:https?:|file:|\/\/)/i.test(source)) throw new Error('SVG 含外部资源或可执行内容，未渲染');
@@ -106,7 +106,7 @@ async function parseExtra(bytes, name, parse, depth = 0) {
     for (const [entry, data] of Object.entries(entries)) {
       if (/\.xmind$/i.test(name) && !/\.(png|jpe?g|webp|gif)$/i.test(entry)) continue;
       try {
-        const result = await parse(Buffer.from(data), entry, { depth: depth + 1 });
+        const result = await parse(Buffer.from(data), entry, { ...options, readImages: false, depth: depth + 1 });
         contents.push(`[${name}!/${entry}]\n${result.content}`);
         images.push(...result.images.map(image => ({ ...image, name: `${name}!/${entry} / ${image.name}` })));
         warnings.push(...result.warnings.map(w => `${entry}：${w}`));

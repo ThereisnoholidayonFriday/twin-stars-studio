@@ -58,6 +58,9 @@ it("returns PDF pages and warnings from the native reader without inventing cont
   expect(parse).toHaveBeenCalledWith(Buffer.from("%PDF-fixture"), "Brand.pdf", {
     renderOffice: true,
     fullText: true,
+    ocrEnabled: false,
+    readImages: true,
+    recognizeImage: undefined,
   });
   expect(result.content).toContain("留白 12px");
   expect(result.images).toEqual([

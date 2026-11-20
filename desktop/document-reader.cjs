@@ -130,7 +130,7 @@ function createDocumentReader(profile) {
             const page = await doc.getPage(number);
             let text = await pageText(page),
               recognized = await cached(id, key + ":page:" + number);
-            if (recognized) text = recognized.text;
+            if (recognized) text = text && text !== recognized.text ? text + '\n[GLM OCR]\n' + recognized.text : recognized.text;
             if (!text.trim()) scanned++;
             const label = `PDF 第 ${number} 页${recognized ? " · OCR" : ""}`;
             const offset = content.length;
@@ -169,7 +169,7 @@ function createDocumentReader(profile) {
         key,
         page: pageNumber = 1,
         preview = false,
-        forceOcr = false,
+        forceOcr = true,
         check,
       },
     ) {
@@ -186,25 +186,22 @@ function createDocumentReader(profile) {
           let text = await pageText(page);
           const previous = await cached(id, key + ":page:" + pageNumber);
           let result = previous ? { ...previous, cached: true } : { text };
-          if (preview || forceOcr || !text.trim()) {
+          if (preview || (forceOcr && !previous)) {
             const rendered = await renderPage(doc, page);
+            if (forceOcr && !previous)
+              result = await ocr(id, key + ":page:" + pageNumber, rendered.bytes, check);
             if (preview)
               result = {
+                ...result,
                 image: `data:image/png;base64,${rendered.bytes.toString("base64")}`,
                 width: rendered.width,
                 height: rendered.height,
               };
-            else
-              result = await ocr(
-                id,
-                key + ":page:" + pageNumber,
-                rendered.bytes,
-                check,
-              );
           }
           await check();
           return {
             ...result,
+            nativeText: text,
             page: pageNumber,
             pageCount: doc.numPages,
             location: `PDF 第 ${pageNumber} 页${result.ocr ? " · OCR" : ""}`,

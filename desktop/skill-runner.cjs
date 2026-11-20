@@ -59,6 +59,7 @@ const dataImage = async bytes => `data:image/${(await sharp(bytes).metadata()).f
 const source = (kind, value) => ({ type: 'user_message', reference: `studio-ui:${kind}:${crypto.randomUUID()}`, quote: typeof value === 'string' ? value : JSON.stringify(value) });
 
 function createSkillRunner({ profile, controller, materials, models, web, registry, lovart, memory, learning, notify = () => {}, maxConcurrentRuns = 2 }) {
+  const sourceOcr = require('./source-ocr.cjs').createSourceOcr(profile);
   let closing = false;
   const running = new Map(), flags = new Map(), starting = new Map(), confirming = new Set(), savingRuns = new Map();
   const downloadControllers = new Map();
@@ -249,6 +250,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
       const analysis = job.models.find(m => m.id === job.settings.analysisModelId);
       const vision = job.models.find(m => m.id === job.settings.visionModelId) || job.models.find(m => m.id === job.settings.analysisModelId && supportsModelTask(m, 'vision'));
       const readout = await materials.analyze(folder.id, materialObservationKey(analysis, vision), createSourceObserver({ text: analysis, vision,
+        recognize: source => sourceOcr(source, { check: async () => { check(job); await materials.preflight?.(folder.id, job.projectId); } }),
         ask: async (model, prompt, images) => {
           check(job);
           if (intakeServiceError) throw Object.assign(new Error(intakeServiceError.message), intakeServiceError);
@@ -302,7 +304,14 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
       const checkpoint = await read(textCachePath(job, modelFor(job, images.length > 0), prompt, images, ''), {});
       if (checkpoint.complete) return checkpoint.text;
       if (intakeServiceError) throw new Error('等待恢复分析服务：' + intakeServiceError.message);
-      try { return await ask(job, prompt, images); }
+      try {
+        if (images.length) {
+          const readings = [];
+          for (const image of images) readings.push(await sourceOcr(image, { check: () => check(job) }));
+          prompt += require('./source-ocr.cjs').ocrContext(readings);
+        }
+        return await ask(job, prompt, images);
+      }
       catch (error) { check(job); intakeServiceError ||= { message: error.message, category: error.category, code: error.code, requestId: error.requestId, httpStatus: error.httpStatus }; throw error; }
     }
     for (const document of [...(job.input.documents || []), ...(job.input.brandDocuments || []), ...brandResources, ...(job.input.researchDocuments || [])].filter(item => !item.deletedAt && !item.archivedAt)) {
@@ -319,7 +328,7 @@ function createSkillRunner({ profile, controller, materials, models, web, regist
         const parsedPath = path.join(controller.root(job.id), 'checkpoints', 'document-' + hash([original.sha256, document.name, ...(/\.(xlsx|docx|pptx)$/i.test(document.name) ? [require('./local-materials.cjs').OFFICE_TEXT_VERSION] : [])]) + '.json');
         let parsed = await read(parsedPath);
         if (!parsed) {
-          try { parsed = await require('./local-materials.cjs').parseMaterial(bytes, document.name, { renderOffice: true, fullText: true }); }
+          try { parsed = await require('./local-materials.cjs').parseMaterial(bytes, document.name, { renderOffice: true, fullText: true, ocrEnabled: false }); }
           catch (error) {
             if (!brandResourceIds.has(document.id)) throw error;
             // Native font/logo packages remain available as originals even

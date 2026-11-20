@@ -217,17 +217,30 @@ if (process.argv.includes("--studio-smoke")) {
         });
         documentReadBridgeAvailable =
           pdf.ok &&
-          pdf.text.includes("specification") &&
+          pdf.ocr &&
+          pdf.engine === "glm-ocr" &&
+          pdf.text.includes("42") &&
+          pdf.nativeText.includes("specification") &&
           scan.ok &&
           scan.ocr &&
+          scan.engine === "glm-ocr" &&
           scan.text.includes("42") &&
           rendered.ok &&
+          rendered.ocr &&
+          rendered.engine === "glm-ocr" &&
+          rendered.cached &&
+          rendered.text === scan.text &&
           rendered.image.startsWith("data:image/png;");
         if (!documentReadBridgeAvailable)
           materialUiError = JSON.stringify({
             pdf: pdf.error,
             scan: scan.error,
             rendered: rendered.error,
+            engines: [pdf.engine, scan.engine, rendered.engine],
+            nativeTextPreserved: pdf.nativeText?.includes("specification"),
+            ocrTextPresent: pdf.text?.includes("42") && scan.text?.includes("42"),
+            previewCached: rendered.cached,
+            previewMatches: rendered.text === scan.text,
           });
         await ipcRenderer.invoke("studio:folder:manage", {
           folderId: choice.folder.id,

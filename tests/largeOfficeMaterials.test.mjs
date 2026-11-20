@@ -1,4 +1,5 @@
 import { it, expect } from 'vitest';
+import './offlineOcrFixture.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
