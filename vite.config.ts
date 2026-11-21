@@ -1,9 +1,8 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import hermesBridge from "./server/hermesBridge.mjs";
-import modelBridge from "./server/modelBridge.mjs";
+import workflowDev from './server/workflowDev.mjs';
 export default defineConfig({
-  plugins: [react(), hermesBridge(), modelBridge()],
+  plugins: [react(), workflowDev()],
   optimizeDeps: { entries: ['index.html'] },
   server: {
     port: 5173,

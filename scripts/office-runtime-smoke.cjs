@@ -1,0 +1,11 @@
+const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url'),{execFileSync}=require('node:child_process');
+const root=path.resolve(process.argv[2]||'release/win-unpacked');
+const output=path.resolve('build-cache/office-runtime-smoke',String(Date.now()));
+fs.mkdirSync(output,{recursive:true});
+const source=path.join(output,'fixture.html');
+fs.writeFileSync(source,'<!doctype html><html><meta charset="utf-8"><body><h1>Office runtime sandbox</h1><p>Document reading fixture 12345</p></body></html>');
+execFileSync(path.join(root,'resources/studio-resources/runtime/libreoffice/program/soffice.com'),['-env:UserInstallation='+pathToFileURL(path.join(output,'profile')).href,'--headless','--convert-to','pdf','--outdir',output,source],{timeout:120000,windowsHide:true,stdio:'pipe'});
+const pdf=fs.readFileSync(path.join(output,'fixture.pdf'));
+if(pdf.length<1000||!pdf.subarray(0,5).equals(Buffer.from('%PDF-')))throw Error('Packaged Office conversion failed');
+fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({ok:true,bytes:pdf.length,root,output}));
+console.log(JSON.stringify({ok:true,bytes:pdf.length,output}));

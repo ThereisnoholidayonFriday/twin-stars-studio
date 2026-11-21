@@ -1,5 +1,0 @@
-export type LearningRule = { type: string; title: string; instruction: string; assetIds: string[]; operation: string; width?: number; height?: number; value?: string };
-export type LearningRecord = { id: string; projectId: string; state: string; scope: string; feedback: string; rule: LearningRule; sourceValid: boolean; source: { kind: string; skill?: string; version?: string; document?: string; section?: string; quote?: string; sha256?: string; enforcement?: string } };
-export const ruleLabels: Record<string, string> = { approved_size: '按当前批准尺寸', exact_size: '固定像素尺寸', reference_required: '必须携带产品参考图', prompt_contains: '提示词必须包含', prompt_forbidden: '提示词不得包含', evidence_required: '原始依据必须包含', visual_check: '实际成图检查', guidance: '策划与执行提示' };
-export const ruleStateLabels: Record<string, string> = { candidate: '待确认', active: '已启用', revoked: '已撤回', rejected: '未采用' };
-export const emptyRule = (): LearningRule => ({ type: 'visual_check', title: '', instruction: '', operation: 'all', assetIds: [] });

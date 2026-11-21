@@ -1,6 +1,0 @@
-interface:
-  display_name: "Brand Art Direction"
-  short_description: "研究品牌标杆与反例，校准审美并独立探索三套可执行的差异化方向"
-  default_prompt: "Use $brand-art-direction to calibrate project aesthetics and independently develop three distinct art directions with positive and negative references."
-policy:
-  allow_implicit_invocation: true

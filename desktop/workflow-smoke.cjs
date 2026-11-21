@@ -1,0 +1,362 @@
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { settings, fixture } = require("./workflow-fixture.cjs");
+async function run({ window, service, output, app, errors }) {
+  const stages = [];
+  let timer = setTimeout(() => {
+    errors.push("Desktop smoke timeout");
+    app.exit(1);
+  }, 90000);
+  const js = (code) => window.webContents.executeJavaScript(code, true);
+  const wait = async (fn, label) => {
+    const until = Date.now() + 20000;
+    while (Date.now() < until) {
+      if (await fn()) {
+        stages.push(label);
+        console.log("workflow-smoke: " + label);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("等待失败：" + label);
+  };
+  const click = async (text) => {
+    await wait(
+      () =>
+        js(
+          `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});return !!b&&!b.disabled;})()`,
+        ),
+      "按钮就绪：" + text,
+    );
+    const found = await js(
+      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!b||b.disabled)return false;b.click();return true;})()`,
+    );
+    if (!found) throw new Error("按钮不可操作：" + text);
+  };
+  const input = async (selector, value) =>
+    js(
+      `(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw Error('输入框未找到');Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+    );
+  const send = async () => {
+    await wait(
+      () =>
+        js(
+          "!!document.querySelector('button[aria-label=发送任务]')&&!document.querySelector('button[aria-label=发送任务]').disabled",
+        ),
+      "任务输入可提交",
+    );
+    await js("document.querySelector('button[aria-label=发送任务]').click()");
+  };
+  try {
+    await service.call("settings.save", settings);
+    await wait(() => js("!!document.querySelector('.welcome')"), "工作台启动");
+    await input(".welcome input", "六图完整验收");
+    await click("创建项目");
+    let p;
+    await wait(async () => {
+      const rows = await service.store.list();
+      if (rows.length) {
+        p = await service.store.get(rows[0].id);
+        return true;
+      }
+      return false;
+    }, "新建项目");
+    const f = await fixture();
+    async function upload(role, label, name, data) {
+      await wait(
+        () =>
+          js(
+            `!!document.querySelector('input[aria-label="上传${label}"]')&&!document.querySelector('input[aria-label="上传${label}"]').disabled`,
+          ),
+        "上传界面就绪 " + role,
+      );
+      await js(
+        `(()=>{const input=document.querySelector('input[aria-label="上传${label}"]');const raw=atob(${JSON.stringify(data)}),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));const dt=new DataTransfer();dt.items.add(new File([bytes],${JSON.stringify(name)}));input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+      );
+      await wait(async () => {
+        const value = await service.store.get(p.id);
+        return value.sources.some(
+          (s) =>
+            s.status === "ready" &&
+            value.files.find((f) => f.id === s.fileId)?.role === role,
+        );
+      }, "专项上传 " + role);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    await upload("product", "产品资料", "产品.png", f.bytes.toString("base64"));
+    await upload(
+      "requirements",
+      "图需 / 已有方案",
+      "图需.md",
+      Buffer.from("制作六张商品图，128 × 128，绿色，无文案").toString("base64"),
+    );
+    await input('textarea[aria-label="任务要求"]', "制作六张商品图");
+    await send();
+    await wait(
+      async () => (await service.store.get(p.id)).run.state === "awaiting_plan",
+      "完成方案",
+    );
+    await click("图需");
+    await wait(
+      () => js("!!document.querySelector('.inspector-body textarea')"),
+      "图需编辑器就绪",
+    );
+    await input(".inspector-body textarea", "用户未保存的风格草稿");
+    await service.runner.idle(p.id);
+    const planBefore = await service.hydrate(await service.store.get(p.id));
+    const canonical = planBefore.files.find(
+      (f) => f.kind === "working" && f.name === "图需.json",
+    );
+    await service.call("file.edit", {
+      projectId: p.id,
+      fileId: canonical.id,
+      expectedVersion: canonical.versions.at(-1).id,
+      content: JSON.stringify({ ...planBefore.plan, style: "后台更新的风格" }),
+    });
+    await wait(
+      () =>
+        js(
+          "document.body.innerText.includes('图需已有新版本')&&document.querySelector('.inspector-body textarea').value==='用户未保存的风格草稿'",
+        ),
+      "后台更新保留未保存草稿",
+    );
+    await click("保存图需新版本");
+    await wait(
+      () =>
+        js(
+          "document.body.innerText.includes('文件已更新，请载入最新版本后再保存')",
+        ),
+      "拒绝覆盖较新版本",
+    );
+    await click("放弃当前编辑并载入最新版");
+    await wait(
+      () =>
+        js(
+          "document.querySelector('.inspector-body textarea').value==='后台更新的风格'",
+        ),
+      "明确载入新版本",
+    );
+    await wait(
+      () =>
+        js(
+          "[...document.querySelectorAll('button')].some(b=>b.textContent==='确认方案并生成样图'&&!b.disabled)",
+        ),
+      "显示方案确认",
+    );
+    await click("确认方案并生成样图");
+    await wait(
+      async () =>
+        (await service.store.get(p.id)).run.state === "awaiting_sample",
+      "完成一张样图",
+    );
+    await wait(
+      () =>
+        js(
+          "[...document.querySelectorAll('button')].some(b=>b.textContent==='确认样图并批量制作'&&!b.disabled)",
+        ),
+      "显示样图确认",
+    );
+    await click("确认样图并批量制作");
+    await wait(async () => {
+      const value = await service.store.get(p.id);
+      return (
+        value.run.state === "awaiting_review" &&
+        value.run.jobs.filter((j) => j.status === "completed").length === 6
+      );
+    }, "连续完成其余五张");
+    await wait(
+      () => js("document.querySelectorAll('.image-card').length===6"),
+      "显示六张实际结果",
+    );
+    const originalJobs = (await service.store.get(p.id)).run.jobs.map(
+      (j) => j.id,
+    );
+    await js("document.querySelectorAll('.image-select input')[2].click()");
+    await click("返修选中项");
+    await input(
+      'textarea[aria-label="任务要求"]',
+      "第 3 张背景换成庭院，其他不动",
+    );
+    await send();
+    await wait(async () => {
+      const v = await service.store.get(p.id);
+      return (
+        v.run.state === "awaiting_review" &&
+        v.run.jobs.length === 7 &&
+        v.run.jobs.at(-1).status === "completed"
+      );
+    }, "指定第三张返修");
+    const repaired = await service.store.get(p.id);
+    if (
+      repaired.run.jobs.at(-1).slotId !== "image-3" ||
+      !originalJobs.every((id) => repaired.run.jobs.some((j) => j.id === id))
+    )
+      throw Error("返修影响范围错误");
+    await wait(
+      () =>
+        js(
+          "document.querySelectorAll('.image-card')[2].textContent.includes('2 个版本')",
+        ),
+      "显示返修新版本并保留其他五张",
+    );
+    await js(
+      "[...document.querySelectorAll('.image-select input')].filter(el=>!el.checked).forEach(el=>el.click())",
+    );
+    await new Promise((r) => setTimeout(r, 200));
+    await click("采用选中项");
+    await wait(
+      async () =>
+        Object.values(
+          (await service.hydrate(await service.store.get(p.id))).adopted,
+        ).filter(Boolean).length === 6,
+      "批量采用",
+    );
+    await wait(
+      () =>
+        js(
+          "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='导出采用结果'&&!b.disabled)",
+        ),
+      "交付按钮就绪",
+    );
+    await click("导出采用结果");
+    await wait(
+      async () => (await service.store.get(p.id)).run.state === "completed",
+      "导出已采用的六图",
+    );
+    const { unzipSync } = require("fflate");
+    const archive = unzipSync(
+      await fs.readFile(path.join(output, "交付验收.zip")),
+    );
+    if (
+      Object.keys(archive).filter(
+        (k) => k.startsWith("成图/") && k.endsWith(".png"),
+      ).length !== 6
+    )
+      throw Error("交付图片数量错误");
+    await click("查看完整方案");
+    await wait(
+      () =>
+        js(
+          "document.querySelector('.inspector-tabs button.active')?.textContent==='方案'&&document.querySelector('.task-status')?.textContent.includes('6 已采用')",
+        ),
+      "最终界面状态同步",
+    );
+    if (
+      await js(
+        "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='确认方案并生成样图')",
+      )
+    )
+      throw Error("交付完成后不应重新显示方案确认入口");
+    await js(
+      "document.querySelector('.conversation').scrollTop=document.querySelector('.conversation').scrollHeight",
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    await fs.mkdir(output, { recursive: true });
+    await fs.writeFile(
+      path.join(output, "desktop-smoke.png"),
+      (
+        await window.webContents.capturePage({
+          stayHidden: true,
+          stayAwake: true,
+        })
+      ).toPNG(),
+    );
+    const text = await js("document.body.innerText");
+    for (const removed of [
+      "无限画布",
+      "微信",
+      "MCP",
+      "Agent 群",
+      "独立图片编辑器",
+    ])
+      if (text.includes(removed)) throw Error("已移除模块仍显示：" + removed);
+    const issues = await js(
+      "[...document.querySelectorAll('button,input,textarea,select')].filter(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().right>innerWidth+2).map(e=>e.outerHTML.slice(0,100))",
+    );
+    if (issues.length) throw Error("界面横向溢出 " + issues.join(","));
+    await click("复用为新任务");
+    await wait(
+      async () => (await service.store.list()).length === 2,
+      "复用为新项目",
+    );
+    const reusedId = (await service.store.list()).find(
+      (row) => row.id !== p.id,
+    ).id;
+    const reused = await service.store.get(reusedId);
+    if (reused.run.jobs.length || reused.run.approvals.length)
+      throw Error("复用继承了旧制作或确认记录");
+    await click("设置与恢复");
+    await wait(
+      () => js("document.querySelectorAll('.model-card').length===2"),
+      "模型设置已载入",
+    );
+    await input(".model-card input", "未保存的模型名称");
+    await service.call("project.rename", {
+      projectId: reusedId,
+      name: "触发工作台刷新",
+    });
+    await wait(
+      () =>
+        js(
+          "document.querySelector('.sidebar').textContent.includes('触发工作台刷新')",
+        ),
+      "后台刷新已到达设置页面",
+    );
+    if (
+      !(await js(
+        "document.querySelector('.model-card input').value==='未保存的模型名称'",
+      ))
+    )
+      throw Error("后台刷新覆盖了模型草稿");
+    await input(
+      ".model-card input[placeholder='https://api.example.com/v1']",
+      "https://example.invalid/v1/chat/completions",
+    );
+    await input(
+      ".model-card input[type=password]",
+      "offline-validation-placeholder",
+    );
+    await click("保存设置");
+    await wait(
+      () => js("document.body.innerText.includes('模型配置与密钥已保存')"),
+      "保存规范化接口与加密凭据",
+    );
+    const bindingCorrect = await js(
+      "window.workflow.credentials('list').then(rows=>rows.some(r=>r.id==='fixture-text'&&r.baseUrl==='https://example.invalid/v1'))",
+    );
+    if (!bindingCorrect) throw Error("凭据未绑定规范化接口地址");
+    await fs.writeFile(
+      path.join(output, "report.json"),
+      JSON.stringify(
+        {
+          ok: true,
+          stages,
+          errors,
+          provider: "real parsing worker; deterministic offline model fixture; no live API calls",
+          version: app.getVersion(),
+        },
+        null,
+        2,
+      ),
+    );
+    clearTimeout(timer);
+    await service.close();
+    app.exit(0);
+  } catch (error) {
+    errors.push(error.stack);
+    await fs.mkdir(output, { recursive: true });
+    await fs.writeFile(
+      path.join(output, "report.json"),
+      JSON.stringify({ ok: false, stages, errors }, null, 2),
+    );
+    try {
+      await fs.writeFile(
+        path.join(output, "failure.png"),
+        (await window.webContents.capturePage()).toPNG(),
+      );
+    } catch {}
+    clearTimeout(timer);
+    app.exit(1);
+  }
+}
+module.exports = { run };

@@ -1,9 +1,0 @@
-{
-  "policy_id": "custom-exact-delivery-v1",
-  "platform": "custom",
-  "dimension_rule": "asset_plan.output_requests",
-  "default_format_when_unspecified": "PNG",
-  "mobile_generation": "only_when_explicitly_requested",
-  "content_rules": [],
-  "notes": "Custom delivery never applies Amazon-only size or MAIN-image rules."
-}

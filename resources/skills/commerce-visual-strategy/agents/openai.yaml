@@ -1,6 +1,0 @@
-interface:
-  display_name: "Commerce Visual Strategy"
-  short_description: "市场洞察与传播目的驱动套图策划，输出每图一份独立完整通用提示词"
-  default_prompt: "Use $commerce-visual-strategy to turn research and approved directions into purposeful storyboards, representative samples, and one complete model-neutral Chinese prompt per image."
-policy:
-  allow_implicit_invocation: true

@@ -1,6 +1,0 @@
-interface:
-  display_name: "Twin Stars V6 Max"
-  short_description: "确认项目分级与三案大纲，双路径生图、独立评分及可选分层交付"
-  default_prompt: "使用 $twin-stars 读取我的图需等级并请我确认项目分级、生成路径与样图模式，先确认三方向视觉大纲，再生成样图、制作整套并独立评分；移动端和PSD/PSB按我的选择执行。"
-policy:
-  allow_implicit_invocation: true
