@@ -1,7 +1,7 @@
 {
   "name": "twin-stars-studio",
   "private": true,
-  "version": "0.1.81",
+  "version": "0.1.82",
   "type": "module",
   "description": "Twin Stars Studio file-driven visual production workspace",
   "author": "Twin Stars Studio",

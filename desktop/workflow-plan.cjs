@@ -28,6 +28,35 @@ function parseResponse(text) {
     );
   }
 }
+function requestedDirectionCount(text) {
+  const digits = {
+    一: 1,
+    二: 2,
+    两: 2,
+    三: 3,
+    四: 4,
+    五: 5,
+    六: 6,
+    七: 7,
+    八: 8,
+    九: 9,
+    十: 10,
+    十一: 11,
+    十二: 12,
+  };
+  const matches = [
+    ...String(text).matchAll(
+      /(\d+|十二|十一|十|[一二两三四五六七八九])\s*(?:个|套|种)\s*(?:不同的?)?\s*(?:视觉|风格|设计)?(?:方案|方向)/g,
+    ),
+  ].filter(
+    (m) =>
+      !/(不要|不需要|不用|无需).{0,3}$/.test(
+        String(text).slice(Math.max(0, m.index - 8), m.index),
+      ),
+  );
+  const value = matches.at(-1)?.[1];
+  return value ? Number(value) || digits[value] : undefined;
+}
 function validatePlan(plan, project) {
   if (
     !plan ||
@@ -39,6 +68,25 @@ function validatePlan(plan, project) {
   const ids = new Set(),
     refs = new Map(project.files.map((f) => [f.id, f]));
   const issues = [];
+  if (plan.directions?.length) {
+    if (!Array.isArray(plan.directions) || plan.directions.length > 12)
+      throw new Error("方案方向最多 12 个");
+    const directionIds = new Set();
+    for (const direction of plan.directions) {
+      if (!direction.id || directionIds.has(direction.id))
+        issues.push("方案方向 ID 不能为空或重复");
+      directionIds.add(direction.id);
+      if (!direction.title?.trim() || !direction.reason?.trim())
+        issues.push("每个方向需要名称与选择依据");
+      issues.push(
+        ...validatePlan({ ...direction, directions: undefined }, project).map(
+          (issue) => `${direction.title || direction.id}：${issue}`,
+        ),
+      );
+    }
+    if (!directionIds.has(plan.activeDirectionId))
+      issues.push("请选择本次制作的方案方向");
+  }
   for (const s of plan.slots) {
     if (
       typeof s.id !== "string" ||
@@ -112,7 +160,9 @@ function dependencies(project, slot) {
             ["产品档案.md", "项目规则.md"].includes(f.name),
         )
         .map((f) => f.id),
-      ...project.files.filter((f) => f.binding).map((f) => f.id),
+      ...project.files
+        .filter((f) => f.binding && !f.superseded)
+        .map((f) => f.id),
     ]),
   ]
     .sort()
@@ -125,12 +175,17 @@ function dependencies(project, slot) {
       };
     });
 }
+function slotModels(project, slot) {
+  const models = project.run.modelConfigs || project.run.modelIds;
+  const override = project.run.slotImageModels?.[slot.id];
+  return override ? { ...models, image: override } : models;
+}
 const slotSignature = (project, slot, withoutSample = false) =>
   digest({
     slot,
     style: project.run.style || "",
     files: dependencies(project, slot),
-    models: project.run.modelConfigs || project.run.modelIds,
+    models: slotModels(project, slot),
     sample:
       withoutSample || slot.id === project.run.sampleSlotId
         ? undefined
@@ -165,14 +220,14 @@ function snapshot(project, slot, plan) {
   return {
     slot: structuredClone(slot),
     files: dependencies(project, slot),
-    models: structuredClone(project.run.modelConfigs || {}),
+    models: structuredClone(slotModels(project, slot) || {}),
     signature: slotSignature(project, slot),
     planSignature: planSignature(project, plan),
   };
 }
 function planMarkdown(plan) {
   return (
-    `# 制作方案\n\n${plan.style || ""}\n\n代表样图：${plan.sampleSlotId}\n\n${plan.sampleReason}\n\n` +
+    `# 制作方案\n\n${plan.style || ""}\n\n选择依据：${plan.styleReason || "已有方案未单独填写"}\n\n${(plan.directions || []).map((d) => `## 方向：${d.title}${d.id === plan.activeDirectionId ? "（当前）" : ""}\n${d.style}\n\n选择依据：${d.reason}`).join("\n\n")}\n\n代表样图：${plan.sampleSlotId}\n\n${plan.sampleReason}\n\n` +
     plan.slots
       .map(
         (s) =>
@@ -183,6 +238,8 @@ function planMarkdown(plan) {
 }
 const PLAN_SCHEMA = {
   style: "整套视觉方向",
+  styleReason:
+    "为什么这个方向适合本次产品、图需和用户参考；区分事实依据与设计判断",
   sampleSlotId: "image-1",
   sampleReason: "选择原因",
   slots: [
@@ -211,6 +268,7 @@ const PLAN_SCHEMA = {
   ],
 };
 module.exports = {
+  requestedDirectionCount,
   parseResponse,
   validatePlan,
   dependencies,

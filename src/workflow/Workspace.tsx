@@ -2,11 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
   FolderOpen,
-  Files,
   BookOpen,
   Palette,
   Settings as SettingsIcon,
-  ArrowUp,
   Upload,
   PanelRightClose,
   PanelRightOpen,
@@ -14,11 +12,15 @@ import {
   Pause,
   Download,
   RefreshCw,
-  ChevronRight,
+  ArrowRight,
   Image as ImageIcon,
   Search,
+  LayoutGrid,
+  Images,
+  ChevronDown,
+  Star,
 } from "lucide-react";
-import { api, uploads, download, states } from "./api";
+import { api, download, states } from "./api";
 import type {
   Action,
   Project,
@@ -26,18 +28,17 @@ import type {
   FileResult,
   ProjectFile,
   Job,
-  Role,
   LibraryType,
+  PersonalProfile,
 } from "./types";
-import { Inspector } from "./inspector";
-import { Preferences, Libraries, Updates } from "./panels";
-const roles: Record<Role, string> = {
-  product: "产品资料",
-  requirements: "图需 / 已有方案",
-  reference: "参考图",
-  training: "培训文档",
-  custom: "自定义资料",
-};
+import { ConversationHistory } from "./ConversationHistory";
+import "./compact-workflow.css";
+import { ProjectSidebar } from "./ProjectSidebar";
+import { ProjectTree } from "./ProjectTree";
+import { Libraries, Updates } from "./panels";
+import { ProjectMaterials } from "./libraries";
+import { SettingsCenter, type SettingsPage } from "./settings";
+import { WorkbenchHome, NewProjectDialog } from "./WorkbenchHome";
 export type Dispatch = (
   action: Action,
   input?: Record<string, unknown>,
@@ -50,22 +51,39 @@ export default function Studio() {
   const refreshSequence = useRef(0);
   currentRef.current = current;
   const [section, setSection] = useState("project");
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("models");
+  const [libraryExpanded, setLibraryExpanded] = useState(false);
+  const [materialsProjectId, setMaterialsProjectId] = useState("");
+  const [profile, setProfile] = useState<PersonalProfile>({
+    name: "设计师",
+    bio: "",
+    avatar: "",
+  });
   const [right, setRight] = useState(true);
   const [tab, setTab] = useState("资料");
   const [file, setFile] = useState<FileResult>();
   const [jobId, setJobId] = useState("");
   const [slotId, setSlotId] = useState("");
   const [text, setText] = useState("");
-  const [mode, setMode] = useState("set");
-  const [intent, setIntent] = useState("analyze");
-  const [scope, setScope] = useState("slot");
-  const [generate, setGenerate] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [analysisModelId, setAnalysisModelId] = useState("");
+  const [revisionTarget, setRevisionTarget] = useState<Job>();
+  const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("");
-  const [name, setName] = useState("");
+  const [creating, setCreating] = useState(false);
+  useEffect(() => {
+    void api
+      .call<PersonalProfile>("profile.get")
+      .then(setProfile)
+      .catch((e) => setError(e.message));
+  }, []);
+  const openProject = (id: string) => {
+    setCurrent(id);
+    setSection("project");
+    setTab("资料");
+  };
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current;
     const id = currentRef.current;
@@ -96,29 +114,10 @@ export default function Studio() {
     setFile(undefined);
     setSlotId("");
     setJobId("");
-    setSelected([]);
-    setIntent("analyze");
+    setRevisionTarget(undefined);
     if (current) void refresh().catch((e) => setError(e.message));
     else setProject(undefined);
   }, [current, refresh]);
-  useEffect(() => {
-    if (!project?.plan) return;
-    const visible = new Set(
-      project.plan.slots.map((slot) => {
-        const jobs = project.run.jobs.filter((j) => j.slotId === slot.id);
-        return (
-          [...jobs]
-            .reverse()
-            .find((j) => j.signature === project.signatures[slot.id])?.id ||
-          jobs.at(-1)?.id
-        );
-      }),
-    );
-    setSelected((previous) => {
-      const next = previous.filter((id) => visible.has(id));
-      return next.length === previous.length ? previous : next;
-    });
-  }, [project]);
   const act: Dispatch = async (action, input = {}) => {
     setPending(true);
     setError("");
@@ -137,6 +136,14 @@ export default function Studio() {
         setSection("project");
       }
       await refresh();
+      if (
+        ["project.status", "project.archive"].includes(action) &&
+        result?.id === currentRef.current &&
+        (result.archived || result.deleted)
+      ) {
+        setCurrent("");
+        setSection("project");
+      }
       return result;
     } catch (e) {
       setError((e as Error).message);
@@ -167,33 +174,40 @@ export default function Studio() {
     setRight(true);
   };
   const submit = async () => {
-    if (!text.trim()) return;
+    if (
+      !text.trim() ||
+      pending ||
+      project?.busy ||
+      submitting.current ||
+      !project?.sessions.some(
+        (s) => s.id === project.activeSessionId && !s.archived && !s.deleted,
+      )
+    )
+      return;
+    submitting.current = true;
     try {
-      await act(
-        intent === "analyze"
-          ? "task.submit"
-          : intent === "revise"
-            ? "task.revise"
-            : intent === "document"
-              ? "task.document"
-              : "task.chat",
-        {
-          text,
-          mode,
-          scope,
-          slotIds: slotId ? [slotId] : [],
-          generate,
-          baseJobId: jobId || undefined,
-          fileId: file?.file.id,
-          expectedVersion: file?.file.versions.at(-1)?.id,
-        },
-      );
+      await act("task.message", {
+        text,
+        analysisModelId:
+          analysisModelId ||
+          project?.run.modelIds.analysis ||
+          workspace?.settings.defaults.analysis,
+        slotId: revisionTarget?.slotId,
+        baseJobId: revisionTarget?.id,
+        fileId:
+          tab === "文件" && file && !file.readonly ? file.file.id : undefined,
+        expectedVersion: file?.file.versions.at(-1)?.id,
+      });
       setText("");
-    } catch {}
+      setRevisionTarget(undefined);
+    } catch {
+    } finally {
+      submitting.current = false;
+    }
   };
   const busy = pending || !!project?.busy;
   const currentSession = project?.sessions.find(
-    (s) => s.id === project.activeSessionId,
+    (s) => s.id === project.activeSessionId && !s.archived && !s.deleted,
   );
   const planReady =
     !!project?.plan &&
@@ -221,90 +235,178 @@ export default function Studio() {
       j.status === "completed" && j.signature === project.signatures[j.slotId],
   );
   return (
-    <div className="studio-shell">
-      <aside className="sidebar">
-        <div className="wordmark">
-          <span className="brand-mark">✳</span>
-          <div>
+    <div
+      className={
+        "studio-shell ios-studio " +
+        (section === "settings" ? "is-settings" : "")
+      }
+    >
+      <aside className="sidebar" aria-label="项目与工作空间">
+        <button
+          className="wordmark"
+          title="Twin Stars Studio 首页"
+          onClick={() => {
+            setCurrent("");
+            setSection("project");
+          }}
+        >
+          <img
+            src="/images/twin-stars-icon.png"
+            alt="Twin Stars"
+            width="40"
+            height="40"
+          />
+          <span>
             Twin Stars<small>STUDIO</small>
-          </div>
-        </div>
+          </span>
+        </button>
         <button
           className="new-project"
           onClick={() => {
             setCurrent("");
             setSection("project");
-            setName("");
+            setCreating(true);
           }}
         >
           <Plus size={17} />
           新建项目
         </button>
-        <div className="nav-caption">工作空间</div>
-        {(
-          [
-            ["project", "项目", FolderOpen],
-            ["assets", "资产库", Files],
-            ["brands", "品牌库", Palette],
-            ["prompts", "提示词库", BookOpen],
-            ["skills", "Skill", BookOpen],
-          ] as const
-        ).map(([id, label, Icon]) => (
+        <nav aria-label="工作空间导航">
           <button
-            key={id}
-            className={"nav-item " + (section === id ? "active" : "")}
-            onClick={() => setSection(id)}
+            className={"nav-item " + (section === "project" ? "active" : "")}
+            onClick={() => {
+              setCurrent("");
+              setSection("project");
+            }}
           >
-            <Icon size={17} />
-            {label}
+            <LayoutGrid size={18} />
+            工作空间
           </button>
-        ))}
+          <button
+            className={
+              "nav-item " +
+              (["assets", "prompts", "materials"].includes(section)
+                ? "active"
+                : "")
+            }
+            aria-expanded={libraryExpanded}
+            aria-controls="library-subnav"
+            onClick={() => {
+              setLibraryExpanded(
+                !libraryExpanded ||
+                  !["assets", "prompts", "materials"].includes(section),
+              );
+              if (!["assets", "prompts", "materials"].includes(section))
+                setSection("materials");
+            }}
+          >
+            <Images size={18} />
+            <span>素材库</span>
+            <ChevronDown size={14} />
+          </button>
+          {libraryExpanded && (
+            <div className="library-subnav" id="library-subnav">
+              <button
+                className={
+                  "nav-item " + (section === "materials" ? "active" : "")
+                }
+                onClick={() => {
+                  setMaterialsProjectId("");
+                  setSection("materials");
+                }}
+              >
+                <FolderOpen size={15} />
+                项目素材
+              </button>
+              <button
+                className={"nav-item " + (section === "assets" ? "active" : "")}
+                onClick={() => setSection("assets")}
+              >
+                <Star size={15} />
+                公共资产库
+              </button>
+              <button
+                className={
+                  "nav-item " + (section === "prompts" ? "active" : "")
+                }
+                onClick={() => setSection("prompts")}
+              >
+                <BookOpen size={15} />
+                提示词库
+              </button>
+            </div>
+          )}
+          <button
+            className={"nav-item " + (section === "brands" ? "active" : "")}
+            onClick={() => setSection("brands")}
+          >
+            <Palette size={18} />
+            品牌规范
+          </button>
+        </nav>
         <div className="nav-caption">
           最近项目{" "}
           <span>
-            {workspace?.projects.filter((p) => !p.archived).length || 0}
+            {workspace?.projects.filter((p) => !p.archived && !p.deleted)
+              .length || 0}
           </span>
         </div>
         <label className="search">
           <Search size={14} />
           <input
-            placeholder="搜索项目"
+            placeholder="搜索项目或对话"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
         </label>
-        <div className="project-list">
-          {workspace?.projects
-            .filter((p) => !p.archived && p.name.includes(filter))
-            .map((p) => (
-              <button
-                className={
-                  "project-item " +
-                  (current === p.id && section === "project" ? "selected" : "")
-                }
-                key={p.id}
-                onClick={() => {
-                  setCurrent(p.id);
-                  setSection("project");
-                }}
-              >
-                <span>{p.name}</span>
-                <small>
-                  <i className={"state-dot " + p.state} />
-                  {states[p.state] || p.state}
-                  {p.slots ? " · " + p.slots + " 图" : ""}
-                </small>
-              </button>
-            ))}
-        </div>
+        <ProjectTree
+          projects={workspace?.projects || []}
+          current={current}
+          activeSessionId={project?.activeSessionId}
+          active={section === "project"}
+          filter={filter}
+          busy={busy}
+          act={act}
+          openProject={openProject}
+          openSession={async (projectId, sessionId) => {
+            try {
+              await act("session.select", { projectId, sessionId });
+              openProject(projectId);
+            } catch {}
+          }}
+          openArchives={() => {
+            setSettingsPage("archives");
+            setSection("settings");
+          }}
+        />
         <button
           className={"nav-item " + (section === "settings" ? "active" : "")}
           onClick={() => setSection("settings")}
         >
           <SettingsIcon size={17} />
-          设置与恢复
+          设置与连接
         </button>
-        <div className="sidebar-foot">资料与制作结果保存在本机</div>
+        <button
+          className="profile-button"
+          aria-label="个人资料"
+          onClick={() => {
+            setSettingsPage("profile");
+            setSection("settings");
+          }}
+        >
+          <span className="user-avatar">
+            {profile.avatar ? (
+              <img src={profile.avatar} alt="个人头像" />
+            ) : (
+              profile.name.slice(0, 1)
+            )}
+          </span>
+          <span>
+            <b>{profile.name}</b>
+            <small>我的工作空间</small>
+          </span>
+          <ChevronDown size={15} />
+        </button>
       </aside>
       <main className="main-area">
         {error && (
@@ -324,61 +426,49 @@ export default function Studio() {
           </div>
         )}
         {section === "settings" ? (
-          <Preferences workspace={workspace} act={act} refresh={refresh} />
+          <SettingsCenter
+            workspace={workspace}
+            project={project}
+            act={act}
+            refresh={refresh}
+            page={settingsPage}
+            setPage={setSettingsPage}
+            profile={profile}
+            setProfile={setProfile}
+            openProject={openProject}
+            openFiles={(id) => {
+              openProject(id);
+              setTab("文件");
+              setRight(true);
+            }}
+            close={() => setSection("project")}
+          />
+        ) : section === "materials" ? (
+          <ProjectMaterials
+            initialProjectId={materialsProjectId}
+            act={act}
+            workspace={workspace}
+            openProject={(id) => {
+              openProject(id);
+              setTab("资料");
+              setRight(true);
+            }}
+          />
         ) : section !== "project" ? (
           <Libraries
+            key={section}
             type={section as LibraryType}
             workspace={workspace}
             project={project}
             act={act}
           />
         ) : !current ? (
-          <div className="welcome">
-            <p className="eyebrow">从资料开始，到成套交付</p>
-            <h1>建立下一次视觉制作</h1>
-            <p>
-              上传产品和图需，形成可编辑的方案与提示词。
-              <br />
-              在方案和样图确认后，继续完成整套图片。
-            </p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                run("project.create", { name: name || "新的视觉项目" });
-              }}
-            >
-              <label>
-                项目名称
-                <input
-                  autoFocus
-                  placeholder="例如：户外家具 · 秋季商品图"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-              <button className="primary" disabled={pending}>
-                创建项目 <ChevronRight size={16} />
-              </button>
-            </form>
-            <div className="welcome-flow">
-              资料 <ChevronRight /> 方案确认 <ChevronRight /> 样图确认{" "}
-              <ChevronRight /> 制作与交付
-            </div>
-            <label className="text-upload">
-              导入项目资料包
-              <input
-                type="file"
-                accept=".zip"
-                onChange={async (e) => {
-                  if (e.target.files?.length) {
-                    const [f] = await uploads(e.target.files);
-                    run("workspace.import", f);
-                    e.target.value = "";
-                  }
-                }}
-              />
-            </label>
-          </div>
+          <WorkbenchHome
+            projects={workspace?.projects || []}
+            open={openProject}
+            create={() => setCreating(true)}
+            act={act}
+          />
         ) : project ? (
           <div
             className={"project-workspace " + (!right ? "hide-inspector" : "")}
@@ -388,36 +478,11 @@ export default function Studio() {
                 <div>
                   <span className="eyebrow">视觉制作项目</span>
                   <h1>{project.name}</h1>
-                  <details className="project-menu">
-                    <summary>项目操作</summary>
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const values = new FormData(e.currentTarget);
-                        run("project.rename", { name: values.get("name") });
-                      }}
-                    >
-                      <input
-                        name="name"
-                        aria-label="项目名称"
-                        defaultValue={project.name}
-                        key={project.id + project.name}
-                      />
-                      <button disabled={busy}>重命名</button>
-                    </form>
-                    <button
-                      disabled={busy}
-                      onClick={() => run("project.archive")}
-                    >
-                      归档项目
-                    </button>
-                    <button disabled={busy} onClick={() => run("task.cancel")}>
-                      取消当前任务并保留文件
-                    </button>
-                  </details>
                 </div>
                 <button
-                  title={right ? "收起详情" : "打开详情"}
+                  title={right ? "收起项目资料" : "打开项目资料"}
+                  aria-label={right ? "收起项目资料侧栏" : "打开项目资料"}
+                  aria-expanded={right}
                   onClick={() => setRight(!right)}
                 >
                   {right ? (
@@ -441,7 +506,11 @@ export default function Studio() {
                 <strong>
                   {project.run.label || "上传产品资料和图需，开始制作"}
                 </strong>
-                {project.run.goal && <p>{project.run.goal}</p>}
+                {project.run.goal && (
+                  <p className="task-goal" title={project.run.goal}>
+                    {project.run.goal}
+                  </p>
+                )}
                 <div className="task-steps">
                   {["资料", "方案", "样图", "批量", "交付"].map((v, i) => (
                     <span
@@ -547,35 +616,15 @@ export default function Studio() {
                 </div>
               </div>
               <div className="conversation">
-                <div className="session-bar">
-                  <select
-                    aria-label="会话"
-                    disabled={busy}
-                    value={project.activeSessionId}
-                    onChange={(e) =>
-                      run("session.select", { sessionId: e.target.value })
-                    }
-                  >
-                    {project.sessions.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      run("session.create", {
-                        name: "新会话 " + (project.sessions.length + 1),
-                      })
-                    }
-                  >
-                    <Plus size={14} />
-                    会话
-                  </button>
-                  <span>同一项目共享制作文件</span>
-                </div>
-                {!project.sources.length && (
+                {!currentSession && (
+                  <div className="empty-card">
+                    <h2>新建或恢复一个对话</h2>
+                    <p>
+                      可在“全部项目与归档”恢复历史对话，项目资料与制作结果仍然保留。
+                    </p>
+                  </div>
+                )}
+                {!!currentSession && !project.sources.length && (
                   <div className="empty-card">
                     <Upload size={27} />
                     <h2>先放入这次制作的依据</h2>
@@ -585,164 +634,17 @@ export default function Studio() {
                     <small>上传只保存与解析资料，不会启动生图。</small>
                   </div>
                 )}
-                {currentSession?.messages.map((m) => (
-                  <article key={m.id} className={"message " + m.role}>
-                    <div className="message-label">
-                      {m.role === "user" ? "你" : "Twin Stars"}
-                      <time>
-                        {new Date(m.at).toLocaleTimeString("zh-CN", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </time>
-                    </div>
-                    <div>{m.text}</div>
-                  </article>
-                ))}
-                {!!project.run.gaps.length && (
-                  <div className="result-card">
-                    <h3>需要补充的资料</h3>
-                    <ul>
-                      {project.run.gaps.map((g, i) => (
-                        <li key={i}>{g}</li>
-                      ))}
-                    </ul>
-                    <p>补充资料或在下方说明后，选择“分析并制定方案”继续。</p>
-                  </div>
-                )}
-                {!!project.run.jobs.length && (
-                  <div className="result-card">
-                    <div className="section-heading">
-                      <h3>制作结果</h3>
-                      <span>{selected.length} 项已选</span>
-                    </div>
-                    <div className="result-grid">
-                      {project.plan?.slots.map((slot) => {
-                        const jobs = project.run.jobs.filter(
-                            (j) => j.slotId === slot.id,
-                          ),
-                          job =
-                            [...jobs]
-                              .reverse()
-                              .find(
-                                (j) =>
-                                  j.signature === project.signatures[slot.id],
-                              ) || jobs.at(-1);
-                        return (
-                          job && (
-                            <div
-                              className={
-                                "image-card " +
-                                (selected.includes(job.id) ? "checked" : "")
-                              }
-                              key={slot.id}
-                            >
-                              <label className="image-select">
-                                <input
-                                  type="checkbox"
-                                  aria-label={"选择 " + slot.title}
-                                  checked={selected.includes(job.id)}
-                                  onChange={(e) =>
-                                    setSelected(
-                                      e.target.checked
-                                        ? [...selected, job.id]
-                                        : selected.filter(
-                                            (id) => id !== job.id,
-                                          ),
-                                    )
-                                  }
-                                />
-                                {slot.title}
-                              </label>
-                              <button
-                                className="image-preview"
-                                onClick={() => openJob(job)}
-                              >
-                                {job.fileId ? (
-                                  <Thumb
-                                    projectId={current}
-                                    fileId={job.fileId}
-                                  />
-                                ) : (
-                                  <ImageIcon size={32} />
-                                )}
-                              </button>
-                              <div className="image-card-foot">
-                                <span>
-                                  {project.adopted[slot.id] === job.id
-                                    ? "已采用"
-                                    : job.status === "completed"
-                                      ? job.review?.status === "pass"
-                                        ? "未发现问题"
-                                        : job.review?.status === "issues"
-                                          ? "发现问题"
-                                          : "无法判断"
-                                      : (
-                                          {
-                                            failed: "生成失败",
-                                            unknown: "结果待核对",
-                                            recoverable: "等待恢复结果",
-                                            checking: "复核待完成",
-                                            submitting: "正在生成",
-                                          } as Record<string, string>
-                                        )[job.status] || job.status}
-                                </span>
-                                <small>{jobs.length} 个版本</small>
-                              </div>
-                              {job.signature !==
-                                project.signatures[slot.id] && (
-                                <small className="warning">
-                                  依据已变化，需重新核对
-                                </small>
-                              )}
-                            </div>
-                          )
-                        );
-                      })}
-                    </div>
-                    <div className="actions">
-                      <button
-                        disabled={busy || !selected.length}
-                        onClick={() =>
-                          run("image.decide", {
-                            jobIds: selected,
-                            decision: "adopt",
-                          })
-                        }
-                      >
-                        <Check size={15} />
-                        采用选中项
-                      </button>
-                      <button
-                        disabled={busy || !selected.length}
-                        onClick={() =>
-                          run("image.decide", {
-                            jobIds: selected,
-                            decision: "reject",
-                          })
-                        }
-                      >
-                        退回选中项
-                      </button>
-                      <button
-                        disabled={busy || selected.length !== 1}
-                        onClick={() => {
-                          const j = project.run.jobs.find(
-                            (j) => j.id === selected[0],
-                          );
-                          if (j) {
-                            openJob(j);
-                            setIntent("revise");
-                            setScope("slot");
-                            setGenerate(true);
-                          }
-                        }}
-                      >
-                        返修选中项
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <ConversationHistory
+                  key={project.id + project.activeSessionId}
+                  project={project}
+                  act={act}
+                  busy={busy}
+                  openJob={openJob}
+                  onRevise={(job) => {
+                    setRevisionTarget(job);
+                    setText("返修这张图片：");
+                  }}
+                />
               </div>
               <form
                 className="composer"
@@ -751,80 +653,69 @@ export default function Studio() {
                   void submit();
                 }}
               >
-                <div className="composer-context">
-                  <select
-                    aria-label="本次操作"
-                    value={intent}
-                    onChange={(e) => setIntent(e.target.value)}
-                  >
-                    <option value="analyze">分析并制定方案</option>
-                    <option value="revise">修改方案 / 返修</option>
-                    <option value="document">修改当前文档</option>
-                    <option value="chat">讨论，不修改文件</option>
-                  </select>
-                  {intent === "analyze" ? (
-                    <select
-                      aria-label="任务模式"
-                      value={mode}
-                      onChange={(e) => setMode(e.target.value)}
+                {revisionTarget && (
+                  <div className="revision-target">
+                    修改：{revisionTarget.snapshot.slot.title}
+                    <button
+                      type="button"
+                      onClick={() => setRevisionTarget(undefined)}
+                      aria-label="清除返修对象"
                     >
-                      <option value="set">完整制作</option>
-                      <option value="documents">只出方案与提示词</option>
-                      <option value="single">单图制作</option>
-                    </select>
-                  ) : intent === "revise" ? (
-                    <>
-                      <select
-                        aria-label="修改范围"
-                        value={scope}
-                        onChange={(e) => setScope(e.target.value)}
-                      >
-                        <option value="slot">当前图位</option>
-                        <option value="global">整套风格</option>
-                        <option value="add">新增图位 / 变体</option>
-                      </select>
-                      {scope === "slot" && (
-                        <select
-                          aria-label="目标图位"
-                          value={slotId}
-                          onChange={(e) => setSlotId(e.target.value)}
-                        >
-                          <option value="">请选择图位</option>
-                          {project.plan?.slots.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.title}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={generate}
-                          disabled={
-                            scope !== "slot" || project.run.mode === "documents"
-                          }
-                          onChange={(e) => setGenerate(e.target.checked)}
-                        />
-                        保存后返修
-                      </label>
-                    </>
-                  ) : intent === "document" ? (
-                    <span>
-                      {file?.file.name || "请在右侧选择工作文档"} ·{" "}
-                      {file?.file.versions.length || 0} 版
-                    </span>
-                  ) : null}
+                      ×
+                    </button>
+                  </div>
+                )}
+                <div className="composer-context">
+                  <button
+                    type="button"
+                    className="composer-attach"
+                    aria-label="上传制作资料"
+                    title="上传制作资料"
+                    onClick={() => {
+                      setTab("资料");
+                      setRight(true);
+                    }}
+                  >
+                    <Plus size={19} />
+                  </button>
+                  <select
+                    aria-label="对话模型"
+                    value={
+                      analysisModelId ||
+                      project.run.modelIds.analysis ||
+                      workspace?.settings.defaults.analysis ||
+                      ""
+                    }
+                    disabled={busy}
+                    onChange={(e) => setAnalysisModelId(e.target.value)}
+                  >
+                    <option value="" disabled>
+                      选择模型
+                    </option>
+                    {workspace?.settings.models
+                      .filter((m) => m.capabilities.includes("text"))
+                      .map((m) => (
+                        <option value={m.id} key={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                  </select>
                 </div>
                 <textarea
                   aria-label="任务要求"
-                  placeholder={
-                    intent === "analyze"
-                      ? "描述本次目标，例如：按上传图需制作六张商品图。"
-                      : intent === "revise"
-                        ? "明确要改变的内容；未选定图位保持不变。"
-                        : "输入本次要求…"
-                  }
+                  disabled={!currentSession}
+                  placeholder="输入消息，Enter 发送 · Shift+Enter 换行"
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing &&
+                      e.nativeEvent.keyCode !== 229
+                    ) {
+                      e.preventDefault();
+                      void submit();
+                    }
+                  }}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                 />
@@ -837,147 +728,47 @@ export default function Studio() {
                   <button
                     className="primary send"
                     aria-label="发送任务"
-                    disabled={
-                      busy ||
-                      !text.trim() ||
-                      (intent === "revise" && scope === "slot" && !slotId) ||
-                      (intent === "document" && (!file || file.readonly))
-                    }
+                    disabled={busy || !currentSession || !text.trim()}
                   >
-                    <ArrowUp size={19} />
+                    <ArrowRight size={19} />
                   </button>
                 </div>
               </form>
             </section>
             {right && (
-              <aside className="inspector">
-                <div className="inspector-tabs">
-                  {["资料", "方案", "图需", "图片", "文件"].map((t) => (
-                    <button
-                      key={t}
-                      className={tab === t ? "active" : ""}
-                      onClick={() => setTab(t)}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-                {tab === "资料" ? (
-                  <div className="inspector-body">
-                    <h2>制作依据</h2>
-                    <p className="muted">文件将复制到项目并保存原件。</p>
-                    {(Object.entries(roles) as [Role, string][]).map(
-                      ([role, label]) => (
-                        <section className="upload-section" key={role}>
-                          <div className="section-heading">
-                            <h3>{label}</h3>
-                            <small>
-                              {["product", "requirements"].includes(role)
-                                ? "必需"
-                                : "可选"}
-                            </small>
-                          </div>
-                          <label
-                            className={
-                              "upload-zone " + (busy ? "disabled" : "")
-                            }
-                          >
-                            <Upload size={18} />
-                            <span>点击上传或拖入文件</span>
-                            <input
-                              type="file"
-                              multiple
-                              disabled={busy}
-                              aria-label={"上传" + label}
-                              onChange={async (e) => {
-                                const input = e.currentTarget;
-                                if (input.files?.length) {
-                                  const files = await uploads(input.files);
-                                  run("files.import", { role, files });
-                                  input.value = "";
-                                }
-                              }}
-                            />
-                          </label>
-                          {project.files
-                            .filter(
-                              (f) => f.kind === "original" && f.role === role,
-                            )
-                            .map((f) => (
-                              <div className="source-row" key={f.id}>
-                                <button onClick={() => void openFile(f)}>
-                                  <Files size={15} />
-                                  <span>{f.label || f.name}</span>
-                                </button>
-                                <small>
-                                  {project.sources.find(
-                                    (s) => s.fileId === f.id,
-                                  )?.status === "ready"
-                                    ? "已就绪"
-                                    : "读取待处理"}
-                                </small>
-                              </div>
-                            ))}
-                        </section>
-                      ),
-                    )}
-                    {!!project.bindings.length && (
-                      <section>
-                        <h3>本次引用</h3>
-                        {project.bindings.map((b) => (
-                          <p key={b.id + b.version}>
-                            {b.name} · v{b.version}
-                          </p>
-                        ))}
-                      </section>
-                    )}
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        run("project.models", {
-                          models: workspace?.settings.defaults,
-                        })
-                      }
-                    >
-                      采用当前默认模型配置
-                    </button>
-                  </div>
-                ) : (
-                  <Inspector
-                    key={project.id}
-                    tab={tab}
-                    project={project}
-                    file={file}
-                    setFile={setFile}
-                    jobId={jobId}
-                    setJobId={setJobId}
-                    slotId={slotId}
-                    setSlotId={setSlotId}
-                    openFile={openFile}
-                    act={act}
-                    busy={busy}
-                  />
-                )}
-                <footer className="project-tools">
-                  <button
-                    disabled={busy}
-                    onClick={() => run("project.open")}
-                    title="打开项目文件夹"
-                  >
-                    <FolderOpen size={16} />
-                  </button>
-                  <button disabled={busy} onClick={() => run("project.export")}>
-                    备份项目
-                  </button>
-                  <button disabled={busy} onClick={() => run("project.reuse")}>
-                    复用为新任务
-                  </button>
-                </footer>
-              </aside>
+              <ProjectSidebar
+                key={project.id}
+                project={project}
+                workspace={workspace}
+                tab={tab}
+                setTab={setTab}
+                file={file}
+                setFile={setFile}
+                jobId={jobId}
+                setJobId={setJobId}
+                slotId={slotId}
+                setSlotId={setSlotId}
+                openFile={openFile}
+                act={act}
+                busy={busy}
+                onClose={() => setRight(false)}
+                onBrand={() => setSection("brands")}
+                onMaterials={() => {
+                  setMaterialsProjectId(project.id);
+                  setSection("materials");
+                }}
+                onModels={() => {
+                  setSettingsPage("models");
+                  setSection("settings");
+                }}
+              />
             )}
           </div>
         ) : (
           <div className="loading">正在读取项目…</div>
+        )}
+        {creating && (
+          <NewProjectDialog close={() => setCreating(false)} act={act} />
         )}
         <Updates />
       </main>
@@ -987,9 +778,11 @@ export default function Studio() {
 export function Thumb({
   projectId,
   fileId,
+  alt = "实际生成图片",
 }: {
   projectId: string;
   fileId: string;
+  alt?: string;
 }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
@@ -1005,7 +798,7 @@ export function Thumb({
     };
   }, [projectId, fileId]);
   return src ? (
-    <img src={src} alt="实际生成图片" loading="lazy" />
+    <img src={src} alt={alt} loading="lazy" />
   ) : (
     <span className="muted">读取图片…</span>
   );

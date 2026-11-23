@@ -1,4 +1,5 @@
 import type { Action, DesktopAPI } from "./types";
+import { version } from "../../package.json";
 export const api: DesktopAPI = window.workflow || {
   async call<T>(action: Action, input: Record<string, unknown> = {}) {
     const response = await fetch("/api/workflow", {
@@ -16,7 +17,7 @@ export const api: DesktopAPI = window.workflow || {
   async updates() {
     return {
       status: "unsupported",
-      version: "开发预览",
+      version: `${version} · 网页预览`,
       availableVersion: "",
       releaseNotes: "",
       autoCheck: false,

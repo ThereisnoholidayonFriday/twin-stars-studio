@@ -71,6 +71,8 @@ async function fixture() {
           gaps: [],
           plan: {
             style: "自然光、简洁背景",
+            styleReason:
+              "依据绿色产品与无文字图需，用自然光和简洁背景验证产品结构及颜色。",
             sampleSlotId: "image-1",
             sampleReason: "验证结构与主要风格",
             slots,

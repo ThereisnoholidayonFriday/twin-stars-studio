@@ -85,9 +85,23 @@ function createWorkflowStore(profile) {
           state: p.run.state,
           slots: p.run.total || 0,
           archived: !!p.archived,
+          deleted: !!p.deleted,
+          pinnedAt: p.pinnedAt || "",
+          activeSessionId: p.activeSessionId,
+          sessions: (p.sessions || []).map((s) => ({
+            id: s.id,
+            name: s.name,
+            archived: !!s.archived,
+            deleted: !!s.deleted,
+            pinnedAt: s.pinnedAt || "",
+          })),
         });
     }
-    return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return rows.sort(
+      (a, b) =>
+        b.pinnedAt.localeCompare(a.pinnedAt) ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
   }
   async function get(id) {
     const p = await read(path.join(projectRoot(id), "project.json"));

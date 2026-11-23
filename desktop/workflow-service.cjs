@@ -32,17 +32,26 @@ const mimeOf = (name) =>
       ? "image/jpeg"
       : /\.webp$/i.test(name)
         ? "image/webp"
-        : /\.pdf$/i.test(name)
-          ? "application/pdf"
-          : /\.json$/i.test(name)
-            ? "application/json"
-            : /\.(md|txt|csv)$/i.test(name)
-              ? "text/plain"
-              : "application/octet-stream";
+        : /\.(gif|svg|tiff?|avif)$/i.test(name)
+          ? {
+              gif: "image/gif",
+              svg: "image/svg+xml",
+              tif: "image/tiff",
+              tiff: "image/tiff",
+              avif: "image/avif",
+            }[path.extname(name).slice(1).toLowerCase()]
+          : /\.pdf$/i.test(name)
+            ? "application/pdf"
+            : /\.json$/i.test(name)
+              ? "application/json"
+              : /\.(md|txt|csv)$/i.test(name)
+                ? "text/plain"
+                : "application/octet-stream";
 function createWorkflowService({
   profile,
   credentials,
   models: injectedModels,
+  probeForward,
   notify = () => {},
   parse,
   dialog,
@@ -51,6 +60,8 @@ function createWorkflowService({
 }) {
   const store = createWorkflowStore(profile),
     mutations = new Map();
+  const personalProfile =
+    require("./workflow-profile.cjs").createProfileService(profile);
   const settingsPath = path.join(store.root, "settings.json"),
     libraryPath = path.join(store.root, "libraries.json");
   const settings = () =>
@@ -65,6 +76,15 @@ function createWorkflowService({
       credentials,
     });
   const runner = createWorkflowRunner({ store, models, settings, notify });
+  const { libraryText } = require("./workflow-library.cjs");
+  const library = require("./workflow-library.cjs").createLibraryService({
+    store,
+    libraryPath,
+    mimeOf,
+    material,
+    models,
+    settings,
+  });
   let restoring;
   async function exclusive(id, fn) {
     identifier(id);
@@ -106,7 +126,7 @@ function createWorkflowService({
   }
   async function importBytes(
     p,
-    { name, data, role = "custom", retry = false },
+    { name, data, role = "custom", retry = false, bindingId },
   ) {
     if (!ROLES.includes(role)) throw new Error("请选择有效的资料类别");
     if (!Buffer.isBuffer(data)) throw new Error("文件内容无效");
@@ -116,6 +136,8 @@ function createWorkflowService({
       existing = p.files.find(
         (f) =>
           f.kind === "original" &&
+          !f.superseded &&
+          (!bindingId || f.binding?.id === bindingId) &&
           f.role === role &&
           f.versions.at(-1).hash === hash,
       );
@@ -239,6 +261,7 @@ function createWorkflowService({
     const config = await settings();
     p.run.modelIds = { ...config.defaults, ...p.run.modelIds, ...input };
     p.run.modelConfigs = {};
+    p.run.slotImageModels = {};
     for (const role of ["analysis", "vision", "image"])
       p.run.modelConfigs[role] =
         config.models.find((m) => m.id === p.run.modelIds[role]) || null;
@@ -415,6 +438,8 @@ function createWorkflowService({
   }
   async function call(action, input = {}) {
     if (!input || typeof input !== "object") throw new Error("请求参数无效");
+    if (action === "profile.get") return personalProfile.get();
+    if (action === "profile.save") return personalProfile.save(input);
     if (
       restoring &&
       ![
@@ -556,7 +581,8 @@ function createWorkflowService({
       next.sources = old.sources || [];
       next.bindings = old.bindings || [];
       next.sessions = old.sessions?.length ? old.sessions : next.sessions;
-      next.activeSessionId = next.sessions[0].id;
+      next.activeSessionId =
+        next.sessions.find((s) => !s.archived && !s.deleted)?.id || "";
       next.history = { importedAt: stamp(), run: old.run };
       next.run.modelIds = old.run?.modelIds || {};
       await runner.persist(next, "资料包已导入，旧执行记录作为历史保留");
@@ -566,9 +592,57 @@ function createWorkflowService({
       await runner.pause(input.projectId);
       return hydrate(await store.get(input.projectId));
     }
-    if (action === "settings.save") {
-      if (!Array.isArray(input.models) || input.models.length > 100)
+    if (action === "settings.save" || action === "settings.groups") {
+      if (
+        action === "settings.save" &&
+        (!Array.isArray(input.models) || input.models.length > 100)
+      )
         throw new Error("模型配置无效");
+      const previous = await settings();
+      const sourceGroups = input.modelGroups ?? previous.modelGroups ?? [];
+      if (!Array.isArray(sourceGroups) || sourceGroups.length > 100)
+        throw new Error("模型分组无效");
+      const modelGroups = [];
+      for (const group of sourceGroups) {
+        identifier(group.id);
+        const name = String(group.name || "").trim();
+        if (!name || name.length > 60)
+          throw new Error("分组名称需为 1–60 个字符");
+        if (
+          modelGroups.some(
+            (g) =>
+              g.id === group.id || g.name.toLowerCase() === name.toLowerCase(),
+          )
+        )
+          throw new Error("分组名称或编号重复");
+        modelGroups.push({ id: group.id, name });
+      }
+      if (action === "settings.groups") {
+        const assignments = input.assignments || [];
+        if (!Array.isArray(assignments) || assignments.length > 100)
+          throw new Error("模型分组归属无效");
+        for (const item of assignments) {
+          if (
+            !previous.models.some((m) => m.id === item.id) ||
+            (item.groupId && !modelGroups.some((g) => g.id === item.groupId))
+          )
+            throw new Error("模型或分组不存在");
+        }
+        const grouped = previous.models.map((m) => {
+          const groupId =
+            assignments.find((a) => a.id === m.id)?.groupId ?? m.groupId ?? "";
+          return {
+            ...m,
+            groupId: modelGroups.some((g) => g.id === groupId) ? groupId : "",
+          };
+        });
+        await atomic(settingsPath, {
+          ...previous,
+          models: grouped,
+          modelGroups,
+        });
+        return settings();
+      }
       const cleaned = [];
       for (const m of input.models) {
         identifier(m.id);
@@ -583,6 +657,14 @@ function createWorkflowService({
         if (!String(m.modelId || "").trim()) throw new Error("请输入模型 ID");
         cleaned.push({
           id: m.id,
+          groupId: modelGroups.some(
+            (g) =>
+              g.id ===
+              (m.groupId ??
+                previous.models.find((v) => v.id === m.id)?.groupId),
+          )
+            ? (m.groupId ?? previous.models.find((v) => v.id === m.id)?.groupId)
+            : "",
           name: String(m.name || m.modelId).slice(0, 100),
           provider: String(m.provider || "自定义"),
           modelId: String(m.modelId).trim(),
@@ -617,8 +699,50 @@ function createWorkflowService({
       for (const v of Object.values(defaults))
         if (v && !cleaned.some((m) => m.id === v))
           throw new Error("默认模型不存在");
-      await atomic(settingsPath, { models: cleaned, defaults });
+      await atomic(settingsPath, { models: cleaned, defaults, modelGroups });
       return settings();
+    }
+    if (action === "settings.probe") {
+      const { modelBaseUrl, forwardModel } =
+        await import("../server/modelBridge.mjs");
+      const draft = input.config || {};
+      identifier(draft.id);
+      const config = Object.fromEntries(
+        [
+          "id",
+          "modelId",
+          "protocol",
+          "chatPath",
+          "modelsPath",
+          "imagePath",
+          "imageEditPath",
+          "imageAdapter",
+          "connectionMode",
+        ]
+          .filter((key) => draft[key] !== undefined)
+          .map((key) => [key, draft[key]]),
+      );
+      config.baseUrl = modelBaseUrl(draft.baseUrl, draft.protocol);
+      const token =
+        input.token ||
+        ((await credentials?.list()) || []).find(
+          (key) =>
+            key.id === config.id &&
+            key.baseUrl.replace(/\/$/, "") ===
+              config.baseUrl.replace(/\/$/, ""),
+        )?.key;
+      const result = await (probeForward || forwardModel)({
+        config,
+        token,
+        action: input.kind === "models" ? "models" : "connection",
+      });
+      return {
+        ok: result.ok,
+        error: result.error,
+        models: result.models,
+        modelAvailable: result.modelAvailable,
+        elapsedMs: result.elapsedMs,
+      };
     }
     if (action === "settings.test") {
       const config = (await settings()).models.find(
@@ -707,69 +831,8 @@ function createWorkflowService({
       if (runnerCount()) throw new Error("请暂停运行中的任务再备份");
       return { path: await store.backup() };
     }
-    if (action === "library.list") return read(libraryPath, []);
-    if (action === "library.remove") {
-      const all = await read(libraryPath, []),
-        items = all.filter((v) => v.id === input.id);
-      if (!items.length) throw new Error("资料不存在");
-      const archived = !items.at(-1).archived;
-      for (const item of items) item.archived = archived;
-      await atomic(libraryPath, all);
-      return all;
-    }
-    if (action === "library.save") {
-      if (!["assets", "brands", "prompts", "skills"].includes(input.type))
-        throw new Error("资料库类型无效");
-      const rows = await read(libraryPath, []),
-        existing = input.id
-          ? [...rows].reverse().find((v) => v.id === input.id)
-          : null;
-      const item = {
-        id: existing?.id || uuid(),
-        type: input.type,
-        name: String(input.name || "未命名资料").slice(0, 100),
-        tags: String(input.tags || "").slice(0, 300),
-        category: String(input.category || "").slice(0, 100),
-        text: String(input.text || ""),
-        version: (existing?.version || 0) + 1,
-        createdAt: existing?.createdAt || stamp(),
-        updatedAt: stamp(),
-        files: structuredClone(existing?.files || []),
-      };
-      if (item.text.length > 1000000) throw new Error("资料正文过长");
-      if (input.projectId && input.fileIds) {
-        const p = await store.get(input.projectId);
-        item.files = input.fileIds
-          .map((id) => p.files.find((f) => f.id === id))
-          .filter(Boolean)
-          .map((f) => ({ ...f, versions: [f.versions.at(-1)] }));
-      }
-      if (input.uploads)
-        for (const upload of input.uploads) {
-          const bytes = Buffer.from(upload.data, "base64"),
-            name = documentName(upload.name);
-          if (bytes.length > 64 * 1024 * 1024)
-            throw new Error("单份库资料超过 64 MB");
-          const blob = await store.object(bytes);
-          item.files.push({
-            id: uuid(),
-            name,
-            kind: "original",
-            role: input.type === "assets" ? "reference" : "training",
-            mime: mimeOf(name),
-            versions: [{ id: uuid(), ...blob, createdAt: stamp() }],
-          });
-        }
-      if (
-        input.type === "skills" &&
-        !item.text.trim() &&
-        !item.files.some((f) => /(^|\/)SKILL\.md$/i.test(f.name))
-      )
-        throw new Error("请提供 SKILL.md 或填写技能正文");
-      rows.push(item);
-      await atomic(libraryPath, rows);
-      return item;
-    }
+    if (action.startsWith("library.") && action !== "library.apply")
+      return library.call(action, input);
     if (action === "file.read") {
       const p = await store.get(input.projectId),
         file = p.files.find((f) => f.id === input.fileId);
@@ -811,17 +874,106 @@ function createWorkflowService({
       };
     }
     return exclusive(input.projectId, async (p) => {
+      if (action.startsWith("task.")) {
+        if (p.archived || p.deleted) throw new Error("请先恢复项目再执行任务");
+        if (
+          !p.sessions.some(
+            (s) => s.id === p.activeSessionId && !s.archived && !s.deleted,
+          )
+        )
+          throw new Error("请先新建或恢复一个对话");
+      }
+      if (
+        [
+          "project.pin",
+          "session.pin",
+          "session.rename",
+          "session.status",
+          "project.status",
+        ].includes(action)
+      ) {
+        const item = action.startsWith("session.")
+          ? p.sessions.find((s) => s.id === input.sessionId)
+          : p;
+        if (!item) throw new Error("对话不存在");
+        if (action.endsWith(".rename")) {
+          const name = String(input.name || "").trim();
+          if (!name || name.length > 120)
+            throw new Error("名称不能为空，且不能超过 120 个字符");
+          item.name = name;
+        } else if (action.endsWith(".pin")) {
+          if (typeof input.pinned !== "boolean")
+            throw new Error("置顶状态无效");
+          item.pinnedAt = input.pinned ? item.pinnedAt || stamp() : "";
+        } else {
+          if (!["active", "archived", "deleted"].includes(input.status))
+            throw new Error("状态无效");
+          item.archived = input.status === "archived";
+          item.deleted = input.status === "deleted";
+          if (action === "session.status") {
+            const active = p.sessions
+              .filter((s) => !s.archived && !s.deleted)
+              .sort((a, b) =>
+                (b.pinnedAt || "").localeCompare(a.pinnedAt || ""),
+              );
+            if (!active.some((s) => s.id === p.activeSessionId))
+              p.activeSessionId = active[0]?.id || "";
+          }
+        }
+        await runner.persist(p);
+        return hydrate(p);
+      }
+      if (action === "file.metadata") {
+        const file = p.files.find((f) => f.id === input.fileId);
+        if (!file) throw new Error("文件不存在");
+        if (input.label !== undefined) {
+          const label = safeName(input.label);
+          file.label = path.extname(label)
+            ? label
+            : label + path.extname(file.name);
+        }
+        if (input.status !== undefined) {
+          if (!["active", "archived", "deleted"].includes(input.status))
+            throw new Error("状态无效");
+          file.archived = input.status === "archived";
+          file.deleted = input.status === "deleted";
+        }
+        await runner.persist(p);
+        return hydrate(p);
+      }
+      if (action === "files.export") {
+        const files = p.files.filter((f) => input.fileIds?.includes(f.id));
+        if (!files.length) throw new Error("请选择要导出的文件");
+        const entries = {};
+        for (const [index, file] of files.entries())
+          entries[index + 1 + "-" + safeName(file.label || file.name)] =
+            await store.bytes(file);
+        const data = await new Promise((resolve, reject) =>
+          zip(entries, (error, result) =>
+            error ? reject(error) : resolve(result),
+          ),
+        );
+        return {
+          name: safeName(p.name) + "-素材.zip",
+          data: Buffer.from(data).toString("base64"),
+        };
+      }
       if (action === "project.rename") {
-        p.name = String(input.name || "未命名项目").slice(0, 100);
+        const name = String(input.name || "").trim();
+        if (!name || name.length > 120)
+          throw new Error("名称不能为空，且不能超过 120 个字符");
+        p.name = name;
         await runner.persist(p);
         return hydrate(p);
       }
       if (action === "project.archive") {
+        if (p.deleted) throw new Error("请从回收站恢复项目");
         p.archived = !p.archived;
         await runner.persist(p);
         return hydrate(p);
       }
       if (action === "session.create") {
+        if (p.archived || p.deleted) throw new Error("请先恢复项目再新建对话");
         const s = {
           id: uuid(),
           name: String(input.name || "新会话").slice(0, 80),
@@ -833,8 +985,13 @@ function createWorkflowService({
         return hydrate(p);
       }
       if (action === "session.select") {
-        if (!p.sessions.some((s) => s.id === input.sessionId))
-          throw new Error("会话不存在");
+        if (p.archived || p.deleted) throw new Error("请先恢复项目");
+        if (
+          !p.sessions.some(
+            (s) => s.id === input.sessionId && !s.archived && !s.deleted,
+          )
+        )
+          throw new Error("对话不存在或已归档，请先恢复对话");
         p.activeSessionId = input.sessionId;
         await runner.persist(p);
         return hydrate(p);
@@ -914,6 +1071,63 @@ function createWorkflowService({
         await runner.persist(p);
         return hydrate(p);
       }
+      if (action === "plan.selectDirection") {
+        const plan = await runner.getPlan(p);
+        if (!plan || input.signature !== planSignature(p, plan))
+          throw new Error("方案已更新，请重新查看后选择方向");
+        const direction = plan.directions?.find(
+          (d) => d.id === input.directionId,
+        );
+        if (!direction) throw new Error("方案方向不存在");
+        if (direction.id === plan.activeDirectionId) return hydrate(p);
+        const before = Object.fromEntries(
+          plan.slots.map((s) => [s.id, slotSignature(p, s)]),
+        );
+        const next = {
+          ...plan,
+          activeDirectionId: direction.id,
+          style: direction.style,
+          styleReason: direction.reason,
+          slots: structuredClone(direction.slots),
+          sampleSlotId: direction.sampleSlotId,
+          sampleReason: direction.sampleReason,
+        };
+        const issues = validatePlan(next, p);
+        if (issues.length) throw new Error(issues.join("\n"));
+        p.run.slotImageModels = {};
+        await runner.writePlan(p, next, `用户选择方案方向：${direction.title}`);
+        p.run.affected = next.slots
+          .filter((s) => before[s.id] !== slotSignature(p, s))
+          .map((s) => s.id);
+        p.run.state =
+          p.run.mode === "documents" ? "documents_ready" : "awaiting_plan";
+        runner.message(
+          p,
+          `已选择“${direction.title}”。${direction.reason}\n方案已保存，请查看并确认后再制作。`,
+          "plan",
+        );
+        await runner.persist(p, "方案方向已更新，等待确认");
+        return hydrate(p);
+      }
+      if (action === "task.message") {
+        const text = String(input.text || "").trim();
+        if (!text) throw new Error("请输入消息");
+        const route = require("./workflow-message.cjs").routeMessage(
+          text,
+          { ...p, plan: await runner.getPlan(p) },
+          input,
+        );
+        if (route.question) {
+          p.sessions
+            .find((s) => s.id === p.activeSessionId)
+            .messages.push({ id: uuid(), role: "user", text, at: stamp() });
+          runner.message(p, route.question);
+          await runner.persist(p);
+          return hydrate(p);
+        }
+        action = route.action;
+        input = { ...input, ...route };
+      }
       if (
         ["task.submit", "task.chat", "task.revise", "task.document"].includes(
           action,
@@ -935,6 +1149,14 @@ function createWorkflowService({
                 ? "single"
                 : "set";
           p.run.error = "";
+        }
+        if (input.analysisModelId) {
+          const chosen = (await settings()).models.find(
+            (m) =>
+              m.id === input.analysisModelId && m.capabilities.includes("text"),
+          );
+          if (!chosen) throw new Error("请选择已配置的对话模型");
+          input.analysisModel = structuredClone(chosen);
         }
         await runner.persist(p);
         return runner.start(
@@ -1081,18 +1303,52 @@ function createWorkflowService({
           item = rows.find(
             (v) => v.id === input.id && v.version === input.version,
           );
-        if (!item || item.archived) throw new Error("库资料版本不可用");
+        if (!item || item.archived || item.deleted)
+          throw new Error("库资料版本不可用");
+        if (
+          input.expectedRevision !== undefined &&
+          input.expectedRevision !== p.revision
+        )
+          throw new Error("项目已变化，请重新预览应用影响");
+        if (
+          input.expectedLibraryVersion !== undefined &&
+          rows.filter((v) => v.id === item.id).at(-1)?.version !==
+            input.expectedLibraryVersion
+        )
+          throw new Error("库资料已更新，请重新预览");
         if (
           p.bindings.some((b) => b.id === item.id && b.version === item.version)
         )
           return hydrate(p);
         const role = item.type === "assets" ? "reference" : "training";
-        if (item.text) {
+        const previousIds = new Set(
+          p.files
+            .filter(
+              (f) =>
+                (item.type === "brands"
+                  ? f.binding?.type === "brands"
+                  : f.binding?.id === item.id) && !f.superseded,
+            )
+            .map((f) => f.id),
+        );
+        for (const f of p.files)
+          if (
+            previousIds.has(f.id) ||
+            f.sourceIds?.some((id) => previousIds.has(id))
+          )
+            f.superseded = true;
+        p.bindings = p.bindings.filter((b) =>
+          item.type === "brands" ? b.type !== "brands" : b.id !== item.id,
+        );
+        const body = libraryText(item);
+        if (body) {
           const file = await importBytes(p, {
-            name: `${item.name}.md`,
-            data: Buffer.from(item.text),
+            name: safeName(item.name) + ".md",
+            bindingId: item.id,
+            data: Buffer.from(body),
             role,
           });
+          file.superseded = false;
           file.binding = {
             id: item.id,
             version: item.version,
@@ -1107,9 +1363,14 @@ function createWorkflowService({
             continue;
           const added = await importBytes(p, {
             name: file.label || file.name,
+            bindingId: item.id,
             data: await store.bytes(file),
             role,
           });
+          added.superseded = false;
+          for (const derived of p.files)
+            if (derived.sourceIds?.includes(added.id))
+              derived.superseded = false;
           added.binding = {
             id: item.id,
             version: item.version,
@@ -1123,7 +1384,7 @@ function createWorkflowService({
           type: item.type,
         });
         p.run.state = "awaiting_input";
-        await runner.persist(p, "已引用指定资料版本");
+        await runner.persist(p, "已引用指定资料版本，请核对并更新方案");
         return hydrate(p);
       }
       if (action === "project.reuse") {
@@ -1138,7 +1399,14 @@ function createWorkflowService({
         next.reusedFrom = p.id;
         next.bindings = structuredClone(p.bindings);
         next.run.modelIds = structuredClone(p.run.modelIds);
-        next.run.state = "intake";
+        const reusedPlan = await runner.getPlan(next);
+        if (reusedPlan) {
+          next.run.total = reusedPlan.slots.length;
+          next.run.sampleSlotId = reusedPlan.sampleSlotId;
+          next.run.style = reusedPlan.style || "";
+          await freezeModels(next);
+        }
+        next.run.state = reusedPlan ? "awaiting_plan" : "intake";
         await runner.persist(next, "已复用资料，审批和运行记录未继承");
         return hydrate(next);
       }
@@ -1179,6 +1447,7 @@ function createWorkflowService({
     recover,
     close: async () => {
       await restoring;
+      await library.close();
       await runner.close();
       await Promise.all([...mutations.values()].map((t) => t.done));
     },

@@ -10,6 +10,7 @@ const {
   snapshot,
   planMarkdown,
   PLAN_SCHEMA,
+  requestedDirectionCount,
 } = require("./workflow-plan.cjs");
 const { readImageSource } = require("./image-files.cjs");
 const SYSTEM =
@@ -25,8 +26,10 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
     notify({ projectId: p.id, revision: p.revision, label: p.run.label });
   }
   function message(p, text, kind = "message") {
-    const session =
-      p.sessions.find((s) => s.id === p.activeSessionId) || p.sessions[0];
+    const session = p.sessions.find(
+      (s) => s.id === p.activeSessionId && !s.archived && !s.deleted,
+    );
+    if (!session) return;
     session.messages.push({
       id: uuid(),
       role: "assistant",
@@ -38,9 +41,12 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
   async function configuration(p, role) {
     const config = await settings();
     const id = p.run.modelIds[role] || config.defaults[role];
-    const model = p.run.modelConfigs
-      ? p.run.modelConfigs[role]
-      : config.models.find((m) => m.id === id);
+    const model =
+      role === "analysis" && p.run.execution?.analysisModel
+        ? p.run.execution.analysisModel
+        : p.run.modelConfigs
+          ? p.run.modelConfigs[role]
+          : config.models.find((m) => m.id === id);
     const capability =
       role === "image" ? "image" : role === "vision" ? "vision" : "text";
     if (!model || !model.capabilities.includes(capability))
@@ -113,7 +119,9 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
   }
   async function observations(p, signal) {
     const rows = [];
-    for (const source of p.sources) {
+    for (const source of p.sources.filter(
+      (s) => !p.files.find((f) => f.id === s.fileId)?.superseded,
+    )) {
       signal.throwIfAborted();
       if (source.status !== "ready") {
         rows.push({
@@ -210,6 +218,20 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
     return content ? JSON.parse(content) : null;
   }
   async function writePlan(p, plan, reason) {
+    if (plan.directions?.length && plan.activeDirectionId) {
+      plan.directions = plan.directions.map((d) =>
+        d.id === plan.activeDirectionId
+          ? {
+              ...d,
+              style: plan.style,
+              reason: plan.styleReason || d.reason,
+              slots: structuredClone(plan.slots),
+              sampleSlotId: plan.sampleSlotId,
+              sampleReason: plan.sampleReason,
+            }
+          : d,
+      );
+    }
     const issues = validatePlan(plan, p);
     if (p.run.mode === "single" && plan.slots.length !== 1)
       issues.push("单图任务只能包含一个图位，请调整图需或改为完整制作");
@@ -259,6 +281,7 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
       evidence,
       documents,
       history: p.sessions
+        .filter((s) => !s.archived && !s.deleted)
         .flatMap((s) => s.messages)
         .filter((m) => m.role === "user")
         .map((m) => m.text),
@@ -271,7 +294,7 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
     await persist(p, "编写完整制作方案与逐图提示词");
     const result = await text(
       p,
-      `任务：${p.run.goal}\n模式：${p.run.mode}${p.run.mode === "single" ? "，只安排一个图位" : ""}。完整沿用用户已有画面方案和准确文案，仅补缺口；不要强制三方向或联网研究。每个颜色/语言变体单独一个稳定图位 ID。原文缺少且影响制作的参数或证据放到 gaps，不自行编造。referenceIds 使用实际可见图片的文件 ID，sourceIds 使用原图需文件 ID。默认只选一张代表样图。\n可用图片目录：${JSON.stringify(p.files.filter((f) => f.kind !== "output" && f.mime.startsWith("image/")).map((f) => ({ id: f.id, name: f.name, role: f.role })))}\n资料：${context}\n返回 {"product":"有来源的产品档案 Markdown","rules":"明确要求 Markdown","gaps":["关键缺口"],"plan":${JSON.stringify(PLAN_SCHEMA)}}。已有图需中图位 ID 保持不变。不允许输出批准信息。`,
+      `任务：${p.run.goal}\n模式：${p.run.mode}${p.run.mode === "single" ? "，只安排一个图位" : ""}。完整沿用用户已有画面方案和准确文案，仅补缺口；不要强制三方向或联网研究。styleReason 必须清楚解释选择此风格的产品依据、用户图需和参考依据，不编造理由。用户明确要求多个方案时，严格按指定数量和方向生成 directions 数组，每项包含 id、title、style、reason、完整 slots、sampleSlotId、sampleReason；顶层 activeDirectionId 指向默认方向，顶层 style、styleReason、slots、sampleSlotId、sampleReason 与默认方向一致。各方向都必须可直接制作，沿用相同图位 ID。不默认扩展方向数量；未要求多方案则无需 directions。用户上传的多个完整方案沿用原方案，只补缺项。每个颜色/语言变体单独一个稳定图位 ID。原文缺少且影响制作的参数或证据放到 gaps，不自行编造。referenceIds 使用实际可见图片的文件 ID，sourceIds 使用原图需文件 ID。默认只选一张代表样图。\n可用图片目录：${JSON.stringify(p.files.filter((f) => f.kind !== "output" && !f.superseded && f.mime.startsWith("image/")).map((f) => ({ id: f.id, name: f.name, role: f.role })))}\n资料：${context}\n返回 {"product":"有来源的产品档案 Markdown","rules":"明确要求 Markdown","gaps":["关键缺口"],"plan":${JSON.stringify(PLAN_SCHEMA)}}。已有图需中图位 ID 保持不变。不允许输出批准信息。`,
       [],
       "analysis",
       signal,
@@ -295,13 +318,16 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
         reason: "从明确要求建立",
       });
     let issues = [];
+    let suppliedPlan = false;
     // A complete uploaded canonical plan is authoritative; the model only fills
     // genuinely missing fields. Uploading it is never an approval.
     if (
       !(await getPlan(p)) &&
       !/(重新策划|重做方案|替代方案)/.test(p.run.goal)
     ) {
-      for (const source of p.sources) {
+      for (const source of p.sources.filter(
+        (s) => !p.files.find((f) => f.id === s.fileId)?.superseded,
+      )) {
         const f = p.files.find((v) => v.id === source.fileId);
         if (f?.role !== "requirements" || !f.label?.endsWith(".json")) continue;
         let supplied;
@@ -324,11 +350,28 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
           if (!validatePlan(supplied, p).length) {
             result.plan = supplied;
             result.gaps = [];
+            suppliedPlan = true;
             break;
           }
         } catch {}
       }
     }
+    const requestedDirections = requestedDirectionCount(p.run.goal);
+    if (
+      !suppliedPlan &&
+      result.plan?.slots?.length &&
+      !result.plan.styleReason?.trim()
+    )
+      result.gaps.push(
+        "方案缺少风格选择依据，需要结合产品、图需与参考补充后再确认。",
+      );
+    if (
+      requestedDirections &&
+      (result.plan?.directions?.length || 1) !== requestedDirections
+    )
+      result.gaps.push(
+        `本次要求 ${requestedDirections} 个方案方向，当前只返回 ${result.plan?.directions?.length || 1} 个，需要补齐后再确认。`,
+      );
     if (result.plan?.slots?.length)
       issues = await writePlan(p, result.plan, "整理制作方案");
     else if (!result.gaps.length) throw new Error("模型没有提供可执行图需");
@@ -439,7 +482,8 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
       )
     )
       throw new Error("该图位存在待核对请求，请先查询原任务");
-    const config = await configuration(p, "image");
+    const config =
+      p.run.slotImageModels?.[slot.id] || (await configuration(p, "image"));
     const job = {
       id: uuid(),
       slotId: slot.id,
@@ -449,6 +493,8 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
       createdAt: stamp(),
       callId: uuid(),
       baseJobId,
+      sessionId: p.activeSessionId,
+      executionId: p.run.execution?.id,
     };
     p.run.jobs.push(job);
     await persist(p, `生成 ${slot.title}`);
@@ -603,6 +649,17 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
     );
     await persist(p, "等待采用或返修");
   }
+  function revisionLabel(p, slotIds) {
+    if (!slotIds.length) return "方案没有影响图片，无需返修";
+    const incomplete = slotIds.some(
+      (id) =>
+        [...p.run.jobs].reverse().find((job) => job.slotId === id)?.status !==
+        "completed",
+    );
+    return incomplete
+      ? "返修未完成，请查看失败原因或待处理项"
+      : "返修完成，等待核对";
+  }
   async function revise(p, input, signal) {
     const plan = await getPlan(p);
     if (!plan) throw new Error("请先建立制作方案");
@@ -631,9 +688,10 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
             .find((j) => j.slotId === slot.id && j.fileId)?.id;
         await generate(p, slot, plan, signal, base);
       }
+      const label = revisionLabel(p, p.run.pendingRevision.affected);
       delete p.run.pendingRevision;
       p.run.state = "awaiting_review";
-      return persist(p, "返修已恢复，等待核对");
+      return persist(p, label);
     }
     if (!["slot", "global", "add"].includes(input.scope))
       throw new Error("请选择本轮修改的图位或整套范围");
@@ -750,9 +808,11 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
         p.run.mode === "documents" ? "documents_ready" : "awaiting_plan";
     await persist(
       p,
-      input.generate && input.scope === "slot"
-        ? "返修完成，等待核对"
-        : "修改已保存，等待方案确认",
+      input.generate && input.scope === "slot" && p.run.mode !== "documents"
+        ? revisionLabel(p, affected)
+        : p.run.mode === "documents"
+          ? "修改已保存，文档已完成"
+          : "修改已保存，等待方案确认",
     );
   }
   function start(p, kind, input = {}) {
@@ -761,6 +821,13 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
     p.run.resumeKind = kind;
     p.run.resumeInput = input;
     p.run.error = "";
+    p.run.execution = {
+      id: uuid(),
+      sessionId: p.activeSessionId,
+      kind,
+      at: stamp(),
+      analysisModel: input.analysisModel,
+    };
     const promise = Promise.resolve()
       .then(async () => {
         if (kind === "analyze") return analyze(p, abort.signal);
@@ -844,9 +911,57 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
               ["unknown", "submitting", "recoverable"].includes(j.status),
           );
           if (unknown) throw new Error("先核对原请求结果，不能重复提交");
-          await generate(p, slot, plan, abort.signal, input.baseJobId);
+          if (input.imageModelId) {
+            if (input.signature !== sig)
+              throw new Error("方案已更新，请重新查看后选择返修模型");
+            if (p.run.mode === "documents")
+              throw new Error("当前任务只交付文档，不能调用生图");
+            const selected = (await settings()).models.find(
+              (m) =>
+                m.id === input.imageModelId && m.capabilities.includes("image"),
+            );
+            if (!selected) throw new Error("请选择已配置的生图模型");
+            const current =
+              p.run.slotImageModels?.[slot.id] ||
+              (await configuration(p, "image"));
+            if (digest(current) !== digest(selected)) {
+              p.run.slotImageModels = {
+                ...p.run.slotImageModels,
+                [slot.id]: structuredClone(selected),
+              };
+              p.run.affected = [slot.id];
+              input.signature = planSignature(p, plan);
+              p.run.approvals.push({
+                id: uuid(),
+                kind: "repair",
+                signature: input.signature,
+                slotIds: [slot.id],
+                at: stamp(),
+                actor: "user",
+                imageModelId: selected.id,
+              });
+              message(
+                p,
+                `${slot.title} 本次返修使用 ${selected.name}；其他图位保持原模型和图片。`,
+                "change",
+              );
+              await persist(p, "已确认单图返修模型");
+            }
+          }
+          const result = await generate(
+            p,
+            slot,
+            plan,
+            abort.signal,
+            input.baseJobId,
+          );
           p.run.state = "awaiting_review";
-          return persist(p, "图位生成完成");
+          return persist(
+            p,
+            result.status === "completed"
+              ? "图位生成完成"
+              : "图位未完成，请查看失败原因或待处理项",
+          );
         }
         if (kind === "check") {
           const job = p.run.jobs.find((j) => j.id === input.jobId);

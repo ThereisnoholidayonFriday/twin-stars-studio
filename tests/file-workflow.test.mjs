@@ -80,6 +80,113 @@ async function batch(t) {
   return p;
 }
 describe("file-driven production workflow", () => {
+  it("keeps confirmation blocked when requested directions or their style rationale are missing", async () => {
+    const t = await setup();
+    const invoke = t.f.models.invoke;
+    t.f.models.invoke = async (request) => {
+      const response = await invoke(request);
+      if (request.payload.prompt.startsWith("任务：")) {
+        const value = JSON.parse(response.text);
+        delete value.plan.styleReason;
+        response.text = JSON.stringify(value);
+      }
+      return response;
+    };
+    await t.call("task.message", { text: "给我两个方案" });
+    const p = await t.wait();
+    expect(p.run.state).toBe("awaiting_input");
+    expect(p.run.gaps.join(" ")).toContain("2 个方案方向");
+    expect(p.run.gaps.join(" ")).toContain("风格选择依据");
+    await expect(
+      t.call("task.confirmPlan", { signature: p.planSignature }),
+    ).rejects.toThrow();
+    expect(p.run.jobs).toHaveLength(0);
+  });
+  it("routes a simple message with its selected text model without generating or changing image settings", async () => {
+    const t = await setup();
+    const alternate = {
+      ...settings.models[0],
+      id: "chosen-text",
+      name: "选中的对话模型",
+    };
+    await t.call("settings.save", {
+      ...settings,
+      models: [...settings.models, alternate],
+    });
+    await t.call("task.message", {
+      text: "只出方案与提示词",
+      analysisModelId: alternate.id,
+    });
+    const p = await t.wait();
+    expect(p.run.state).toBe("documents_ready");
+    expect(
+      t.f.calls.find((c) => c.payload.prompt.startsWith("任务：")).model.id,
+    ).toBe(alternate.id);
+    expect(p.run.modelConfigs.image.id).toBe(settings.defaults.image);
+    expect(p.run.jobs).toHaveLength(0);
+    await t.call("task.message", { text: "背景改一下" });
+    const after = await t.get();
+    expect(after.sessions[0].messages.at(-1).text).toContain("哪张图片");
+    expect(after.plan).toEqual(p.plan);
+  });
+  it("switches between complete requested directions with version checking and new approval, preserving previous image files", async () => {
+    const t = await setup();
+    let p = await batch(t);
+    const plan = structuredClone(p.plan);
+    const second = {
+      id: "warm",
+      title: "暖色庭院",
+      style: "暖色庭院",
+      reason: "用户要求庭院场景，暖色光线强调使用氛围。",
+      slots: plan.slots.map((s) => ({
+        ...s,
+        scene: "庭院",
+        style: "暖色庭院",
+        prompt: s.prompt + " 庭院暖色光线",
+      })),
+      sampleSlotId: plan.sampleSlotId,
+      sampleReason: plan.sampleReason,
+    };
+    plan.activeDirectionId = "natural";
+    plan.styleReason = "按产品资料保留真实颜色，简洁背景突出结构。";
+    plan.directions = [
+      {
+        id: "natural",
+        title: "自然简洁",
+        reason: plan.styleReason,
+        ...structuredClone(p.plan),
+      },
+      second,
+    ];
+    await t.s.runner.writePlan(p, plan, "用户提供两个方向");
+    await t.s.store.save(p);
+    p = await t.get();
+    const before = p;
+    p = await t.call("plan.selectDirection", {
+      directionId: "warm",
+      signature: p.planSignature,
+    });
+    expect(p.plan.activeDirectionId).toBe("warm");
+    expect(p.plan.styleReason).toBe(second.reason);
+    expect(p.plan.slots).toEqual(second.slots);
+    expect(p.run.state).toBe("awaiting_plan");
+    expect(p.run.jobs).toEqual(before.run.jobs);
+    expect(p.run.approvals.some((a) => a.signature === p.planSignature)).toBe(
+      false,
+    );
+    expect(t.f.counts().imageCount).toBe(6);
+    await expect(
+      t.call("plan.selectDirection", {
+        directionId: "natural",
+        signature: before.planSignature,
+      }),
+    ).rejects.toThrow("方案已更新");
+    p = await t.call("plan.selectDirection", {
+      directionId: "natural",
+      signature: p.planSignature,
+    });
+    expect(p.plan.slots).toEqual(before.plan.slots);
+  });
   it("restores verified backups without overwriting current projects or libraries and preserves completed version bindings", async () => {
     const t = await setup();
     const item = await t.call("library.save", {
@@ -225,6 +332,108 @@ describe("file-driven production workflow", () => {
     expect(p.plan.slots[0].title).toBe(slot.title);
     expect(p.run.approvals).toHaveLength(0);
     expect(t.f.counts().imageCount).toBe(0);
+  });
+  it("reports a rejected repair as incomplete without repeating successful slots or the rejected request", async () => {
+    const t = await setup();
+    const before = await batch(t);
+    const original = t.f.models.invoke;
+    let submissions = 0;
+    t.f.models.invoke = async (req) => {
+      if (req.action === "image") {
+        submissions++;
+        t.f.records.set(req.callId, { status: "failed" });
+        throw Object.assign(Error("HTTP 403 · 账户额度不足"), {
+          httpStatus: 403,
+        });
+      }
+      return original(req);
+    };
+    await t.call("task.revise", {
+      text: "第3张背景改为庭院",
+      scope: "slot",
+      slotIds: ["image-3"],
+      generate: true,
+    });
+    const after = await t.wait();
+    expect(after.run.label).toContain("返修未完成");
+    expect(after.run.jobs.at(-1).status).toBe("failed");
+    expect(after.run.jobs.at(-1).error).toContain("额度不足");
+    expect(after.run.jobs.slice(0, 6)).toEqual(before.run.jobs);
+    expect(submissions).toBe(1);
+    expect(after.run.state).toBe("awaiting_review");
+  });
+  it("switches a retry model only for the chosen slot, retaining other adopted images and the repair base", async () => {
+    const t = await setup();
+    let p = await batch(t);
+    await t.call("image.decide", {
+      jobIds: p.run.jobs.map((j) => j.id),
+      decision: "adopt",
+    });
+    const before = await t.get();
+    const backup = {
+      ...settings.models[1],
+      id: "backup-image",
+      name: "备用模型",
+      baseUrl: "https://backup.invalid/v1",
+    };
+    await t.call("settings.save", {
+      ...settings,
+      models: [...settings.models, backup],
+    });
+    await t.call("task.retry", {
+      slotId: "image-3",
+      baseJobId: p.run.jobs[2].id,
+      imageModelId: backup.id,
+      signature: p.planSignature,
+    });
+    p = await t.wait();
+    expect(p.run.jobs).toHaveLength(7);
+    expect(p.run.jobs.slice(0, 6)).toEqual(before.run.jobs);
+    expect(p.run.modelConfigs).toEqual(before.run.modelConfigs);
+    expect(p.run.jobs.at(-1).snapshot.models.image).toEqual(
+      expect.objectContaining(backup),
+    );
+    expect(p.run.jobs.at(-1).snapshot.styleReference.jobId).toBe(
+      before.run.jobs[2].id,
+    );
+    expect(t.f.calls.filter((c) => c.action === "image").at(-1).model.id).toBe(
+      backup.id,
+    );
+    for (const slot of p.plan.slots.filter((s) => s.id !== "image-3")) {
+      expect(p.signatures[slot.id]).toBe(before.signatures[slot.id]);
+      expect(p.adopted[slot.id]).toBe(before.adopted[slot.id]);
+    }
+    expect(p.signatures["image-3"]).not.toBe(before.signatures["image-3"]);
+    expect(p.adopted["image-3"]).toBe("");
+    expect(p.run.approvals.at(-1)).toEqual(
+      expect.objectContaining({
+        kind: "repair",
+        actor: "user",
+        slotIds: ["image-3"],
+        signature: p.planSignature,
+        imageModelId: backup.id,
+      }),
+    );
+    await t.call("image.decide", {
+      jobIds: [p.run.jobs.at(-1).id],
+      decision: "adopt",
+    });
+    const pack = await t.call("delivery.export");
+    expect(pack.items.filter((i) => i.status === "missing")).toHaveLength(0);
+    await t.call("task.retry", {
+      slotId: "image-3",
+      imageModelId: backup.id,
+      signature: before.planSignature,
+    });
+    p = await t.wait();
+    expect(p.run.error).toContain("方案已更新");
+    expect(p.run.jobs).toHaveLength(7);
+    const reused = await t.call("project.reuse");
+    expect(reused.run.slotImageModels).toEqual({});
+    expect(reused.run.total).toBe(6);
+    expect(reused.run.state).toBe("awaiting_plan");
+    expect(reused.run.modelConfigs.image.id).toBe(settings.defaults.image);
+    expect(reused.run.approvals).toHaveLength(0);
   });
   it("continues other slots after a definite image failure and exports an accurate partial delivery", async () => {
     const t = await setup();

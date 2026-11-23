@@ -49,8 +49,10 @@ async function run({ window, service, output, app, errors }) {
   };
   try {
     await service.call("settings.save", settings);
-    await wait(() => js("!!document.querySelector('.welcome')"), "工作台启动");
-    await input(".welcome input", "六图完整验收");
+    await wait(() => js("!!document.querySelector('.studio-shell')"), "工作台启动");
+    await click("新建项目");
+    await wait(() => js("!!document.querySelector('dialog[open] input[aria-label=项目名称]')"), "新建项目弹窗");
+    await input("input[aria-label=项目名称]", "六图完整验收");
     await click("创建项目");
     let p;
     await wait(async () => {
@@ -63,6 +65,8 @@ async function run({ window, service, output, app, errors }) {
     }, "新建项目");
     const f = await fixture();
     async function upload(role, label, name, data) {
+      await wait(() => js(`!!document.querySelector('button[aria-controls="project-upload-${role}"]')`), "上传分组就绪 " + role);
+      await js(`document.querySelector('button[aria-controls="project-upload-${role}"]').click()`);
       await wait(
         () =>
           js(
@@ -96,11 +100,12 @@ async function run({ window, service, output, app, errors }) {
       async () => (await service.store.get(p.id)).run.state === "awaiting_plan",
       "完成方案",
     );
-    await click("图需");
+    await js("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('图需概览')).click()");
     await wait(
       () => js("!!document.querySelector('.inspector-body textarea')"),
       "图需编辑器就绪",
     );
+    await js("document.querySelector('.requirement-editor').open=true");
     await input(".inspector-body textarea", "用户未保存的风格草稿");
     await service.runner.idle(p.id);
     const planBefore = await service.hydrate(await service.store.get(p.id));
@@ -165,17 +170,17 @@ async function run({ window, service, output, app, errors }) {
       );
     }, "连续完成其余五张");
     await wait(
-      () => js("document.querySelectorAll('.image-card').length===6"),
+      () => js("document.querySelectorAll('.history-image').length===6"),
       "显示六张实际结果",
     );
     const originalJobs = (await service.store.get(p.id)).run.jobs.map(
       (j) => j.id,
     );
-    await js("document.querySelectorAll('.image-select input')[2].click()");
-    await click("返修选中项");
+    await js("document.querySelectorAll('.history-image input')[2].click()");
+    await click("返修");
     await input(
       'textarea[aria-label="任务要求"]',
-      "第 3 张背景换成庭院，其他不动",
+      "返修这张图片：第 3 张背景换成庭院，其他不动",
     );
     await send();
     await wait(async () => {
@@ -195,15 +200,19 @@ async function run({ window, service, output, app, errors }) {
     await wait(
       () =>
         js(
-          "document.querySelectorAll('.image-card')[2].textContent.includes('2 个版本')",
+          "document.querySelectorAll('.history-image').length===7&&document.querySelectorAll('.history-image')[2].textContent.includes('旧版本')",
         ),
       "显示返修新版本并保留其他五张",
     );
-    await js(
-      "[...document.querySelectorAll('.image-select input')].filter(el=>!el.checked).forEach(el=>el.click())",
-    );
+    await js("[...document.querySelectorAll('.history-image input')].filter(el=>el.checked).forEach(el=>el.click())");
     await new Promise((r) => setTimeout(r, 200));
-    await click("采用选中项");
+    await js("[...document.querySelectorAll('.history-image')].filter(el=>!el.textContent.includes('旧版本')).forEach(el=>el.querySelector('input').click())");
+    await wait(() => js("[...document.querySelectorAll('.history-results footer button')].filter(b=>b.textContent.trim()==='采用'&&!b.disabled).length===3"), "各历史批次可采用");
+    for (let index = 0; index < 3; index++) {
+      await wait(() => js(`!document.querySelectorAll('.history-results')[${index}].querySelector('footer button').disabled`), `第 ${index + 1} 批结果可采用`);
+      await js(`document.querySelectorAll('.history-results')[${index}].querySelector('footer button').click()`);
+      await wait(async () => Object.values((await service.hydrate(await service.store.get(p.id))).adopted).filter(Boolean).length === [1, 5, 6][index], `第 ${index + 1} 批采用已保存`);
+    }
     await wait(
       async () =>
         Object.values(
@@ -237,7 +246,7 @@ async function run({ window, service, output, app, errors }) {
     await wait(
       () =>
         js(
-          "document.querySelector('.inspector-tabs button.active')?.textContent==='方案'&&document.querySelector('.task-status')?.textContent.includes('6 已采用')",
+          "!!document.querySelector('.direction-strip')&&document.querySelector('.task-status')?.textContent.includes('6 已采用')",
         ),
       "最终界面状态同步",
     );
@@ -271,7 +280,19 @@ async function run({ window, service, output, app, errors }) {
     ])
       if (text.includes(removed)) throw Error("已移除模块仍显示：" + removed);
     const issues = await js(
-      "[...document.querySelectorAll('button,input,textarea,select')].filter(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().right>innerWidth+2).map(e=>e.outerHTML.slice(0,100))",
+      `(()=>{
+        const issues=[...document.querySelectorAll('button,input,textarea,select')].filter(e=>{
+          const rect=e.getBoundingClientRect();
+          if(!rect.width||!rect.height)return false;
+          let right=rect.right;
+          for(let parent=e.parentElement;parent;parent=parent.parentElement){
+            if(/auto|scroll|hidden|clip/.test(getComputedStyle(parent).overflowX))right=Math.min(right,parent.getBoundingClientRect().right);
+          }
+          return right>innerWidth+2;
+        }).map(e=>e.outerHTML.slice(0,100));
+        if(document.documentElement.scrollWidth>innerWidth+2)issues.push('页面宽度溢出');
+        return issues;
+      })()`,
     );
     if (issues.length) throw Error("界面横向溢出 " + issues.join(","));
     await click("复用为新任务");
@@ -285,12 +306,15 @@ async function run({ window, service, output, app, errors }) {
     const reused = await service.store.get(reusedId);
     if (reused.run.jobs.length || reused.run.approvals.length)
       throw Error("复用继承了旧制作或确认记录");
-    await click("设置与恢复");
+    await wait(() => js("document.querySelector('.task-header h1')?.textContent.includes('新任务')&&[...document.querySelectorAll('.project-tools button')].some(b=>b.textContent.trim()==='复用为新任务'&&!b.disabled)"), "新项目界面完成切换");
+    await click("设置与连接");
     await wait(
-      () => js("document.querySelectorAll('.model-card').length===2"),
+      () => js("document.querySelectorAll('.configured-model').length===2"),
       "模型设置已载入",
     );
-    await input(".model-card input", "未保存的模型名称");
+    await js("document.querySelector('button[aria-label^=\"编辑模型 \"]').click()");
+    await wait(() => js("!!document.querySelector('dialog[open]')"), "模型弹窗就绪");
+    await input("dialog input[placeholder='默认使用模型 ID']", "未保存的模型名称");
     await service.call("project.rename", {
       projectId: reusedId,
       name: "触发工作台刷新",
@@ -298,27 +322,27 @@ async function run({ window, service, output, app, errors }) {
     await wait(
       () =>
         js(
-          "document.querySelector('.sidebar').textContent.includes('触发工作台刷新')",
+          `window.workflow.call('project.get',{projectId:${JSON.stringify(reusedId)}}).then(p=>p.name==='触发工作台刷新')`,
         ),
       "后台刷新已到达设置页面",
     );
     if (
       !(await js(
-        "document.querySelector('.model-card input').value==='未保存的模型名称'",
+        "document.querySelector('dialog input[placeholder=\"默认使用模型 ID\"]').value==='未保存的模型名称'",
       ))
     )
       throw Error("后台刷新覆盖了模型草稿");
     await input(
-      ".model-card input[placeholder='https://api.example.com/v1']",
+      "dialog input[placeholder='https://api.example.com/v1']",
       "https://example.invalid/v1/chat/completions",
     );
     await input(
-      ".model-card input[type=password]",
+      "dialog input[type=password]",
       "offline-validation-placeholder",
     );
-    await click("保存设置");
+    await click("保存配置");
     await wait(
-      () => js("document.body.innerText.includes('模型配置与密钥已保存')"),
+      () => js("document.body.innerText.includes('模型配置已保存')&&!document.querySelector('dialog[open]')"),
       "保存规范化接口与加密凭据",
     );
     const bindingCorrect = await js(

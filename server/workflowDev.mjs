@@ -12,13 +12,16 @@ export default function workflowDev() {
           credentials: { list: async () => [] },
         });
       server.middlewares.use("/api/workflow", async (req, res) => {
+        const address = server.httpServer?.address();
+        const port = address && typeof address === "object" ? address.port : null;
+        const localOrigins = port
+          ? [`http://localhost:${port}`, `http://127.0.0.1:${port}`]
+          : [];
         if (
           req.method !== "POST" ||
           req.headers["x-workflow"] !== "local" ||
           (req.headers.origin &&
-            !/^http:\/\/(localhost|127\.0\.0\.1):5173$/.test(
-              req.headers.origin,
-            ))
+            !localOrigins.includes(req.headers.origin))
         ) {
           res.writeHead(403);
           res.end();

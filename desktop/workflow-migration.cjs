@@ -154,9 +154,15 @@ async function migrate({
     if (!library.some((i) => i.legacyId === brand.id && i.type === "brands")) {
       const files = [];
       for (const document of [
-        ...(brand.brandDocuments || []),
-        ...(brand.brandFontDocuments || []),
-        ...(brand.brandLogoDocuments || []),
+        ...(brand.brandDocuments || []).map((d) => ({ ...d, group: "manual" })),
+        ...(brand.brandFontDocuments || []).map((d) => ({
+          ...d,
+          group: "font",
+        })),
+        ...(brand.brandLogoDocuments || []).map((d) => ({
+          ...d,
+          group: "logo",
+        })),
       ]) {
         if (document.content) {
           const blob = await store.object(Buffer.from(document.content));
@@ -164,6 +170,7 @@ async function migrate({
             id: uuid(),
             name: uuid() + ".md",
             label: (document.name || "品牌文档") + ".md",
+            group: document.group,
             mime: "text/markdown",
             kind: "original",
             role: "training",
@@ -179,6 +186,7 @@ async function migrate({
               id: uuid(),
               name: uuid() + ".png",
               label: image.name || document.name,
+              group: document.group,
               mime: "image/png",
               kind: "original",
               role: "training",
@@ -197,9 +205,12 @@ async function migrate({
         legacyId: brand.id,
         type: "brands",
         name: brand.brand || "导入品牌",
-        text: [brand.brandRules, JSON.stringify(brand.brandGuidance || {})]
-          .filter(Boolean)
-          .join("\n\n"),
+        text: brand.brandRules || "",
+        metadata: {
+          layout: brand.brandGuidance?.layout || "",
+          colors: brand.brandGuidance?.colors || "",
+        },
+        archived: !!brand.archivedAt,
         tags: "旧工作空间",
         category: "导入",
         version: 1,
@@ -210,22 +221,49 @@ async function migrate({
     }
   }
   for (const prompt of state.promptLibrary || [])
-    if (!library.some((i) => i.legacyId === prompt.id && i.type === "prompts"))
+    if (
+      !library.some((i) => i.legacyId === prompt.id && i.type === "prompts")
+    ) {
+      const files = [];
+      if (prompt.preview) {
+        const bytes = await imageBytes(prompt.preview);
+        if (bytes) {
+          const blob = await store.object(bytes);
+          files.push({
+            id: uuid(),
+            name: "参考图.png",
+            mime: "image/png",
+            group: "reference",
+            kind: "original",
+            role: "reference",
+            sourceIds: [],
+            versions: [{ id: uuid(), ...blob, createdAt: stamp() }],
+          });
+        }
+      }
       library.push({
         id: uuid(),
         legacyId: prompt.id,
         type: "prompts",
         name: prompt.title,
-        text: [prompt.prompt, prompt.negativePrompt, prompt.notes]
-          .filter(Boolean)
-          .join("\n\n"),
-        tags: (prompt.tags || []).join(" "),
+        text: prompt.prompt || "",
+        metadata: {
+          kind: prompt.kind || "prompt",
+          negativePrompt: prompt.negativePrompt || "",
+          notes: prompt.notes || "",
+          favorite: !!prompt.favorite,
+          sourceTool: prompt.sourceTool || "",
+          sourceUrl: prompt.sourceUrl || "",
+        },
+        deleted: !!prompt.deletedAt,
+        tags: (prompt.tags || []).join("，"),
         category: prompt.category || "导入",
         version: 1,
-        files: [],
+        files,
         createdAt: stamp(),
         updatedAt: stamp(),
       });
+    }
   for (const asset of state.sharedAssets || []) {
     if (library.some((i) => i.legacyId === asset.id && i.type === "assets"))
       continue;
@@ -241,7 +279,15 @@ async function migrate({
       type: "assets",
       name: asset.name,
       text: asset.prompt || "",
-      tags: (asset.tags || []).join(" "),
+      tags: (asset.tags || []).join("，"),
+      metadata: {
+        folder:
+          (state.assetFolders || []).find((f) => f.id === asset.folderId)
+            ?.name || "",
+        sourceProjectName: asset.sourceProjectName || "",
+      },
+      archived: !!asset.archivedAt,
+      deleted: !!asset.deletedAt,
       category:
         (state.assetCategories || []).find((c) => c.id === asset.categoryId)
           ?.name ||

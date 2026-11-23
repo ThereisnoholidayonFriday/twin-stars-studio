@@ -8,6 +8,12 @@ export type FileVersion = {
   reason?: string;
 };
 export type ProjectFile = {
+  width?: number;
+  height?: number;
+  group?: string;
+  archived?: boolean;
+  deleted?: boolean;
+  superseded?: boolean;
   id: string;
   name: string;
   label?: string;
@@ -42,12 +48,24 @@ export type Slot = {
 };
 export type Plan = {
   style: string;
+  styleReason?: string;
+  activeDirectionId?: string;
+  directions?: {
+    id: string;
+    title: string;
+    style: string;
+    reason: string;
+    slots: Slot[];
+    sampleSlotId: string;
+    sampleReason: string;
+  }[];
   sampleSlotId: string;
   sampleReason: string;
   slots: Slot[];
 };
 export type Model = {
   id: string;
+  groupId?: string;
   name: string;
   baseUrl: string;
   modelId: string;
@@ -64,8 +82,10 @@ export type Model = {
 };
 export type Settings = {
   models: Model[];
+  modelGroups?: { id: string; name: string }[];
   defaults: Record<"analysis" | "vision" | "image", string>;
 };
+export type PersonalProfile = { name: string; bio: string; avatar: string };
 export type Job = {
   id: string;
   slotId: string;
@@ -76,10 +96,14 @@ export type Job = {
   createdAt: string;
   providerTaskId?: string;
   callId: string;
+  baseJobId?: string;
+  sessionId?: string;
+  executionId?: string;
   snapshot: {
     slot: Slot;
     files: { id: string; version: string }[];
     planSignature: string;
+    models?: { image?: Model };
   };
   basic?: { ok: boolean; width: number; height: number; issues: string[] };
   review?: { status: string; summary: string; issues: string[] };
@@ -90,6 +114,13 @@ export type Message = {
   text: string;
   kind?: string;
   at: string;
+};
+export type SessionRow = {
+  id: string;
+  name: string;
+  archived?: boolean;
+  deleted?: boolean;
+  pinnedAt?: string;
 };
 export type Project = {
   id: string;
@@ -104,7 +135,7 @@ export type Project = {
     warnings?: string[];
     error?: string;
   }[];
-  sessions: { id: string; name: string; messages: Message[] }[];
+  sessions: (SessionRow & { messages: Message[] })[];
   activeSessionId: string;
   bindings: { id: string; version: number; name: string; type: string }[];
   busy: boolean;
@@ -144,9 +175,17 @@ export type ProjectRow = {
   state: string;
   slots: number;
   archived: boolean;
+  deleted?: boolean;
+  pinnedAt?: string;
+  activeSessionId?: string;
+  sessions?: SessionRow[];
 };
 export type LibraryType = "assets" | "brands" | "prompts" | "skills";
 export type LibraryItem = {
+  metadata?: LibraryMetadata;
+  deleted?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
   id: string;
   type: LibraryType;
   name: string;
@@ -157,12 +196,46 @@ export type LibraryItem = {
   files: ProjectFile[];
   archived?: boolean;
 };
+export type BrandSummary = {
+  baseVersion: number;
+  layout: string;
+  colors: string;
+  warnings: string[];
+  sources: { fileId: string; version: string; name: string }[];
+  generatedAt: string;
+};
+export type LibraryMetadata = {
+  folder?: string;
+  favorite?: boolean;
+  kind?: string;
+  negativePrompt?: string;
+  sourceTool?: string;
+  sourceUrl?: string;
+  sourceProjectName?: string;
+  notes?: string;
+  layout?: string;
+  colors?: string;
+  summary?: BrandSummary;
+};
+export type LibraryImpact = {
+  beforeText?: string;
+  projectId: string;
+  revision: number;
+  id: string;
+  version: number;
+  before: string[];
+  after: string[];
+  text: string;
+  projectName: string;
+};
 export type Workspace = {
   projects: ProjectRow[];
   settings: Settings;
   libraries: LibraryItem[];
 };
 export type FileResult = {
+  width?: number;
+  height?: number;
   file: ProjectFile;
   content?: string;
   source?: string;
@@ -170,6 +243,8 @@ export type FileResult = {
   data?: string;
 };
 export type Action =
+  | "profile.get"
+  | "profile.save"
   | "workspace.list"
   | "workspace.backup"
   | "workspace.backups"
@@ -180,12 +255,17 @@ export type Action =
   | "project.get"
   | "project.rename"
   | "project.archive"
+  | "project.status"
+  | "project.pin"
   | "project.models"
   | "project.reuse"
   | "project.open"
   | "project.export"
   | "session.create"
   | "session.select"
+  | "session.rename"
+  | "session.pin"
+  | "session.status"
   | "files.import"
   | "file.create"
   | "file.read"
@@ -194,6 +274,8 @@ export type Action =
   | "file.role"
   | "file.retry"
   | "task.submit"
+  | "task.message"
+  | "plan.selectDirection"
   | "task.chat"
   | "task.document"
   | "task.revise"
@@ -209,12 +291,30 @@ export type Action =
   | "image.decide"
   | "delivery.export"
   | "settings.save"
+  | "settings.groups"
   | "settings.test"
+  | "settings.probe"
   | "settings.verify"
   | "library.list"
+  | "library.installSkill"
   | "library.save"
   | "library.remove"
   | "library.apply"
+  | "library.read"
+  | "library.duplicate"
+  | "library.batchEdit"
+  | "library.status"
+  | "library.options"
+  | "library.references"
+  | "library.captureBrand"
+  | "library.organize"
+  | "library.import"
+  | "library.export"
+  | "library.previewApply"
+  | "library.summarize"
+  | "library.cancelSummary"
+  | "file.metadata"
+  | "files.export"
   | "calls.list";
 export type UpdateState = {
   status: string;

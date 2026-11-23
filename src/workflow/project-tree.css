@@ -1,0 +1,192 @@
+.project-tree-list {
+  padding: 0 1px 12px;
+}
+.project-tree {
+  padding: 4px 0;
+}
+.project-tree-heading,
+.project-tree-child {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 7px;
+}
+.project-tree-heading:hover,
+.project-tree-child:hover {
+  background: #e9ebf1;
+}
+.project-tree button {
+  border: 0;
+  background: none;
+}
+.project-tree-title,
+.project-tree-session {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 8px 2px;
+  gap: 4px;
+  text-align: left;
+  font-size: 12px;
+}
+.project-tree-title {
+  font-weight: 600;
+}
+.project-tree-title span,
+.project-tree-session span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-tree-title svg,
+.project-tree-session svg {
+  flex: none;
+}
+.tree-expand {
+  flex: none;
+  padding: 5px 0 !important;
+  width: 16px;
+}
+.project-tree-children {
+  margin-left: 13px;
+  padding-left: 2px;
+  border-left: 1px solid #e2e4e9;
+}
+.project-tree-child {
+  margin: 2px 0 2px 3px;
+  padding-left: 5px;
+}
+.project-tree-child.selected {
+  background: #e8f1ff;
+  color: var(--accent);
+}
+.project-tree-session small {
+  flex: none;
+  margin-left: auto;
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: #e6e8ee;
+  color: #63636c;
+  font-size: 10px;
+}
+.project-tree-child.selected .project-tree-session small {
+  background: #0066d6;
+  color: #fff;
+}
+.tree-more {
+  flex: none;
+  width: 28px;
+  height: 30px;
+  padding: 4px !important;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.tree-more:hover,
+.tree-more[aria-expanded="true"] {
+  background: #e2e4e9;
+}
+.tree-add,
+.tree-archive-link {
+  padding: 8px 7px;
+  font-size: 11px;
+  color: var(--muted);
+  justify-content: flex-start;
+}
+.tree-archive-link {
+  border: 0;
+  background: none;
+  margin-top: 12px;
+}
+.tree-retained {
+  margin: 6px 0 8px 5px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.tree-retained > summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.tree-retained p {
+  margin: 7px 0 2px;
+  font-size: 10px;
+}
+.tree-retained .project-tree-session:disabled {
+  opacity: 0.7;
+}
+.tree-action-menu {
+  position: fixed;
+  z-index: 1000;
+  width: 206px;
+  padding: 7px;
+  border: 1px solid #d9dce4;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 12px 28px #171e3221;
+}
+.tree-action-menu button {
+  display: flex;
+  width: 100%;
+  border: 0;
+  background: none;
+  border-radius: 6px;
+  gap: 12px;
+  padding: 11px 9px;
+  font-size: 12px;
+  justify-content: flex-start;
+}
+.tree-action-menu button:hover,
+.tree-action-menu button:focus-visible {
+  background: #f0f3f9;
+}
+.tree-action-menu button svg {
+  color: #63636c;
+}
+.tree-action-menu p {
+  font-size: 11px;
+  margin: 6px;
+}
+.tree-rename-dialog {
+  width: min(420px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 22px;
+  color: inherit;
+  background: #fff;
+  box-shadow: 0 16px 50px #17213a26;
+}
+.tree-rename-dialog::backdrop {
+  background: #202a4033;
+}
+.tree-rename-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tree-rename-dialog header h2 {
+  margin: 0;
+}
+.tree-rename-dialog header button {
+  padding: 5px;
+  border: 0;
+  background: none;
+}
+.tree-rename-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
+}
+.project-directory-state {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 18px;
+}
+.project-directory-state button.active {
+  color: var(--accent);
+  background: var(--soft);
+}
+.project-directory-row .tree-more {
+  border: 0;
+}
