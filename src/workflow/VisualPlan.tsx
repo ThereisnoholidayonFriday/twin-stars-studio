@@ -1,10 +1,12 @@
+import { productionPrompt } from "../../server/productionPrompt.mjs";
+import { copyText, ReadableText } from "./interaction";
 import { Check, Copy, Image as ImageIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Thumb } from "./Workspace";
 import type { Dispatch } from "./Workspace";
 import type { Plan, Project, Slot } from "./types";
 
-function CopyPrompt({ text }: { text: string }) {
+export function CopyPrompt({ text }: { text: string }) {
   const [status, setStatus] = useState("");
   useEffect(() => {
     if (!status) return;
@@ -19,7 +21,7 @@ function CopyPrompt({ text }: { text: string }) {
         aria-label="复制完整提示词"
         onClick={async () => {
           try {
-            await navigator.clipboard.writeText(text);
+            await copyText(text);
             setStatus("已复制");
           } catch {
             setStatus("复制失败，请在下方展开并手动复制");
@@ -48,10 +50,23 @@ export function PlanFrames({
   return (
     <div className="plan-frames" aria-label="横向图位概览" tabIndex={0}>
       {plan.slots.map((s, i) => {
+        const generated = [...project.run.jobs]
+          .reverse()
+          .find(
+            (j) =>
+              j.slotId === s.id &&
+              j.status === "completed" &&
+              j.fileId &&
+              j.signature === project.signatures[s.id] &&
+              (!plan.activeDirectionId ||
+                plan.activeDirectionId === project.plan?.activeDirectionId),
+          );
         const source =
+          generated?.fileId ||
           s.referenceIds.find(
             (id) => project.files.find((f) => f.id === id)?.role === "product",
-          ) || s.referenceIds[0];
+          ) ||
+          s.referenceIds[0];
         return (
           <button
             type="button"
@@ -65,13 +80,13 @@ export function PlanFrames({
                 <Thumb
                   projectId={project.id}
                   fileId={source}
-                  alt="产品原图依据"
+                  alt={generated ? "实际生成效果" : "产品原图依据"}
                 />
               ) : (
                 <ImageIcon size={22} />
               )}
               <b>{String(i + 1).padStart(2, "0")}</b>
-              <small>产品依据</small>
+              <small>{generated ? "实际生成" : "产品依据"}</small>
             </div>
             <strong title={s.title}>{s.title}</strong>
             <small>
@@ -150,7 +165,24 @@ export function VisualPlan({
         },
       ];
   const direction = directions.find((d) => d.id === previewId) || directions[0];
-  const previewPlan = { ...plan, ...direction };
+  const isCurrent =
+    !plan.directions?.length || direction.id === plan.activeDirectionId;
+  const previewPlan = {
+    ...plan,
+    ...direction,
+    activeDirectionId: plan.directions?.length
+      ? direction.id
+      : plan.activeDirectionId,
+  };
+  const sample = isCurrent
+    ? [...project.run.jobs]
+        .reverse()
+        .find(
+          (j) =>
+            j.slotId === previewPlan.sampleSlotId &&
+            j.signature === project.signatures[j.slotId],
+        )
+    : undefined;
   const slot =
     previewPlan.slots.find((s) => s.id === slotId) || previewPlan.slots[0];
   return (
@@ -195,13 +227,17 @@ export function VisualPlan({
             </h3>
             <details>
               <summary>查看风格说明</summary>
-              <p>{d.style}</p>
+              <ReadableText text={d.style} />
             </details>
-            <p className="direction-reason">
+            <div className="direction-reason">
               <strong>为什么采用这个方向</strong>
-              {d.reason ||
-                "这份已有方案未单独填写风格依据。可在对话中要求补充，保留原方案内容。"}
-            </p>
+              <ReadableText
+                text={
+                  d.reason ||
+                  "这份已有方案未单独填写风格依据。可在对话中要求补充，保留原方案内容。"
+                }
+              />
+            </div>
             {plan.directions?.length ? (
               <button
                 disabled={busy || d.id === plan.activeDirectionId}
@@ -234,21 +270,64 @@ export function VisualPlan({
       <SlotSummary slot={slot} />
       <CopyPrompt
         key={direction.id + slot.id + slot.prompt}
-        text={slot.prompt}
+        text={productionPrompt(slot, previewPlan.style)}
       />
-      <div className="plan-sample">
-        <Check size={15} />
-        <details>
-          <summary>
-            代表样图 ·{" "}
-            {
-              previewPlan.slots.find((s) => s.id === previewPlan.sampleSlotId)
-                ?.title
-            }
-          </summary>
-          <p>{previewPlan.sampleReason}</p>
-        </details>
-      </div>
+      <section className="sample-preview" aria-label="代表样图效果">
+        <strong>
+          代表样图 ·{" "}
+          {
+            previewPlan.slots.find((s) => s.id === previewPlan.sampleSlotId)
+              ?.title
+          }
+        </strong>
+        {sample?.fileId ? (
+          <Thumb
+            projectId={project.id}
+            fileId={sample.fileId}
+            alt="代表样图实际生成效果"
+          />
+        ) : (
+          <div className="sample-empty">
+            <ImageIcon size={24} />
+            <span>
+              {sample?.status === "failed"
+                ? "样图生成失败"
+                : busy && isCurrent
+                  ? "任务正在执行"
+                  : "尚未生成代表样图"}
+            </span>
+          </div>
+        )}
+        <ReadableText text={previewPlan.sampleReason} />
+        {sample?.error && <p className="error">{sample.error}</p>}
+        {!isCurrent ? (
+          <p className="muted">先选择此方向，再确认生成代表样图。</p>
+        ) : (
+          !sample?.fileId && (
+            <button
+              className="primary"
+              disabled={
+                busy ||
+                !!project.planIssues.length ||
+                !!project.run.gaps.length ||
+                project.run.mode === "documents" ||
+                ["unknown", "recoverable", "submitting", "checking"].includes(
+                  sample?.status || "",
+                )
+              }
+              onClick={() =>
+                void act("task.confirmPlan", {
+                  signature: project.planSignature,
+                }).catch(() => {})
+              }
+            >
+              {sample?.status === "failed"
+                ? "重新生成代表样图"
+                : "确认方案并生成代表样图"}
+            </button>
+          )
+        )}
+      </section>
       <details className="plan-advanced">
         <summary>提示词与制作细节</summary>
         <dl>

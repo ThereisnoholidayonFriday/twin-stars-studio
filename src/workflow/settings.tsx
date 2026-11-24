@@ -13,7 +13,7 @@ import {
 import { api, states } from "./api";
 import { Preferences, Updates } from "./panels";
 import type { Dispatch } from "./Workspace";
-import type { PersonalProfile, Project, Settings, Workspace } from "./types";
+import type { PersonalProfile, Project, Workspace } from "./types";
 import { SkillSettings } from "./SkillSettings";
 import { TreeActions, itemState } from "./ProjectTree";
 
@@ -139,8 +139,6 @@ export function SettingsCenter({
             {page === "project" && (
               <ProjectPreferences
                 project={project}
-                workspace={workspace}
-                act={act}
                 openProject={openFiles}
               />
             )}
@@ -424,102 +422,23 @@ function ProfileForm({
 
 export function ProjectPreferences({
   project,
-  workspace,
-  act,
   openProject,
-  disabled = false,
 }: {
   project?: Project;
-  workspace?: Workspace;
-  act: Dispatch;
   openProject: (id: string) => void;
-  disabled?: boolean;
 }) {
-  const [models, setModels] = useState<Settings["defaults"]>({
-    analysis: "",
-    vision: "",
-    image: "",
-  });
-  const [notice, setNotice] = useState("");
-  const modelVersion = JSON.stringify(project?.run.modelIds);
-  useEffect(() => {
-    if (project)
-      setModels({
-        analysis: project.run.modelIds.analysis || "",
-        vision: project.run.modelIds.vision || "",
-        image: project.run.modelIds.image || "",
-      } as Settings["defaults"]);
-    setNotice("");
-  }, [project?.id, modelVersion]);
   if (!project)
     return (
       <section className="settings-section">
-        <p>打开一个项目后，可在这里管理模型分工、规则与来源。</p>
+        <p>打开一个项目后，可在这里管理规则与来源。</p>
       </section>
     );
   return (
     <section className="settings-section">
       <h2>{project.name}</h2>
       <p className="muted">
-        任务使用本次确认的模型配置；更换模型后，制作方案需要重新确认。
+        默认模型统一在“模型服务”中设置。已确认的制作任务沿用本次模型配置。
       </p>
-      <details open>
-        <summary>模型分工（可选覆盖）</summary>
-        <div className="three-fields">
-          {(["analysis", "vision", "image"] as const).map((role) => (
-            <label key={role}>
-              {
-                {
-                  analysis: "资料分析与方案",
-                  vision: "视觉读取 / OCR / 复核",
-                  image: "图片生成与修改",
-                }[role]
-              }
-              <select
-                value={models[role]}
-                onChange={(e) =>
-                  setModels({ ...models, [role]: e.target.value })
-                }
-              >
-                <option value="">使用默认模型</option>
-                {workspace?.settings.models
-                  .filter((m) =>
-                    m.capabilities.includes(
-                      role === "analysis" ? "text" : role,
-                    ),
-                  )
-                  .map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name || m.modelId}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          ))}
-        </div>
-        <button
-          disabled={disabled || project.busy}
-          onClick={async () => {
-            try {
-              await act("project.models", {
-                models: Object.fromEntries(
-                  Object.entries(models).map(([k, v]) => [
-                    k,
-                    v ||
-                      workspace?.settings.defaults[
-                        k as keyof Settings["defaults"]
-                      ] ||
-                      "",
-                  ]),
-                ),
-              });
-              setNotice("项目模型配置已保存");
-            } catch {}
-          }}
-        >
-          保存项目模型分工
-        </button>
-      </details>
       <details>
         <summary>规则文档与来源</summary>
         <p>在项目中编辑工作文档、查看资料来源和恢复文件历史版本。</p>
@@ -533,11 +452,6 @@ export function ProjectPreferences({
           </p>
         ))}
       </details>
-      {notice && (
-        <p className="note" role="status">
-          {notice}
-        </p>
-      )}
     </section>
   );
 }

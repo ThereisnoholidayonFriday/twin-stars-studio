@@ -1,7 +1,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { settings, fixture } = require("./workflow-fixture.cjs");
-async function run({ window, service, output, app, errors }) {
+async function run({ window, service, output, app, errors, trayLifecycle }) {
   const stages = [];
   let timer = setTimeout(() => {
     errors.push("Desktop smoke timeout");
@@ -49,10 +49,54 @@ async function run({ window, service, output, app, errors }) {
   };
   try {
     await service.call("settings.save", settings);
-    await wait(() => js("!!document.querySelector('.studio-shell')"), "工作台启动");
+    await wait(
+      () => js("!!document.querySelector('.studio-shell')"),
+      "工作台启动",
+    );
+    if (trayLifecycle) {
+      // Start from a shown native window, as a user's close action does.
+      // STARTUPINFO's windowsHide can suppress the process's first ShowWindow.
+      trayLifecycle.show();
+      await wait(() => window.isVisible(), "原生窗口显示");
+      await new Promise((resolve) => {
+        window.once("close", () => setTimeout(resolve, 100));
+        window.close();
+      });
+      if (window.isDestroyed() || window.isVisible())
+        throw Error("关闭窗口未转入托盘");
+      trayLifecycle.show();
+      await wait(() => window.isVisible(), "托盘恢复实际窗口");
+      window.hide();
+      stages.push("原生托盘关闭与恢复");
+    }
+    const { clipboard, ClipboardItem } = require("electron");
+    const savedClipboard = await Promise.all((await clipboard.read()).filter(item => item.types.length > 0).map(async item =>
+      new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type => [type, await item.getType(type)]))))
+    ));
+    try {
+      await js(
+        'window.workflow.copyText("Twin Stars offline clipboard validation")',
+      );
+      if (
+        (await clipboard.readText()) !==
+        "Twin Stars offline clipboard validation"
+      )
+        throw Error("原生剪贴板复制失败");
+      stages.push("原生剪贴板复制");
+    } finally {
+      if (savedClipboard.length) await clipboard.write(savedClipboard);
+      else await clipboard.clear();
+    }
     await click("新建项目");
-    await wait(() => js("!!document.querySelector('dialog[open] input[aria-label=项目名称]')"), "新建项目弹窗");
+    await wait(
+      () =>
+        js(
+          "!!document.querySelector('dialog[open] input[aria-label=项目名称]')",
+        ),
+      "新建项目弹窗",
+    );
     await input("input[aria-label=项目名称]", "六图完整验收");
+    await js("document.querySelector('input[name=project-mode][value=visual]').click()");
     await click("创建项目");
     let p;
     await wait(async () => {
@@ -65,8 +109,16 @@ async function run({ window, service, output, app, errors }) {
     }, "新建项目");
     const f = await fixture();
     async function upload(role, label, name, data) {
-      await wait(() => js(`!!document.querySelector('button[aria-controls="project-upload-${role}"]')`), "上传分组就绪 " + role);
-      await js(`document.querySelector('button[aria-controls="project-upload-${role}"]').click()`);
+      await wait(
+        () =>
+          js(
+            `!!document.querySelector('button[aria-controls="project-upload-${role}"]')`,
+          ),
+        "上传分组就绪 " + role,
+      );
+      await js(
+        `document.querySelector('button[aria-controls="project-upload-${role}"]').click()`,
+      );
       await wait(
         () =>
           js(
@@ -100,7 +152,9 @@ async function run({ window, service, output, app, errors }) {
       async () => (await service.store.get(p.id)).run.state === "awaiting_plan",
       "完成方案",
     );
-    await js("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('图需概览')).click()");
+    await js(
+      "[...document.querySelectorAll('button')].find(b=>b.textContent.includes('图需概览')).click()",
+    );
     await wait(
       () => js("!!document.querySelector('.inspector-body textarea')"),
       "图需编辑器就绪",
@@ -204,14 +258,38 @@ async function run({ window, service, output, app, errors }) {
         ),
       "显示返修新版本并保留其他五张",
     );
-    await js("[...document.querySelectorAll('.history-image input')].filter(el=>el.checked).forEach(el=>el.click())");
+    await js(
+      "[...document.querySelectorAll('.history-image input')].filter(el=>el.checked).forEach(el=>el.click())",
+    );
     await new Promise((r) => setTimeout(r, 200));
-    await js("[...document.querySelectorAll('.history-image')].filter(el=>!el.textContent.includes('旧版本')).forEach(el=>el.querySelector('input').click())");
-    await wait(() => js("[...document.querySelectorAll('.history-results footer button')].filter(b=>b.textContent.trim()==='采用'&&!b.disabled).length===3"), "各历史批次可采用");
+    await js(
+      "[...document.querySelectorAll('.history-image')].filter(el=>!el.textContent.includes('旧版本')).forEach(el=>el.querySelector('input').click())",
+    );
+    await wait(
+      () =>
+        js(
+          "[...document.querySelectorAll('.history-results footer button')].filter(b=>b.textContent.trim()==='采用'&&!b.disabled).length===3",
+        ),
+      "各历史批次可采用",
+    );
     for (let index = 0; index < 3; index++) {
-      await wait(() => js(`!document.querySelectorAll('.history-results')[${index}].querySelector('footer button').disabled`), `第 ${index + 1} 批结果可采用`);
-      await js(`document.querySelectorAll('.history-results')[${index}].querySelector('footer button').click()`);
-      await wait(async () => Object.values((await service.hydrate(await service.store.get(p.id))).adopted).filter(Boolean).length === [1, 5, 6][index], `第 ${index + 1} 批采用已保存`);
+      await wait(
+        () =>
+          js(
+            `!document.querySelectorAll('.history-results')[${index}].querySelector('footer button').disabled`,
+          ),
+        `第 ${index + 1} 批结果可采用`,
+      );
+      await js(
+        `document.querySelectorAll('.history-results')[${index}].querySelector('footer button').click()`,
+      );
+      await wait(
+        async () =>
+          Object.values(
+            (await service.hydrate(await service.store.get(p.id))).adopted,
+          ).filter(Boolean).length === [1, 5, 6][index],
+        `第 ${index + 1} 批采用已保存`,
+      );
     }
     await wait(
       async () =>
@@ -264,7 +342,7 @@ async function run({ window, service, output, app, errors }) {
     await fs.writeFile(
       path.join(output, "desktop-smoke.png"),
       (
-        await window.webContents.capturePage({
+        await window.webContents.capturePage(undefined, {
           stayHidden: true,
           stayAwake: true,
         })
@@ -306,15 +384,29 @@ async function run({ window, service, output, app, errors }) {
     const reused = await service.store.get(reusedId);
     if (reused.run.jobs.length || reused.run.approvals.length)
       throw Error("复用继承了旧制作或确认记录");
-    await wait(() => js("document.querySelector('.task-header h1')?.textContent.includes('新任务')&&[...document.querySelectorAll('.project-tools button')].some(b=>b.textContent.trim()==='复用为新任务'&&!b.disabled)"), "新项目界面完成切换");
+    await wait(
+      () =>
+        js(
+          "document.querySelector('.task-header h1')?.textContent.includes('新任务')&&[...document.querySelectorAll('.project-tools button')].some(b=>b.textContent.trim()==='复用为新任务'&&!b.disabled)",
+        ),
+      "新项目界面完成切换",
+    );
     await click("设置与连接");
     await wait(
       () => js("document.querySelectorAll('.configured-model').length===2"),
       "模型设置已载入",
     );
-    await js("document.querySelector('button[aria-label^=\"编辑模型 \"]').click()");
-    await wait(() => js("!!document.querySelector('dialog[open]')"), "模型弹窗就绪");
-    await input("dialog input[placeholder='默认使用模型 ID']", "未保存的模型名称");
+    await js(
+      "document.querySelector('button[aria-label^=\"编辑模型 \"]').click()",
+    );
+    await wait(
+      () => js("!!document.querySelector('dialog[open]')"),
+      "模型弹窗就绪",
+    );
+    await input(
+      "dialog input[placeholder='默认使用模型 ID']",
+      "未保存的模型名称",
+    );
     await service.call("project.rename", {
       projectId: reusedId,
       name: "触发工作台刷新",
@@ -342,13 +434,47 @@ async function run({ window, service, output, app, errors }) {
     );
     await click("保存配置");
     await wait(
-      () => js("document.body.innerText.includes('模型配置已保存')&&!document.querySelector('dialog[open]')"),
+      () =>
+        js(
+          "document.body.innerText.includes('模型配置已保存')&&!document.querySelector('dialog[open]')",
+        ),
       "保存规范化接口与加密凭据",
     );
     const bindingCorrect = await js(
       "window.workflow.credentials('list').then(rows=>rows.some(r=>r.id==='fixture-text'&&r.baseUrl==='https://example.invalid/v1'))",
     );
     if (!bindingCorrect) throw Error("凭据未绑定规范化接口地址");
+    await click("新建项目");
+    await input("input[aria-label=项目名称]", "普通对话验收");
+    if (!await js("document.querySelector('input[name=project-mode][value=chat]').checked")) throw Error('普通对话未作为可选择模式');
+    await new Promise(r => setTimeout(r, 400));
+    await fs.writeFile(path.join(output, 'new-project-modes.png'), (await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG());
+    await click("创建项目");
+    await wait(() => js("!!document.querySelector('.ordinary-chat')"), "进入普通对话，无需项目文件");
+    if (await js("!!document.querySelector('.ordinary-chat .task-steps,.ordinary-chat .project-sidebar')")) throw Error('普通对话混入视觉流程');
+    await input('textarea[aria-label=普通对话输入]', '你好，记住这是一段普通对话');
+    await js("document.querySelector('button[aria-label=发送消息]').click()");
+    await wait(() => js("document.querySelector('textarea[aria-label=普通对话输入]').value===''&&!!document.querySelector('.ordinary-chat .message.assistant')"), '普通消息发送清空并显示回复');
+    await click('生成图片');
+    await js("(()=>{const el=document.querySelector('select[aria-label=图片比例]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,'16:9');el.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await js("(()=>{const el=document.querySelector('select[aria-label=图片分辨率]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,'1K');el.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await input('textarea[aria-label=普通对话输入]', '午后海边的一只橙色猫');
+    await js("document.querySelector('button[aria-label=生成图片]').click()");
+    await wait(() => js("!!document.querySelector('.chat-image-result img')&&document.querySelector('textarea[aria-label=普通对话输入]').value===''"), '按提示词与固定比例生图');
+    const chatRow = (await service.store.list()).find(row => row.name === '普通对话验收');
+    const chatProject = await service.store.get(chatRow.id);
+    const chatReply = chatProject.sessions[0].messages.at(-1);
+    const chatMeta = await require('sharp')(await service.store.bytes(chatProject.files.find(f => f.id === chatReply.imageIds[0]))).metadata();
+    if (chatMeta.width !== 1024 || chatMeta.height !== 576 || chatReply.prompt !== '午后海边的一只橙色猫') throw Error('普通对话生图参数不一致');
+    if (chatProject.sources.length || chatProject.run.jobs.length || chatProject.run.approvals.length) throw Error('普通对话误启动视觉工作流');
+    stages.push('实际图片尺寸、原提示词与普通模式隔离');
+    await wait(() => js("!document.querySelector('.chat-pending')&&document.querySelector('.chat-image-result img')?.complete"), '图片加载完成且输入恢复可用');
+    await js("document.querySelector('.ordinary-chat-scroll').scrollTop=document.querySelector('.ordinary-chat-scroll').scrollHeight");
+    await new Promise(r => setTimeout(r, 400));
+    await fs.writeFile(path.join(output, 'ordinary-chat.png'), (await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG());
+    await js("document.querySelector('button[aria-label=查看生成图片]').click()");
+    await wait(() => js("!!document.querySelector('.chat-image-dialog[open] img')"), '图片可放大查看');
+    await js("document.querySelector('button[aria-label=关闭图片]').click()");
     await fs.writeFile(
       path.join(output, "report.json"),
       JSON.stringify(
@@ -356,7 +482,8 @@ async function run({ window, service, output, app, errors }) {
           ok: true,
           stages,
           errors,
-          provider: "real parsing worker; deterministic offline model fixture; no live API calls",
+          provider:
+            "real parsing worker; deterministic offline model fixture; no live API calls",
           version: app.getVersion(),
         },
         null,

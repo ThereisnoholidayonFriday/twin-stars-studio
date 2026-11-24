@@ -21,6 +21,10 @@ import {
   Star,
 } from "lucide-react";
 import { api, download, states } from "./api";
+import { TaskTiming } from "./interaction";
+import { ChatWorkspace } from "./ChatWorkspace";
+import './chat-workspace.css';
+import "./interaction.css";
 import type {
   Action,
   Project,
@@ -42,6 +46,7 @@ import { WorkbenchHome, NewProjectDialog } from "./WorkbenchHome";
 export type Dispatch = (
   action: Action,
   input?: Record<string, unknown>,
+  accepted?: () => void,
 ) => Promise<unknown>;
 export default function Studio() {
   const [workspace, setWorkspace] = useState<Workspace>();
@@ -49,6 +54,8 @@ export default function Studio() {
   const [current, setCurrent] = useState("");
   const currentRef = useRef(current);
   const refreshSequence = useRef(0);
+  const projectCache = useRef(new Map<string, Project>());
+  const selectedSessions = useRef(new Map<string, string>());
   currentRef.current = current;
   const [section, setSection] = useState("project");
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("models");
@@ -64,9 +71,19 @@ export default function Studio() {
   const [file, setFile] = useState<FileResult>();
   const [jobId, setJobId] = useState("");
   const [slotId, setSlotId] = useState("");
-  const [text, setText] = useState("");
-  const [analysisModelId, setAnalysisModelId] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftKey = `${current}:${project?.id === current ? project.activeSessionId : selectedSessions.current.get(current) || ""}`;
+  const text = drafts[draftKey] || "";
+  const setText = (value: string | ((old: string) => string)) =>
+    setDrafts((previous) => ({
+      ...previous,
+      [draftKey]:
+        typeof value === "function" ? value(previous[draftKey] || "") : value,
+    }));
+  const draftRevision = useRef(new Map<string, number>());
   const [revisionTarget, setRevisionTarget] = useState<Job>();
+  const composerContext = useRef("");
+  composerContext.current = `${current}:${project?.activeSessionId || ""}`;
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -80,7 +97,11 @@ export default function Studio() {
       .catch((e) => setError(e.message));
   }, []);
   const openProject = (id: string) => {
+    setNotice("");
+    setError("");
+    currentRef.current = id;
     setCurrent(id);
+    setProject(projectCache.current.get(id));
     setSection("project");
     setTab("资料");
   };
@@ -89,10 +110,16 @@ export default function Studio() {
     const id = currentRef.current;
     const [w, p] = await Promise.all([
       api.call<Workspace>("workspace.list"),
-      id ? api.call<Project>("project.get", { projectId: id }) : undefined,
+      id
+        ? api.call<Project>("project.get", {
+            projectId: id,
+            sessionId: selectedSessions.current.get(id),
+          })
+        : undefined,
     ]);
     if (sequence !== refreshSequence.current) return;
     setWorkspace(w);
+    if (p) projectCache.current.set(id, p);
     if (currentRef.current === id && p) setProject(p);
   }, []);
   useEffect(() => {
@@ -118,7 +145,7 @@ export default function Studio() {
     if (current) void refresh().catch((e) => setError(e.message));
     else setProject(undefined);
   }, [current, refresh]);
-  const act: Dispatch = async (action, input = {}) => {
+  const act: Dispatch = async (action, input = {}, accepted) => {
     setPending(true);
     setError("");
     try {
@@ -126,14 +153,14 @@ export default function Studio() {
         projectId: current,
         ...input,
       });
+      accepted?.();
       if (result?.data && result?.name)
         download(String(result.data), String(result.name));
       if (result?.path) setNotice("已保存到 " + result.path);
       if (
         ["project.create", "project.reuse", "workspace.import"].includes(action)
       ) {
-        setCurrent(String(result.id));
-        setSection("project");
+        openProject(String(result.id));
       }
       await refresh();
       if (
@@ -173,7 +200,7 @@ export default function Studio() {
     setTab("图片");
     setRight(true);
   };
-  const submit = async () => {
+  const submit = async (options: Record<string, unknown> = {}) => {
     if (
       !text.trim() ||
       pending ||
@@ -183,27 +210,40 @@ export default function Studio() {
         (s) => s.id === project.activeSessionId && !s.archived && !s.deleted,
       )
     )
-      return;
+      return false;
     submitting.current = true;
+    const submitted = text;
+    const revision = draftRevision.current.get(draftKey) || 0;
+    const context = composerContext.current;
+    let accepted = false;
+    setText("");
     try {
-      await act("task.message", {
-        text,
-        analysisModelId:
-          analysisModelId ||
-          project?.run.modelIds.analysis ||
-          workspace?.settings.defaults.analysis,
-        slotId: revisionTarget?.slotId,
-        baseJobId: revisionTarget?.id,
-        fileId:
-          tab === "文件" && file && !file.readonly ? file.file.id : undefined,
-        expectedVersion: file?.file.versions.at(-1)?.id,
-      });
-      setText("");
-      setRevisionTarget(undefined);
+      await act(
+        "task.message",
+        {
+          text,
+          ...options,
+          sessionId: project?.activeSessionId,
+          slotId: revisionTarget?.slotId,
+          baseJobId: revisionTarget?.id,
+          fileId:
+            tab === "文件" && file && !file.readonly ? file.file.id : undefined,
+          expectedVersion: file?.file.versions.at(-1)?.id,
+        },
+        () => {
+          accepted = true;
+        },
+      );
+      if (composerContext.current === context) setRevisionTarget(undefined);
     } catch {
+      // Rejected sends retain the draft. A refresh failure after acceptance
+      // must not restore an already-sent message or erase a newer draft.
+      if (!accepted && (draftRevision.current.get(draftKey) || 0) === revision)
+        setText((draft) => draft || submitted);
     } finally {
       submitting.current = false;
     }
+    return accepted;
   };
   const busy = pending || !!project?.busy;
   const currentSession = project?.sessions.find(
@@ -370,8 +410,15 @@ export default function Studio() {
           openProject={openProject}
           openSession={async (projectId, sessionId) => {
             try {
-              await act("session.select", { projectId, sessionId });
+              selectedSessions.current.set(projectId, sessionId);
+              const cached = projectCache.current.get(projectId);
+              if (cached)
+                projectCache.current.set(projectId, {
+                  ...cached,
+                  activeSessionId: sessionId,
+                });
               openProject(projectId);
+              await refresh();
             } catch {}
           }}
           openArchives={() => {
@@ -469,6 +516,11 @@ export default function Studio() {
             create={() => setCreating(true)}
             act={act}
           />
+        ) : project?.projectMode === 'chat' ? (
+          <ChatWorkspace key={project.id + project.activeSessionId} project={project} text={text} onText={value => {
+            draftRevision.current.set(draftKey, (draftRevision.current.get(draftKey) || 0) + 1);
+            setText(value);
+          }} submit={submit} act={act} pending={pending} />
         ) : project ? (
           <div
             className={"project-workspace " + (!right ? "hide-inspector" : "")}
@@ -506,6 +558,7 @@ export default function Studio() {
                 <strong>
                   {project.run.label || "上传产品资料和图需，开始制作"}
                 </strong>
+                <TaskTiming project={project} />
                 {project.run.goal && (
                   <p className="task-goal" title={project.run.goal}>
                     {project.run.goal}
@@ -678,28 +731,6 @@ export default function Studio() {
                   >
                     <Plus size={19} />
                   </button>
-                  <select
-                    aria-label="对话模型"
-                    value={
-                      analysisModelId ||
-                      project.run.modelIds.analysis ||
-                      workspace?.settings.defaults.analysis ||
-                      ""
-                    }
-                    disabled={busy}
-                    onChange={(e) => setAnalysisModelId(e.target.value)}
-                  >
-                    <option value="" disabled>
-                      选择模型
-                    </option>
-                    {workspace?.settings.models
-                      .filter((m) => m.capabilities.includes("text"))
-                      .map((m) => (
-                        <option value={m.id} key={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                  </select>
                 </div>
                 <textarea
                   aria-label="任务要求"
@@ -717,7 +748,13 @@ export default function Studio() {
                     }
                   }}
                   value={text}
-                  onChange={(e) => setText(e.target.value)}
+                  onChange={(e) => {
+                    draftRevision.current.set(
+                      draftKey,
+                      (draftRevision.current.get(draftKey) || 0) + 1,
+                    );
+                    setText(e.target.value);
+                  }}
                 />
                 <div className="composer-bottom">
                   <span>
@@ -779,10 +816,12 @@ export function Thumb({
   projectId,
   fileId,
   alt = "实际生成图片",
+  onLoad,
 }: {
   projectId: string;
   fileId: string;
   alt?: string;
+  onLoad?: () => void;
 }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
@@ -798,7 +837,7 @@ export function Thumb({
     };
   }, [projectId, fileId]);
   return src ? (
-    <img src={src} alt={alt} loading="lazy" />
+    <img src={src} alt={alt} loading="lazy" onLoad={onLoad} />
   ) : (
     <span className="muted">读取图片…</span>
   );

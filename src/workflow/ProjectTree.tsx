@@ -380,7 +380,7 @@ export function ProjectTree({
             >
               <button
                 className="project-tree-session"
-                disabled={busy || itemState(session) !== "active"}
+                disabled={itemState(session) !== "active"}
                 title={session.name}
                 onClick={() => void openSession(project.id, session.id)}
               >
@@ -443,6 +443,7 @@ export function ProjectTree({
                   ) : (
                     <Folder size={17} />
                   )}
+                  <span>{project.name}</span>
                   {!!project.pinnedAt && <Pin size={11} aria-label="已置顶" />}
                 </button>
                 <TreeActions

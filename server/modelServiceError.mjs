@@ -35,6 +35,24 @@ export async function modelServiceError(response, input) {
     .join(" ")
     .slice(0, 4096)
     .toLowerCase();
+  const retry = response.headers.get("retry-after");
+  const retryAfterMs = retry
+    ? /^\d+(?:\.\d+)?$/.test(retry)
+      ? Number(retry) * 1000
+      : Math.max(0, Date.parse(retry) - Date.now())
+    : undefined;
+  const rateLimits = {};
+  for (const name of [
+    "x-ratelimit-limit-requests",
+    "x-ratelimit-remaining-requests",
+    "x-ratelimit-reset-requests",
+    "x-ratelimit-limit-tokens",
+    "x-ratelimit-remaining-tokens",
+    "x-ratelimit-reset-tokens",
+  ]) {
+    const value = response.headers.get(name);
+    if (value && /^[\d.smh :T+Z-]{1,80}$/.test(value)) rateLimits[name] = value;
+  }
   let message, category;
   if (
     /insufficient_(?:(?:user|token)_)?quota|credit_balance|quota_exceeded|billing_hard_limit/.test(
@@ -63,9 +81,13 @@ export async function modelServiceError(response, input) {
   } else if (status === 404 || /model_not_found/.test(code)) {
     category = "configuration";
     message = "接口或模型不存在，请检查协议、接口路径与模型 ID";
+  } else if (status === 405) {
+    category = "configuration";
+    message =
+      "请求方法与接口路径不匹配，请检查平台适配和 API 地址；这不代表 Key 无效";
   } else if (status === 429) {
     category = "rate_limit";
-    message = "服务商请求限流，请降低成员并发数或稍后手动重试";
+    message = `服务商请求限流${retryAfterMs > 0 ? `；服务商建议等待 ${Math.ceil(retryAfterMs / 1000)} 秒` : "；稍后可手动重试"}。可能涉及并发数、请求频率或 Token 限额`;
   } else if (/context_length|max_tokens|token_limit/.test(code)) {
     category = "context_limit";
     message =
@@ -99,9 +121,10 @@ export async function modelServiceError(response, input) {
         "服务商拒绝当前模型，请检查实际模型 ID、接口协议与该账户的模型权限";
   } else if (status === 408 || status === 504 || status === 524) {
     category = "provider_timeout";
-    message = status === 524
-      ? "服务商网关等待模型响应超时，软件未主动设置调用时限；请核对服务商任务记录后再重试"
-      : "服务商或网关超时，软件未主动设置调用时限；请核对服务商任务记录后再重试";
+    message =
+      status === 524
+        ? "服务商网关等待模型响应超时，软件未主动设置调用时限；请核对服务商任务记录后再重试"
+        : "服务商或网关超时，软件未主动设置调用时限；请核对服务商任务记录后再重试";
   } else {
     category = "provider";
     message = "模型服务暂时不可用，请核对服务商记录后再重试";
@@ -109,6 +132,8 @@ export async function modelServiceError(response, input) {
   return Object.assign(new Error(`HTTP ${status} · ${message}`), {
     status,
     category,
+    retryAfterMs: Number.isFinite(retryAfterMs) ? retryAfterMs : undefined,
+    rateLimits,
     providerDetail: providerErrorDetail(data, response, input),
   });
 }

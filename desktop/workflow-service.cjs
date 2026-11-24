@@ -1,5 +1,6 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { credentialEndpoint } = require("./model-credential-endpoint.cjs");
 const sharp = require("sharp");
 const { zip, strToU8, unzipSync } = require("fflate");
 const { atomic, atomicBytes, read } = require("./service-storage.cjs");
@@ -64,11 +65,24 @@ function createWorkflowService({
     require("./workflow-profile.cjs").createProfileService(profile);
   const settingsPath = path.join(store.root, "settings.json"),
     libraryPath = path.join(store.root, "libraries.json");
-  const settings = () =>
-    read(settingsPath, {
+  const settings = async () => {
+    const config = await read(settingsPath, {
       models: [],
       defaults: { analysis: "", vision: "", image: "" },
     });
+    const { detectModelCapabilities, isOcrModel } =
+      await import("../server/modelCapabilities.mjs");
+    const { modelDefaults } = await import("../server/modelRoles.mjs");
+    return {
+      ...config,
+      defaults: modelDefaults(config.defaults),
+      models: config.models.map((m) => ({
+        ...m,
+        modelId: isOcrModel(m.modelId) ? "glm-ocr" : m.modelId,
+        capabilities: detectModelCapabilities(m).capabilities,
+      })),
+    };
+  };
   const models =
     injectedModels ||
     require("./workflow-models.cjs").createWorkflowModels({
@@ -259,10 +273,22 @@ function createWorkflowService({
   }
   async function freezeModels(p, input = {}) {
     const config = await settings();
+    // Legacy callers/snapshots keep their original role contract. The new UI
+    // writes exactly three roles; old confirmed tasks are never migrated here.
     p.run.modelIds = { ...config.defaults, ...p.run.modelIds, ...input };
+    const mergedRoles =
+      Object.hasOwn(config.defaults, "reading") ||
+      Object.hasOwn(input, "reading");
+    if (mergedRoles) {
+      const { modelDefaults } = await import("../server/modelRoles.mjs");
+      p.run.modelIds = modelDefaults({ ...config.defaults, ...input });
+      p.run.modelRolesVersion = 2;
+    } else delete p.run.modelRolesVersion;
     p.run.modelConfigs = {};
     p.run.slotImageModels = {};
-    for (const role of ["analysis", "vision", "image"])
+    for (const role of mergedRoles
+      ? ["analysis", "image", "reading"]
+      : ["analysis", "vision", "image", "ocr"])
       p.run.modelConfigs[role] =
         config.models.find((m) => m.id === p.run.modelIds[role]) || null;
   }
@@ -535,9 +561,24 @@ function createWorkflowService({
       return report;
     }
     if (action === "project.create")
-      return hydrate(await store.create(input.name));
-    if (action === "project.get")
-      return hydrate(await store.get(input.projectId));
+      return hydrate(await store.create(input.name, input.projectMode));
+    if (
+      action === "project.get" ||
+      (action === "session.select" && runner.isRunning(input.projectId))
+    ) {
+      const p = await store.get(input.projectId);
+      const view = await hydrate(p);
+      if (input.sessionId) {
+        if (
+          !p.sessions.some(
+            (s) => s.id === input.sessionId && !s.archived && !s.deleted,
+          )
+        )
+          throw new Error("对话不存在或已归档");
+        view.activeSessionId = input.sessionId;
+      }
+      return view;
+    }
     if (action === "workspace.import") {
       const raw = Buffer.from(input.data || "", "base64");
       if (raw.length > 512 * 1024 * 1024) throw new Error("项目包超过 512 MB");
@@ -576,7 +617,8 @@ function createWorkflowService({
           throw new Error("项目包对象校验失败");
         await store.object(Buffer.from(bytes));
       }
-      const next = await store.create(input.name || old.name + " · 导入");
+      const next = await store.create(input.name || old.name + " · 导入", old.projectMode);
+      if (old.projectMode === 'chat') next.chatPreferences = old.chatPreferences;
       next.files = old.files;
       next.sources = old.sources || [];
       next.bindings = old.bindings || [];
@@ -644,6 +686,8 @@ function createWorkflowService({
         return settings();
       }
       const cleaned = [];
+      const { detectModelCapabilities, boundCapabilityMetadata } =
+        await import("../server/modelCapabilities.mjs");
       for (const m of input.models) {
         identifier(m.id);
         if (cleaned.some((v) => v.id === m.id)) throw new Error("模型编号重复");
@@ -655,6 +699,11 @@ function createWorkflowService({
         const { modelBaseUrl } = await import("../server/modelBridge.mjs");
         const baseUrl = modelBaseUrl(m.baseUrl, m.protocol);
         if (!String(m.modelId || "").trim()) throw new Error("请输入模型 ID");
+        const oldModel = previous.models.find((v) => v.id === m.id);
+        const changedModel =
+          oldModel &&
+          (oldModel.modelId !== String(m.modelId).trim() ||
+            oldModel.baseUrl !== baseUrl);
         cleaned.push({
           id: m.id,
           groupId: modelGroups.some(
@@ -667,12 +716,19 @@ function createWorkflowService({
             : "",
           name: String(m.name || m.modelId).slice(0, 100),
           provider: String(m.provider || "自定义"),
-          modelId: String(m.modelId).trim(),
+          modelId:
+            String(m.modelId).trim().toLowerCase() === "glm-ocr"
+              ? "glm-ocr"
+              : String(m.modelId).trim(),
           baseUrl,
           protocol: m.protocol || "openai",
-          capabilities: (m.capabilities || []).filter((c) =>
-            ["text", "vision", "image", "edit", "mask"].includes(c),
-          ),
+          capabilities: detectModelCapabilities({
+            ...m,
+            ...(changedModel ? { capabilities: [] } : {}),
+          }).capabilities,
+          ...(boundCapabilityMetadata({ ...m, baseUrl })
+            ? { capabilityMetadata: boundCapabilityMetadata({ ...m, baseUrl }) }
+            : {}),
           concurrency: Math.max(1, Math.min(8, Number(m.concurrency) || 1)),
           status: "unverified",
           ...Object.fromEntries(
@@ -691,14 +747,46 @@ function createWorkflowService({
         });
       }
       const defaults = Object.fromEntries(
-        ["analysis", "vision", "image"].map((k) => [
-          k,
-          input.defaults?.[k] || "",
-        ]),
+        (Object.hasOwn(input.defaults || {}, "reading")
+          ? ["analysis", "image", "reading"]
+          : ["analysis", "vision", "image"]
+        ).map((k) => [k, input.defaults?.[k] || ""]),
       );
+      if (
+        !Object.hasOwn(defaults, "reading") &&
+        (input.defaults?.ocr !== undefined ||
+          previous.defaults?.ocr !== undefined)
+      )
+        defaults.ocr = input.defaults?.ocr ?? previous.defaults.ocr;
+      if (
+        defaults.ocr &&
+        !cleaned.some(
+          (m) => m.id === defaults.ocr && m.capabilities.includes("ocr"),
+        )
+      )
+        throw new Error("请选择具备文字识别能力的 OCR 模型");
       for (const v of Object.values(defaults))
         if (v && !cleaned.some((m) => m.id === v))
           throw new Error("默认模型不存在");
+      if (Object.hasOwn(defaults, "reading")) {
+        const { canReadSources } = await import("../server/modelRoles.mjs");
+        const { canUseModelFor } =
+          await import("../server/modelCapabilities.mjs");
+        for (const [role, label] of [
+          ["analysis", "方案"],
+          ["image", "图片生成与修改"],
+          ["reading", "资料分析与识别"],
+        ]) {
+          const model = cleaned.find((m) => m.id === defaults[role]);
+          if (
+            model &&
+            !(role === "reading"
+              ? canReadSources(model)
+              : canUseModelFor(model, role === "analysis" ? "text" : "image"))
+          )
+            throw new Error(`${label}所选模型不支持这项工作`);
+        }
+      }
       await atomic(settingsPath, { models: cleaned, defaults, modelGroups });
       return settings();
     }
@@ -728,8 +816,8 @@ function createWorkflowService({
         ((await credentials?.list()) || []).find(
           (key) =>
             key.id === config.id &&
-            key.baseUrl.replace(/\/$/, "") ===
-              config.baseUrl.replace(/\/$/, ""),
+            credentialEndpoint(key.baseUrl) ===
+              credentialEndpoint(config.baseUrl),
         )?.key;
       const result = await (probeForward || forwardModel)({
         config,
@@ -741,6 +829,7 @@ function createWorkflowService({
         error: result.error,
         models: result.models,
         modelAvailable: result.modelAvailable,
+        notice: result.notice,
         elapsedMs: result.elapsedMs,
       };
     }
@@ -752,7 +841,7 @@ function createWorkflowService({
       const token = (await credentials.list()).find(
         (k) =>
           k.id === config.id &&
-          k.baseUrl.replace(/\/$/, "") === config.baseUrl.replace(/\/$/, ""),
+          credentialEndpoint(k.baseUrl) === credentialEndpoint(config.baseUrl),
       )?.key;
       const { forwardModel } = await import("../server/modelBridge.mjs");
       return forwardModel({ config, token, action: "connection" });
@@ -763,8 +852,20 @@ function createWorkflowService({
       );
       if (!config) throw new Error("请先保存模型配置");
       const capability = input.capability;
-      if (!["text", "vision", "image", "edit"].includes(capability))
+      if (!["text", "vision", "image", "edit", "ocr"].includes(capability))
         throw new Error("请选择能力");
+      if (capability === "ocr" && config.modelId !== "glm-ocr")
+        throw new Error("请选择 GLM-OCR 模型");
+      const { detectModelCapabilities } =
+        await import("../server/modelCapabilities.mjs");
+      const detected = detectModelCapabilities(config);
+      if (
+        ["catalog", "provider"].includes(detected.source) &&
+        !detected.capabilities.includes(capability)
+      )
+        throw new Error(
+          "当前模型不支持这项能力，请选择对应模型；未发起服务商调用",
+        );
       const probe = await sharp({
           create: {
             width: 128,
@@ -778,26 +879,45 @@ function createWorkflowService({
         source = "data:image/png;base64," + probe.toString("base64");
       const callId = uuid(),
         payload =
-          capability === "text"
-            ? { prompt: "回复 EXACT_OK，不要其他内容" }
-            : capability === "vision"
-              ? {
-                  prompt: "只用一个中文颜色词描述图片的主要颜色",
-                  images: [source],
-                }
-              : {
-                  prompt:
-                    capability === "edit"
-                      ? "把参考图中的红色区域改为蓝色，保持整张图片的简单平涂形式。"
-                      : "生成一张纯蓝色、无文字的正方形图片。",
-                  images: capability === "edit" ? [source] : [],
-                  size: "1024x1024",
-                  count: 1,
-                };
+          capability === "ocr"
+            ? {
+                file:
+                  "data:image/png;base64," +
+                  (
+                    await sharp(
+                      Buffer.from(
+                        '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="150"><rect width="600" height="150" fill="white"/><text x="25" y="95" fill="black" font-family="sans-serif" font-size="50">Twin Stars OCR 2026</text></svg>',
+                      ),
+                    )
+                      .png()
+                      .toBuffer()
+                  ).toString("base64"),
+              }
+            : capability === "text"
+              ? { prompt: "回复 EXACT_OK，不要其他内容" }
+              : capability === "vision"
+                ? {
+                    prompt: "只用一个中文颜色词描述图片的主要颜色",
+                    images: [source],
+                  }
+                : {
+                    prompt:
+                      capability === "edit"
+                        ? "把参考图中的红色区域改为蓝色，保持整张图片的简单平涂形式。"
+                        : "生成一张纯蓝色、无文字的正方形图片。",
+                    images: capability === "edit" ? [source] : [],
+                    size: "1024x1024",
+                    count: 1,
+                  };
       const result = await models.invoke({
         projectId: "capability-check",
         model: config,
-        action: ["text", "vision"].includes(capability) ? "text" : "image",
+        action:
+          capability === "ocr"
+            ? "ocr"
+            : ["text", "vision"].includes(capability)
+              ? "text"
+              : "image",
         payload,
         callId,
         signal: AbortSignal.timeout(180000),
@@ -806,7 +926,7 @@ function createWorkflowService({
         ? capability === "text"
           ? /EXACT_OK/.test(result.text)
           : /红|red/i.test(result.text)
-        : false;
+        : capability === "ocr" && /OCR\s*2026/i.test(result.text || "");
       if (result.images?.[0]) {
         const { readImageSource } = require("./image-files.cjs");
         const bytes = (await readImageSource(result.images[0])).bytes;
@@ -1110,8 +1230,21 @@ function createWorkflowService({
         return hydrate(p);
       }
       if (action === "task.message") {
+        if (
+          input.sessionId &&
+          p.sessions.some(
+            (s) => s.id === input.sessionId && !s.archived && !s.deleted,
+          )
+        )
+          p.activeSessionId = input.sessionId;
         const text = String(input.text || "").trim();
         if (!text) throw new Error("请输入消息");
+        if (p.projectMode === "chat") {
+          const { prepareChatMessage } = require('./workflow-chat.cjs');
+          const request = await prepareChatMessage(p, input, { store });
+          await runner.persist(p);
+          return runner.start(p, "ordinary", request);
+        }
         const route = require("./workflow-message.cjs").routeMessage(
           text,
           { ...p, plan: await runner.getPlan(p) },
@@ -1138,7 +1271,8 @@ function createWorkflowService({
         p.sessions
           .find((s) => s.id === p.activeSessionId)
           .messages.push({ id: uuid(), role: "user", text, at: stamp() });
-        if (!p.run.modelConfigs) await freezeModels(p);
+        if (!p.run.modelConfigs || action === "task.submit")
+          await freezeModels(p);
         if (action === "task.submit") {
           p.run.goal = text;
           p.run.mode =
@@ -1150,14 +1284,10 @@ function createWorkflowService({
                 : "set";
           p.run.error = "";
         }
-        if (input.analysisModelId) {
-          const chosen = (await settings()).models.find(
-            (m) =>
-              m.id === input.analysisModelId && m.capabilities.includes("text"),
-          );
-          if (!chosen) throw new Error("请选择已配置的对话模型");
-          input.analysisModel = structuredClone(chosen);
-        }
+        // Older clients may send a cached composer selection. Global role
+        // settings are authoritative, including when resuming an older task.
+        delete input.analysisModelId;
+        delete input.analysisModel;
         await runner.persist(p);
         return runner.start(
           p,
@@ -1388,7 +1518,7 @@ function createWorkflowService({
         return hydrate(p);
       }
       if (action === "project.reuse") {
-        const next = await store.create(input.name || p.name + " · 新任务");
+        const next = await store.create(input.name || p.name + " · 新任务", p.projectMode);
         next.files = structuredClone(
           p.files
             .filter((f) => f.kind !== "output")

@@ -71,6 +71,12 @@ export type Model = {
   modelId: string;
   protocol: "openai" | "responses" | "anthropic" | "gemini";
   capabilities: string[];
+  capabilityMetadata?: {
+    modelId: string;
+    baseUrl: string;
+    input: string[];
+    output: string[];
+  };
   concurrency: number;
   imageAdapter?: string;
   chatPath?: string;
@@ -83,7 +89,11 @@ export type Model = {
 export type Settings = {
   models: Model[];
   modelGroups?: { id: string; name: string }[];
-  defaults: Record<"analysis" | "vision" | "image", string>;
+  defaults: Record<"analysis" | "image", string> & {
+    reading?: string;
+    vision?: string;
+    ocr?: string;
+  };
 };
 export type PersonalProfile = { name: string; bio: string; avatar: string };
 export type Job = {
@@ -109,6 +119,11 @@ export type Job = {
   review?: { status: string; summary: string; issues: string[] };
 };
 export type Message = {
+  referenceIds?: string[];
+  imageIds?: string[];
+  originalImageId?: string;
+  imageOptions?: { ratio: string; resolution: string; width: number; height: number };
+  prompt?: string;
   id: string;
   role: string;
   text: string;
@@ -123,6 +138,8 @@ export type SessionRow = {
   pinnedAt?: string;
 };
 export type Project = {
+  projectMode?: 'visual' | 'chat';
+  chatPreferences?: { mode: 'text' | 'image'; ratio: string; resolution: string };
   id: string;
   name: string;
   revision: number;
@@ -145,6 +162,15 @@ export type Project = {
   signatures: Record<string, string>;
   adopted: Record<string, string>;
   run: {
+    execution?: { at: string; finishedAt?: string; sessionId?: string };
+    request?: {
+      stage: string;
+      startedAt: string;
+      finishedAt?: string;
+      modelName: string;
+      outputCharacters?: number;
+      retryAt?: number;
+    };
     state: string;
     label: string;
     goal: string;
@@ -169,6 +195,7 @@ export type Project = {
   };
 };
 export type ProjectRow = {
+  projectMode?: 'visual' | 'chat';
   id: string;
   name: string;
   updatedAt: string;
@@ -326,6 +353,7 @@ export type UpdateState = {
   error: string;
 };
 export type DesktopAPI = {
+  copyText?: (text: string) => Promise<boolean>;
   call: <T = unknown>(
     action: Action,
     input?: Record<string, unknown>,

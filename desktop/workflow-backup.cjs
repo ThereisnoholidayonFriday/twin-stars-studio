@@ -128,6 +128,7 @@ async function restoreBackup({ profile, store, backupId }) {
   for (const folder of [
     "calls",
     "read-cache",
+    "ocr-cache",
     "parse-cache",
     "capability-checks",
   ]) {

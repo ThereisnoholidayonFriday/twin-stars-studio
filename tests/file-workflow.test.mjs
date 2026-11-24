@@ -102,7 +102,7 @@ describe("file-driven production workflow", () => {
     ).rejects.toThrow();
     expect(p.run.jobs).toHaveLength(0);
   });
-  it("routes a simple message with its selected text model without generating or changing image settings", async () => {
+  it("uses global defaults despite a stale composer model, without generating or changing image settings", async () => {
     const t = await setup();
     const alternate = {
       ...settings.models[0],
@@ -121,7 +121,7 @@ describe("file-driven production workflow", () => {
     expect(p.run.state).toBe("documents_ready");
     expect(
       t.f.calls.find((c) => c.payload.prompt.startsWith("任务：")).model.id,
-    ).toBe(alternate.id);
+    ).toBe(settings.defaults.analysis);
     expect(p.run.modelConfigs.image.id).toBe(settings.defaults.image);
     expect(p.run.jobs).toHaveLength(0);
     await t.call("task.message", { text: "背景改一下" });

@@ -5,7 +5,7 @@
   border: 0;
   border-radius: 24px;
   background: #f0f1f5;
-  overflow: hidden;
+  overflow: visible;
 }
 .project-rail-header {
   display: flex;

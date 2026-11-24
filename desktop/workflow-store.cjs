@@ -81,6 +81,7 @@ function createWorkflowStore(profile) {
         rows.push({
           id: p.id,
           name: p.name,
+          projectMode: p.projectMode || 'visual',
           updatedAt: p.updatedAt,
           state: p.run.state,
           slots: p.run.total || 0,
@@ -139,12 +140,13 @@ function createWorkflowStore(profile) {
     await atomic(path.join(projectRoot(p.id), "project.json"), p);
     return p;
   }
-  async function create(name) {
+  async function create(name, projectMode = 'visual') {
     const id = uuid(),
       sessionId = uuid();
     const p = {
       schema: 1,
       id,
+      projectMode: projectMode === 'chat' ? 'chat' : 'visual',
       name: String(name || "未命名项目")
         .trim()
         .slice(0, 100),
@@ -152,7 +154,7 @@ function createWorkflowStore(profile) {
       revision: 0,
       files: [],
       sources: [],
-      sessions: [{ id: sessionId, name: "制作任务", messages: [] }],
+      sessions: [{ id: sessionId, name: projectMode === 'chat' ? "普通对话" : "制作任务", messages: [] }],
       activeSessionId: sessionId,
       bindings: [],
       run: {

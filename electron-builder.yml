@@ -39,6 +39,13 @@ files:
   - server/modelDiagnostics.mjs
   - server/modelImageResult.mjs
   - server/modelProfile.mjs
+  - server/modelCapabilities.mjs
+  - server/modelRoles.mjs
+  - server/modelStream.mjs
+  - server/chatImageOptions.mjs
+  - server/productionPrompt.mjs
+  - server/kreaCatalog.mjs
+  - server/kreaImages.mjs
   - server/limitedBody.cjs
   - package.json
 extraMetadata:

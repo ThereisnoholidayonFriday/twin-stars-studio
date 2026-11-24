@@ -12,28 +12,55 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "./api";
+import {
+  modelDefaults,
+  canReadSources,
+  roleModel,
+} from "../../server/modelRoles.mjs";
 import { SettingsDialog } from "./SettingsDialog";
+import {
+  inferModelCapabilities as infer,
+  isOcrModel,
+  modelChoices,
+  detectModelCapabilities,
+  canUseModelFor,
+  type ModelModalities,
+} from "./model-capabilities";
 import type { Dispatch } from "./Workspace";
 import type { Model, Settings, Workspace } from "./types";
 import "./settings-editors.css";
+import { isKrea, kreaModels } from "../../server/kreaCatalog.mjs";
 const labels: Record<string, string> = {
   text: "文本对话",
   vision: "图片理解",
   image: "图片生成",
   edit: "图片编辑",
   mask: "局部重绘",
+  ocr: "文字识别 / OCR",
 };
 const roles = {
-  analysis: "资料分析与方案",
-  vision: "视觉读取 / OCR / 复核",
+  analysis: "方案",
   image: "图片生成与修改",
+  reading: "资料分析 + 文档文字识别 + 图片理解与复核（可选）",
 } as const;
-const infer = (id: string) =>
-  /nano[-_ ]?banana|gpt-image|dall-e|seedream|(?:^|\/)flux[.-]|gemini.*image/i.test(
-    id,
-  )
-    ? ["image"]
-    : ["text"];
+type AvailableModel = {
+  id: string;
+  name: string;
+  modalities?: ModelModalities;
+};
+function CapabilityTags({ model }: { model: Model }) {
+  const info = detectModelCapabilities(model);
+  const automatic = info.source === "catalog" || info.source === "provider";
+  return (
+    <div className="model-capability-tags" aria-live="polite">
+      {automatic && info.capabilities.length ? (
+        info.capabilities.map((c) => <i key={c}>{labels[c] || c}</i>)
+      ) : (
+        <i>{automatic ? "暂无适用能力" : "待识别"}</i>
+      )}
+    </div>
+  );
+}
 export function ModelSettings({
   workspace,
   act,
@@ -50,13 +77,13 @@ export function ModelSettings({
   const [notice, setNotice] = useState("");
   const [defaults, setDefaults] = useState<Settings["defaults"]>({
     analysis: "",
-    vision: "",
+    reading: "",
     image: "",
   });
   const [saving, setSaving] = useState(false);
   const config = workspace?.settings || {
     models: [],
-    defaults: { analysis: "", vision: "", image: "" },
+    defaults: { analysis: "", reading: "", image: "" },
   };
   const groups = config.modelGroups || [];
   const visibleModels = config.models.filter(
@@ -75,8 +102,22 @@ export function ModelSettings({
     )
       setFilter("");
   }, [filter, JSON.stringify(groups)]);
-  const defaultsVersion = JSON.stringify(config.defaults);
-  useEffect(() => setDefaults(config.defaults), [defaultsVersion]);
+  const defaultsVersion = JSON.stringify(modelDefaults(config.defaults));
+  useEffect(
+    () => setDefaults(modelDefaults(config.defaults)),
+    [defaultsVersion],
+  );
+  const selected = Object.fromEntries(
+    Object.entries(defaults).map(([role, id]) => [
+      role,
+      config.models.find((m) => m.id === id) || null,
+    ]),
+  );
+  const visual = roleModel(selected, "vision");
+  const ocr = roleModel(selected, "ocr");
+  const reader = roleModel(selected, "reading");
+  const modelName = (m: Model | null | undefined) =>
+    m?.name || m?.modelId || "未选择";
   const persist = async (model: Model, key: string, removeKey: boolean) => {
     const { groupId: _nextGroup, ...nextDetails } = model;
     const { groupId: _previousGroup, ...previousDetails } =
@@ -117,7 +158,7 @@ export function ModelSettings({
       });
     else if (removeKey) await api.credentials("remove", model.id);
     await refresh();
-    setNotice("模型配置已保存。现有任务继续使用已确认的模型版本。");
+    setNotice("模型配置已保存，项目后续请求将使用最新分工。排队或限流等待中的请求会同步切换；已提交的请求完成后生效。");
   };
   return (
     <div className="model-settings">
@@ -166,7 +207,7 @@ export function ModelSettings({
               baseUrl: "",
               protocol: "openai",
               connectionMode: "auto",
-              capabilities: ["text"],
+              capabilities: [],
               concurrency: 1,
               groupId: groups.some((g) => g.id === filter) ? filter : "",
             })
@@ -185,7 +226,7 @@ export function ModelSettings({
             <div>
               <strong>{m.name || m.modelId}</strong>
               <small>
-                {m.protocol} / {m.modelId}
+                {isKrea(m) ? "Krea API" : m.protocol} / {m.modelId}
               </small>
               <p className="model-url">{m.baseUrl}</p>
               {m.groupId && (
@@ -193,11 +234,7 @@ export function ModelSettings({
                   {groups.find((g) => g.id === m.groupId)?.name}
                 </small>
               )}
-              <div className="model-capability-tags">
-                {m.capabilities.map((c) => (
-                  <i key={c}>{labels[c] || c}</i>
-                ))}
-              </div>
+              <CapabilityTags model={m} />
             </div>
             <button
               className="model-edit-button"
@@ -222,17 +259,19 @@ export function ModelSettings({
             <label key={role}>
               {roles[role]}
               <select
-                value={defaults[role]}
+                value={defaults[role] || ""}
                 onChange={(e) =>
                   setDefaults({ ...defaults, [role]: e.target.value })
                 }
               >
-                <option value="">请选择模型</option>
+                <option value="">
+                  {role === "reading" ? "沿用方案模型" : "请选择模型"}
+                </option>
                 {config.models
                   .filter((m) =>
-                    m.capabilities.includes(
-                      role === "analysis" ? "text" : role,
-                    ),
+                    role === "reading"
+                      ? canReadSources(m)
+                      : canUseModelFor(m, role === "analysis" ? "text" : role),
                   )
                   .map((m) => (
                     <option key={m.id} value={m.id}>
@@ -243,6 +282,18 @@ export function ModelSettings({
             </label>
           ))}
         </div>
+        <p className="muted" aria-live="polite">
+          资料分析：{modelName(reader)}；图片理解与复核：{modelName(visual)}。
+          {ocr
+            ? ` 文档文字识别：${modelName(ocr)}，识别结果交给方案模型分析。`
+            : " 文档文字由所选资料模型读取。"}
+        </p>
+        {visual && !canUseModelFor(visual, "vision") && (
+          <p className="note">
+            当前组合不能看图。请选择支持图片理解的方案或资料模型；OCR
+            不能替代产品看图和成图复核。
+          </p>
+        )}
         <button
           disabled={saving || JSON.stringify(defaults) === defaultsVersion}
           onClick={async () => {
@@ -430,15 +481,38 @@ function ModelEditor({
   act: Dispatch;
   remove: () => Promise<void>;
 }) {
-  const [draft, setDraft] = useState(initial),
+  const [draft, setDraft] = useState(() => ({
+      ...initial,
+      capabilities: detectModelCapabilities(initial).capabilities,
+    })),
     [key, setKey] = useState(""),
     [removeKey, setRemoveKey] = useState(false),
     [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(""),
-    [available, setAvailable] = useState<{ id: string; name: string }[]>([]);
+    [available, setAvailable] = useState<AvailableModel[]>([]);
   const update = (values: Partial<Model>) =>
     setDraft((previous) => ({ ...previous, ...values }));
+  const krea = isKrea(draft);
+  useEffect(() => {
+    if (krea) setAvailable(kreaModels.map((m) => ({ id: m.id, name: m.name })));
+  }, [krea, draft.baseUrl]);
+  const selectModel = (id: string, choices = available) => {
+    const entry = choices.find((m) => m.id === id.trim());
+    const capabilityMetadata = entry?.modalities
+      ? { ...entry.modalities, modelId: id.trim(), baseUrl: draft.baseUrl }
+      : undefined;
+    update({
+      modelId: id,
+      capabilityMetadata,
+      capabilities: detectModelCapabilities({
+        ...draft,
+        modelId: id,
+        capabilities: [],
+        capabilityMetadata,
+      }).capabilities,
+    });
+  };
   const valid = !!draft.baseUrl.trim() && !!draft.modelId.trim();
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -456,17 +530,23 @@ function ModelEditor({
       const r = await api.call<{
         ok: boolean;
         error?: string;
-        models?: { id: string; name: string }[];
+        models?: AvailableModel[];
         modelAvailable?: boolean;
+        notice?: string;
         elapsedMs: number;
       }>("settings.probe", { config: draft, token: key || undefined, kind });
-      if (r.models) setAvailable(r.models);
+      if (r.models) {
+        setAvailable(r.models);
+        if (r.models.some((m) => m.id === draft.modelId.trim() && m.modalities))
+          selectModel(draft.modelId, r.models);
+      }
       setNotice(
-        r.ok
-          ? kind === "models"
-            ? `已获取 ${r.models?.length || 0} 个模型，可从下方选择。`
-            : "连接成功，模型 ID 已确认。"
-          : r.error || "连接未通过，请核对接口与模型 ID。",
+        r.notice ||
+          (r.ok
+            ? kind === "models"
+              ? `接口返回 ${r.models?.length || 0} 个模型。列表可能不完整，手填的模型 ID 已保留。`
+              : "连接成功，模型 ID 已确认。"
+            : r.error || "连接未通过，请核对接口与模型 ID。"),
       );
     });
   return (
@@ -488,15 +568,16 @@ function ModelEditor({
       >
         <fieldset disabled={busy} className="settings-dialog-body">
           <div className="model-detected">
-            <span>模型能力</span>
-            <div className="model-capability-tags">
-              {draft.capabilities.map((c) => (
-                <i key={c}>{labels[c] || c}</i>
-              ))}
-            </div>
-            <small>
-              保留已有能力；新模型按标识初步识别，可在下方逐项验证。
-            </small>
+            <span>模型能力 · 自动识别</span>
+            <CapabilityTags model={draft} />
+            {krea && (
+              <p>
+                Krea
+                图片服务已识别。请选择下方已适配的官方模型；测试连接不生成图片。API
+                余额与网页套餐分开计算。
+              </p>
+            )}
+            <small>根据模型与接口信息自动更新，无需逐项测试。</small>
           </div>
           <label>
             接口地址 <small>Base URL</small>
@@ -504,7 +585,14 @@ function ModelEditor({
               autoFocus
               value={draft.baseUrl}
               placeholder="https://api.example.com/v1"
-              onChange={(e) => update({ baseUrl: e.target.value })}
+              onChange={(e) => {
+                setAvailable([]);
+                update({
+                  baseUrl: e.target.value,
+                  capabilityMetadata: undefined,
+                  capabilities: infer(draft.modelId),
+                });
+              }}
               required
             />
           </label>
@@ -541,15 +629,7 @@ function ModelEditor({
                 required
                 value={draft.modelId}
                 placeholder="服务商提供的模型标识"
-                onChange={(e) =>
-                  update({
-                    modelId: e.target.value,
-                    capabilities:
-                      e.target.value === initial.modelId
-                        ? initial.capabilities
-                        : infer(e.target.value),
-                  })
-                }
+                onChange={(e) => selectModel(e.target.value)}
               />
             </label>
             <label>
@@ -563,6 +643,16 @@ function ModelEditor({
               />
             </label>
           </div>
+          <small className="muted">
+            模型 ID 决定实际调用；昵称只用于显示，无需与下方列表匹配。
+          </small>
+          {isOcrModel(draft.modelId) && (
+            <p className="note">
+              GLM-OCR
+              用于读取文档文字。保存后可在默认模型分工中选择它；列表未返回也可保留手填
+              ID。
+            </p>
+          )}
           <label>
             所属分组
             <select
@@ -679,19 +769,16 @@ function ModelEditor({
             </small>
             {available.length > 0 && (
               <label>
-                可用模型
+                {krea
+                  ? "Krea 已适配图片模型（目录，不代表账号权限）"
+                  : "服务商返回的模型（可选）"}
                 <select
                   aria-label="可用模型"
-                  value={draft.modelId}
-                  onChange={(e) =>
-                    update({
-                      modelId: e.target.value,
-                      capabilities: infer(e.target.value),
-                    })
-                  }
+                  value={draft.modelId.trim()}
+                  onChange={(e) => selectModel(e.target.value)}
                 >
                   <option value="">选择模型</option>
-                  {available.map((m) => (
+                  {modelChoices(available, draft.modelId).map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name}
                     </option>
@@ -700,53 +787,6 @@ function ModelEditor({
               </label>
             )}
           </section>
-          <details className="model-options">
-            <summary>
-              逐项验证能力 <small>手动调用，可能计费</small>
-            </summary>
-            <p className="muted">
-              验证会先保存当前配置，再发起一次测试调用。通过后自动保留该能力。
-            </p>
-            <div className="actions">
-              {Object.entries(labels)
-                .filter(([c]) => c !== "mask")
-                .map(([cap, label]) => (
-                  <button
-                    key={cap}
-                    type="button"
-                    disabled={!valid}
-                    onClick={() =>
-                      void run(async () => {
-                        await save(draft, key, removeKey);
-                        setKey("");
-                        setRemoveKey(false);
-                        const result = (await act("settings.verify", {
-                          modelId: draft.id,
-                          capability: cap,
-                        })) as { passed: boolean };
-                        if (result.passed) {
-                          const next = {
-                            ...draft,
-                            capabilities: [
-                              ...new Set([...draft.capabilities, cap]),
-                            ],
-                          };
-                          await save(next, "", false);
-                          setDraft(next);
-                        }
-                        setNotice(
-                          result.passed
-                            ? `${label}验证通过`
-                            : `${label}验证未通过，未新增能力`,
-                        );
-                      })
-                    }
-                  >
-                    验证{label}
-                  </button>
-                ))}
-            </div>
-          </details>
           {notice && (
             <p className="note" role="status">
               {notice}

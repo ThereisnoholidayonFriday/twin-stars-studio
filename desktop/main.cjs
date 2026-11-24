@@ -8,6 +8,8 @@ const {
   session,
   safeStorage,
   shell,
+  Tray,
+  clipboard,
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
@@ -37,7 +39,8 @@ protocol.registerSchemesAsPrivileged([
 let window,
   service,
   closing = false,
-  updates;
+  updates,
+  trayLifecycle;
 const errors = [];
 if (!smoke && !app.requestSingleInstanceLock()) app.quit();
 else {
@@ -66,7 +69,7 @@ else {
         height: 980,
         minWidth: 1050,
         minHeight: 720,
-        show: !smoke,
+        show: !smoke || process.argv.includes("--smoke-tray"),
         backgroundColor: "#f6f5f2",
         title: "Twin Stars Studio",
         icon: path.join(__dirname, "../public/twin-stars.ico"),
@@ -77,7 +80,7 @@ else {
           sandbox: true,
           spellcheck: false,
           backgroundThrottling: !smoke,
-          offscreen: smoke,
+          offscreen: smoke && !process.argv.includes("--smoke-tray"),
         },
       });
       window.webContents.setWindowOpenHandler(({ url }) => {
@@ -102,7 +105,10 @@ else {
           {
             dialog: {
               async showSaveDialog() {
-                return { canceled: false, filePath: path.join(output, "交付验收.zip") };
+                return {
+                  canceled: false,
+                  filePath: path.join(output, "交付验收.zip"),
+                };
               },
             },
           },
@@ -124,6 +130,12 @@ else {
           return fn(...args);
         });
       handle("workflow:call", (action, input) => service.call(action, input));
+      handle("workflow:copy", async (text) => {
+        if (typeof text !== "string" || text.length > 2000000)
+          throw new Error("复制内容无效");
+        await clipboard.writeText(text);
+        return true;
+      });
       handle("workflow:credentials", async (action, value) => {
         if (action === "list")
           return (await credentials.list()).map(({ id, baseUrl }) => ({
@@ -182,19 +194,34 @@ else {
       window.webContents.on("render-process-gone", (_event, details) => {
         errors.push(details.reason);
       });
-      window.on("close", (event) => {
-        if (!closing) {
-          event.preventDefault();
-          closing = true;
-          void service
-            .close()
-            .then(() => app.quit())
-            .catch((error) => {
-              closing = false;
-              dialog.showErrorBox("保存未完成", error.message);
-            });
-        }
-      });
+      if (!smoke || process.argv.includes("--smoke-tray"))
+        trayLifecycle = require("./tray-lifecycle.cjs").installTrayLifecycle({
+          app,
+          window,
+          Tray,
+          Menu,
+          service,
+          dialog,
+          icon: path.join(__dirname, "../dist/twin-stars.ico"),
+          isClosing: () => closing,
+          setClosing: (value) => {
+            closing = value;
+          },
+        });
+      else
+        window.on("close", (event) => {
+          if (!closing) {
+            event.preventDefault();
+            closing = true;
+            void service
+              .close()
+              .then(() => app.quit())
+              .catch((error) => {
+                closing = false;
+                dialog.showErrorBox("保存未完成", error.message);
+              });
+          }
+        });
       await window.loadURL("twin-stars://studio/");
       if (smoke)
         await require("./workflow-smoke.cjs").run({
@@ -203,6 +230,7 @@ else {
           output,
           app,
           errors,
+          trayLifecycle,
         });
       else if (updates.state.autoCheck && app.isPackaged)
         setTimeout(() => void updates.check(), 6000).unref();
@@ -216,12 +244,21 @@ else {
       if (!smoke) dialog.showErrorBox("启动失败", error.message);
       app.exit(1);
     });
-  app.on("window-all-closed", () => app.quit());
+  app.on("window-all-closed", () => {
+    if (smoke || closing) app.quit();
+  });
   app.on("before-quit", (event) => {
     if (service && !closing) {
       event.preventDefault();
       closing = true;
-      void service.close().then(() => app.quit());
+      void service
+        .close()
+        .then(() => app.quit())
+        .catch((error) => {
+          closing = false;
+          trayLifecycle?.show();
+          dialog.showErrorBox("保存未完成", error.message);
+        });
     }
   });
 }

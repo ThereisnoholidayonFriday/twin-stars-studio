@@ -1,3 +1,4 @@
+import { ReadableText } from "./interaction";
 import { useMemo, useState } from "react";
 import { Check, Image as ImageIcon, Pin, PinOff, X } from "lucide-react";
 import { conversationHistory, type HistoryEntry } from "./conversation-history";
@@ -209,7 +210,7 @@ export function ConversationHistory(props: {
                 </time>
               </div>
             )}
-            <div>{entry.message.text}</div>
+            {entry.message.role === "user" ? <div>{entry.message.text}</div> : <ReadableText text={entry.message.text} />}
           </article>
         ) : pinnedId === entry.id ? (
           <div className="pinned-history-marker" key={entry.id}>

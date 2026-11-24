@@ -19,7 +19,11 @@ function walk(folder) {
 }
 walk("desktop"); walk("dist");
 expected.push("package.json");
-for (const name of names.filter(name => name.startsWith("server/") && /\.(mjs|cjs)$/.test(name))) expected.push(name);
+// Derive required modules from source, not archive contents: an omitted module
+// must fail the audit even when the remaining packaged files match perfectly.
+for (const name of fs.readdirSync("server")) {
+  if (/\.(mjs|cjs)$/.test(name) && name !== "workflowDev.mjs") expected.push("server/" + name);
+}
 for (const file of expected) {
   if (!names.includes(file)) { problems.push("Missing file: " + file); continue; }
   const packaged = asar.extractFile(archive, file.split("/").join(path.sep));

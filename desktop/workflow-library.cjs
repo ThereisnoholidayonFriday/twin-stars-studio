@@ -570,11 +570,13 @@ function createLibraryService({
       return true;
     }
     if (action === "library.summarize") {
+      const { canUseModelFor } =
+        await import("../server/modelCapabilities.mjs");
       const item = await find(input);
       if (item.type !== "brands") throw new Error("请选择品牌");
       if (summaries.has(item.id)) throw new Error("品牌正在总结");
       const model = (await settings()).models.find(
-        (m) => m.id === input.modelId && m.capabilities.includes("text"),
+        (m) => m.id === input.modelId && canUseModelFor(m, "text"),
       );
       if (!model) throw new Error("请选择文字或视觉理解模型");
       const manuals = item.files.filter(
@@ -621,11 +623,11 @@ function createLibraryService({
             });
             sections.push(result.text);
           }
-          if (parsed.images?.length && !model.capabilities.includes("vision"))
+          if (parsed.images?.length && !canUseModelFor(model, "vision"))
             warnings.push(
               `${f.label || f.name} 的 ${parsed.images.length} 张页面/嵌图未由文字模型读取。`,
             );
-          if (model.capabilities.includes("vision"))
+          if (canUseModelFor(model, "vision"))
             for (const [index, img] of (parsed.images || []).entries()) {
               controller.signal.throwIfAborted();
               const raw = img.bytes

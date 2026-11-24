@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { canUseModelFor } from "./model-capabilities";
 import {
   ArrowLeft,
   BookOpen,
@@ -1259,7 +1260,7 @@ export function RichLibraries({
                   >
                     <option value="">选择文字或视觉理解模型</option>
                     {workspace?.settings.models
-                      .filter((m) => m.capabilities.includes("text"))
+                      .filter((m) => canUseModelFor(m, "text"))
                       .map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.name}

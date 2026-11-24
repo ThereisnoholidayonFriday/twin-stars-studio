@@ -126,6 +126,7 @@
 }
 .model-defaults .three-fields {
   margin-top: 18px;
+  align-items: end;
 }
 .settings-dialog {
   width: min(620px, calc(100vw - 40px));

@@ -16,6 +16,7 @@ function createWorkflowModels({ profile, credentials, forward }) {
     signal,
     callId = uuid(),
     progress,
+    resolveModel,
   }) {
     const file = path.join(root, identifier(callId) + ".json");
     if (await read(file))
@@ -26,6 +27,10 @@ function createWorkflowModels({ profile, credentials, forward }) {
       taskId,
       modelId: model.id,
       action,
+      requestShape: {
+        textCharacters: (payload.prompt || "").length,
+        images: payload.images?.length || 0,
+      },
       startedAt: stamp(),
       status: "requesting",
     };
@@ -34,6 +39,11 @@ function createWorkflowModels({ profile, credentials, forward }) {
     const report = (event) => {
       tail = tail.then(async () => {
         if (event.taskId) record.providerTaskId = event.taskId;
+        if (event.model) {
+          record.modelId = event.model.id;
+          record.model = structuredClone(event.model);
+          (record.attempts ||= []).push({ model: structuredClone(event.model), at: stamp() });
+        }
         record.progress = event.stage || event.label;
         await atomic(file, record);
         await progress?.(event);
@@ -53,13 +63,22 @@ function createWorkflowModels({ profile, credentials, forward }) {
                 payload.system,
                 report,
                 {},
-                { singleAttempt: true },
+                { singleAttempt: true, stream: true, platformQueue: true, resolveModel, messages: payload.messages },
               ),
             }
-          : await modelService.call(model, "image", payload, signal, report);
+          : await modelService.call(
+              model,
+              action === "ocr" ? "ocr" : "image",
+              payload,
+              signal,
+              report,
+              { platformQueue: true, resolveModel },
+            );
       await tail;
       record.status = "completed";
       record.finishedAt = stamp();
+      record.elapsedMs =
+        Date.parse(record.finishedAt) - Date.parse(record.startedAt);
       record.result = result;
       if (result.taskId) record.providerTaskId = result.taskId;
       await atomic(file, record);
@@ -72,7 +91,18 @@ function createWorkflowModels({ profile, credentials, forward }) {
           ? "unknown"
           : "failed";
       record.error = error.message;
+      record.httpStatus = error.httpStatus || error.providerResult?.httpStatus;
+      record.errorCategory =
+        error.category || error.providerResult?.errorCategory;
+      record.transportCode = error.providerResult?.transportCode;
+      record.requestDetails = error.providerResult?.requestDetails;
+      record.providerDetail = error.providerResult?.providerDetail;
+      if (error.partialText) record.partialText = error.partialText;
+      record.rateLimits = error.providerResult?.rateLimits;
+      record.retryAfterMs = error.providerResult?.retryAfterMs;
       record.finishedAt = stamp();
+      record.elapsedMs =
+        Date.parse(record.finishedAt) - Date.parse(record.startedAt);
       record.providerTaskId ||= error.taskId;
       await atomic(file, record);
       throw Object.assign(error, {

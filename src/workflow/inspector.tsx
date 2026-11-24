@@ -1,11 +1,12 @@
+import { RequirementsEditor } from "./RequirementsEditor";
 import { useEffect, useState } from "react";
 import { api, download } from "./api";
+import { canUseModelFor } from "./model-capabilities";
 import type {
   Project,
   ProjectFile,
   FileResult,
   Plan,
-  Slot,
   Model,
 } from "./types";
 import type { Dispatch } from "./Workspace";
@@ -125,15 +126,6 @@ export function Inspector({
   const job = p.run.jobs.find((j) => j.id === jobId) || p.run.jobs.at(-1);
   const jobs = p.run.jobs.filter((j) => j.slotId === (job?.slotId || slotId));
   const slot = plan?.slots.find((s) => s.id === slotId) || plan?.slots[0];
-  const change = (key: keyof Slot, value: unknown) => {
-    if (plan && slot)
-      editPlan({
-        ...plan,
-        slots: plan.slots.map((s) =>
-          s.id === slot.id ? { ...s, [key]: value } : s,
-        ),
-      });
-  };
   const savePlan = async () => {
     if (planFile && plan) {
       try {
@@ -186,131 +178,7 @@ export function Inspector({
             <SlotSummary slot={slot} />
             <details className="plan-advanced requirement-editor">
               <summary>编辑当前图位与参数</summary>
-              <label>
-                共同风格
-                <textarea
-                  value={plan.style}
-                  onChange={(e) => editPlan({ ...plan, style: e.target.value })}
-                />
-              </label>
-              <label>
-                代表样图
-                <select
-                  value={plan.sampleSlotId}
-                  onChange={(e) =>
-                    editPlan({ ...plan, sampleSlotId: e.target.value })
-                  }
-                >
-                  {plan.slots.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                选择原因
-                <textarea
-                  value={plan.sampleReason}
-                  onChange={(e) =>
-                    editPlan({ ...plan, sampleReason: e.target.value })
-                  }
-                />
-              </label>
-              <hr />
-              <h3>{slot.title}</h3>
-              {(
-                [
-                  ["title", "标题"],
-                  ["purpose", "图片目的"],
-                  ["sellingPoint", "卖点依据"],
-                  ["scene", "场景"],
-                  ["subject", "主体位置"],
-                  ["camera", "镜头"],
-                  ["composition", "构图"],
-                  ["lighting", "光线"],
-                  ["style", "风格"],
-                  ["copy", "准确文案"],
-                  ["color", "颜色"],
-                  ["language", "语言"],
-                  ["protection", "保护项"],
-                  ["prompt", "完整提示词"],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key}>
-                  {label}
-                  <textarea
-                    value={slot[key]}
-                    rows={key === "prompt" ? 7 : 2}
-                    onChange={(e) => change(key, e.target.value)}
-                  />
-                </label>
-              ))}
-              <div className="two-fields">
-                <label>
-                  宽
-                  <input
-                    type="number"
-                    value={slot.width}
-                    onChange={(e) => change("width", Number(e.target.value))}
-                  />
-                </label>
-                <label>
-                  高
-                  <input
-                    type="number"
-                    value={slot.height}
-                    onChange={(e) => change("height", Number(e.target.value))}
-                  />
-                </label>
-              </div>
-              <label>
-                检查要点，每行一条
-                <textarea
-                  value={slot.checks.join("\n")}
-                  onChange={(e) =>
-                    change("checks", e.target.value.split("\n").filter(Boolean))
-                  }
-                />
-              </label>
-              {(["referenceIds", "sourceIds"] as const).map((key) => (
-                <label key={key}>
-                  {key === "referenceIds"
-                    ? "图片参考（多选）"
-                    : "资料来源（多选）"}
-                  <select
-                    multiple
-                    value={slot[key]}
-                    onChange={(e) =>
-                      change(
-                        key,
-                        Array.from(e.target.selectedOptions).map(
-                          (o) => o.value,
-                        ),
-                      )
-                    }
-                  >
-                    {p.files
-                      .filter(
-                        (f) =>
-                          f.kind !== "output" &&
-                          (key === "sourceIds" || f.mime.startsWith("image/")),
-                      )
-                      .map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.label || f.name}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              ))}
-              <button
-                className="primary sticky-save"
-                disabled={busy || !planDirty}
-                onClick={savePlan}
-              >
-                保存图需新版本
-              </button>
+              <RequirementsEditor plan={plan} slot={slot} project={p} editPlan={editPlan} save={savePlan} disabled={busy || !planDirty} />
             </details>
           </>
         ) : (
@@ -450,7 +318,7 @@ export function Inspector({
                   >
                     <option value="">沿用此图位模型</option>
                     {models
-                      .filter((m) => m.capabilities.includes("image"))
+                      .filter((m) => canUseModelFor(m, "image"))
                       .map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.name}

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { ResizeHandle } from "./interaction";
+import { useState, useEffect, useRef } from "react";
 import {
   ArrowLeft,
   BookOpen,
@@ -207,6 +208,39 @@ function UploadGroup({
 }
 
 export function ProjectSidebar(props: Props) {
+  const rail = useRef<HTMLElement>(null);
+  const [railWidth, setRailWidth] = useState(() => {
+    try {
+      return Number(localStorage.getItem("twin-rail-width")) || 400;
+    } catch {
+      return 400;
+    }
+  });
+  const resizeRail = (requested: number) => {
+    const available =
+      rail.current?.parentElement?.clientWidth || window.innerWidth;
+    const max = Math.max(
+      320,
+      Math.min(800, available - (window.innerWidth > 960 ? 360 : 20)),
+    );
+    const next = Math.max(320, Math.min(max, requested));
+    setRailWidth(next);
+    try {
+      localStorage.setItem("twin-rail-width", String(next));
+    } catch {}
+  };
+  useEffect(() => {
+    rail.current?.parentElement?.style.setProperty(
+      "--rail-width",
+      railWidth + "px",
+    );
+  }, [railWidth]);
+  useEffect(() => {
+    const resize = () => resizeRail(railWidth);
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [railWidth]);
   const { project, workspace, tab, setTab, busy, act, openFile } = props;
   const [error, setError] = useState("");
   const sourceFiles = project.files.filter(
@@ -233,11 +267,13 @@ export function ProjectSidebar(props: Props) {
 
   return (
     <aside
+      ref={rail}
       className={
         "inspector project-rail " + (overview ? "is-overview" : "is-detail")
       }
       aria-label="项目资料"
     >
+      <ResizeHandle width={railWidth} onChange={resizeRail} />
       <header className="project-rail-header">
         {!overview && (
           <button
@@ -362,9 +398,6 @@ export function ProjectSidebar(props: Props) {
         <div className="project-rail-body project-rail-settings">
           <ProjectPreferences
             project={project}
-            workspace={workspace}
-            act={act}
-            disabled={busy}
             openProject={() => setTab("文件")}
           />
           <button
