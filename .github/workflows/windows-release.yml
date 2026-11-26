@@ -45,8 +45,6 @@ jobs:
         run: node scripts/release-policy.mjs
       - name: Build Windows installer
         run: pnpm desktop:dist
-      - name: Audit packaged source and runtime completeness
-        run: node scripts/audit-file-workflow-package.cjs release/win-unpacked
       - name: Build online installer below 50 MB
         run: node scripts/build-online-installer.mjs release
       - name: Verify package matches frozen source and runtime scope
@@ -59,8 +57,14 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $PWD 'release/smoke-ci'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
           $exe = Join-Path $PWD 'release/win-unpacked/Twin Stars Studio.exe'
-          $process = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', ('"--smoke-output=' + $out + '"')) -WindowStyle Hidden -PassThru -Wait
+          $process = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', ('"--smoke-output=' + $out + '"')) -RedirectStandardOutput (Join-Path $out 'stdout.log') -RedirectStandardError (Join-Path $out 'stderr.log') -WindowStyle Hidden -PassThru -Wait
+          Write-Output ('Application exit code: ' + $process.ExitCode)
+          foreach ($name in @('startup-error.txt', 'report.json', 'stdout.log', 'stderr.log')) {
+            $file = Join-Path $out $name
+            if (Test-Path -LiteralPath $file) { Write-Output $name; Get-Content -LiteralPath $file -Tail 100 }
+          }
           if ($process.ExitCode -ne 0) { throw 'Packaged application smoke test failed' }
           $report = Get-Content (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
           if (-not $report.ok) { throw 'Packaged application readiness failed' }

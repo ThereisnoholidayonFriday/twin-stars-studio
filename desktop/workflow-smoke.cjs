@@ -70,7 +70,9 @@ async function run({ window, service, output, app, errors, trayLifecycle }) {
       stages.push("原生托盘关闭与恢复");
     }
     const { clipboard, ClipboardItem } = require("electron");
-    const savedClipboard = await Promise.all((await clipboard.read()).map(async item =>
+    // A fresh Windows clipboard can expose an empty item with no MIME types.
+    // ClipboardItem requires at least one type; an empty clipboard restores clear.
+    const savedClipboard = await Promise.all((await clipboard.read()).filter(item => item.types.length > 0).map(async item =>
       new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type => [type, await item.getType(type)]))))
     ));
     try {
