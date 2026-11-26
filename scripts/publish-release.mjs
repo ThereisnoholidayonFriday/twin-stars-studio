@@ -45,8 +45,8 @@ validateManifest(manifest, { version, notes: releaseNotes, installer, data: inst
 const offlineInfo = await artifactInfo(`release/${installer}`), onlineInfo = await artifactInfo(`release/${expectedNames.online}`);
 const onlineManifest = JSON.parse(await readFile('release/online-installer.json', 'utf8'));
 validateOnlineManifest(onlineManifest, { version, offline: offlineInfo, online: onlineInfo });
-const downloadRoot = `https://github.com/${repository}/releases/download/${tag}`;
-const releaseBody = `## 安装方式\n\n- [联网安装包（${(onlineInfo.size / 1_000_000).toFixed(2)} MB）](${downloadRoot}/${onlineInfo.name})：安装时下载约 ${(offlineInfo.size / 1_000_000).toFixed(1)} MB 完整程序，校验后安装。\n- [完整离线安装包](${downloadRoot}/${installer})：适合离线安装或网络受限环境。\n\n两者安装相同版本，全部功能保留。联网安装器减小首次下载的文件，不减少完整下载量或安装占用。\n\n${releaseNotes}`;
+// Public release and in-app update notes use the same approved text.
+const releaseBody = releaseNotes;
 await writeFile(
   "release/SHA256SUMS.txt",
   `${createHash("sha256").update(installerData).digest("hex")}  ${installer}\n${onlineInfo.sha256}  ${onlineInfo.name}\n`,

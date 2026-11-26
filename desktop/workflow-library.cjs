@@ -114,6 +114,7 @@ function createLibraryService({
         : string(input.tags, 2000),
       text: string(input.text, 1000001),
       metadata: metadata(input.metadata || existing?.metadata),
+      ...(input.canvasSkill && JSON.stringify(input.canvasSkill).length <= 1000000 ? { canvasSkill: input.canvasSkill } : existing?.canvasSkill ? { canvasSkill: existing.canvasSkill } : {}),
       version: (existing?.version || 0) + 1,
       createdAt: existing?.createdAt || stamp(),
       updatedAt: stamp(),

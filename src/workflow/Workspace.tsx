@@ -43,21 +43,31 @@ import { Libraries, Updates } from "./panels";
 import { ProjectMaterials } from "./libraries";
 import { SettingsCenter, type SettingsPage } from "./settings";
 import { WorkbenchHome, NewProjectDialog } from "./WorkbenchHome";
+import InspirationCanvas, { flushCurrentCanvas } from "./InspirationCanvas";
 export type Dispatch = (
   action: Action,
   input?: Record<string, unknown>,
   accepted?: () => void,
 ) => Promise<unknown>;
 export default function Studio() {
+  useEffect(() => {
+    const host = window as Window & { __twinPrepareClose?: () => Promise<void> };
+    host.__twinPrepareClose = flushCurrentCanvas;
+    return () => { delete host.__twinPrepareClose; };
+  }, []);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [project, setProject] = useState<Project>();
-  const [current, setCurrent] = useState("");
+  const [current, applyCurrent] = useState("");
+  const setCurrent = (id: string) => { void flushCurrentCanvas().then(() => { currentRef.current = id; applyCurrent(id); }).catch(e => setError(e.message)); };
   const currentRef = useRef(current);
   const refreshSequence = useRef(0);
   const projectCache = useRef(new Map<string, Project>());
   const selectedSessions = useRef(new Map<string, string>());
   currentRef.current = current;
-  const [section, setSection] = useState("project");
+  const [section, applySection] = useState("project");
+  const sectionRef = useRef(section);
+  sectionRef.current = section;
+  const setSection = (value: string) => { void flushCurrentCanvas().then(() => { sectionRef.current = value; applySection(value); }).catch(e => setError(e.message)); };
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("models");
   const [libraryExpanded, setLibraryExpanded] = useState(false);
   const [materialsProjectId, setMaterialsProjectId] = useState("");
@@ -96,14 +106,18 @@ export default function Studio() {
       .then(setProfile)
       .catch((e) => setError(e.message));
   }, []);
-  const openProject = (id: string) => {
-    setNotice("");
-    setError("");
-    currentRef.current = id;
-    setCurrent(id);
-    setProject(projectCache.current.get(id));
-    setSection("project");
-    setTab("资料");
+  const openProject = async (id: string) => {
+    try {
+      await flushCurrentCanvas();
+      setNotice("");
+      setError("");
+      currentRef.current = id;
+      applyCurrent(id);
+      setProject(projectCache.current.get(id));
+      sectionRef.current = "project";
+      applySection("project");
+      setTab("资料");
+    } catch (e) { setError((e as Error).message); }
   };
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current;
@@ -142,13 +156,17 @@ export default function Studio() {
     setSlotId("");
     setJobId("");
     setRevisionTarget(undefined);
+    setProject(previous => previous?.id === current ? previous : undefined);
     if (current) void refresh().catch((e) => setError(e.message));
     else setProject(undefined);
   }, [current, refresh]);
   const act: Dispatch = async (action, input = {}, accepted) => {
+    const requestedProject = currentRef.current;
+    const requestedSection = sectionRef.current;
     setPending(true);
     setError("");
     try {
+      await flushCurrentCanvas();
       const result = await api.call<Record<string, unknown>>(action, {
         projectId: current,
         ...input,
@@ -157,10 +175,20 @@ export default function Studio() {
       if (result?.data && result?.name)
         download(String(result.data), String(result.name));
       if (result?.path) setNotice("已保存到 " + result.path);
+      if (action === "session.create" && result.id && result.activeSessionId)
+        selectedSessions.current.set(String(result.id), String(result.activeSessionId));
       if (
         ["project.create", "project.reuse", "workspace.import"].includes(action)
       ) {
-        openProject(String(result.id));
+        if (currentRef.current === requestedProject) {
+          currentRef.current = String(result.id);
+          applyCurrent(String(result.id));
+          setProject(undefined);
+          if (sectionRef.current === requestedSection) {
+            sectionRef.current = "project";
+            applySection("project");
+          }
+        }
       }
       await refresh();
       if (
@@ -410,6 +438,7 @@ export default function Studio() {
           openProject={openProject}
           openSession={async (projectId, sessionId) => {
             try {
+              await flushCurrentCanvas();
               selectedSessions.current.set(projectId, sessionId);
               const cached = projectCache.current.get(projectId);
               if (cached)
@@ -417,7 +446,7 @@ export default function Studio() {
                   ...cached,
                   activeSessionId: sessionId,
                 });
-              openProject(projectId);
+              await openProject(projectId);
               await refresh();
             } catch {}
           }}
@@ -516,6 +545,14 @@ export default function Studio() {
             create={() => setCreating(true)}
             act={act}
           />
+        ) : project?.kind === "canvas" ? (
+          <div className="canvas-workspace">
+            <header className="canvas-project-header">
+              <div><small>灵感画布项目 · {project.name}</small><strong>{currentSession?.name || "选择或新建画布"}</strong></div>
+              <button disabled={busy} onClick={() => run("session.create", { name: "灵感画布 " + (project.sessions.length + 1) })}><Plus size={15} />新建画布</button>
+            </header>
+            {currentSession ? <InspirationCanvas key={project.id + currentSession.id} projectId={project.id} sessionId={currentSession.id} name={profile.name} settings={() => { setSettingsPage("models"); setSection("settings"); }} /> : <div className="empty-card"><h2>还没有打开的画布</h2><p>从左侧选择画布，或新建一个画布开始创作。</p></div>}
+          </div>
         ) : project?.projectMode === 'chat' ? (
           <ChatWorkspace key={project.id + project.activeSessionId} project={project} text={text} onText={value => {
             draftRevision.current.set(draftKey, (draftRevision.current.get(draftKey) || 0) + 1);

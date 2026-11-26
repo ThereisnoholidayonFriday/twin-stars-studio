@@ -45,6 +45,8 @@ jobs:
         run: node scripts/release-policy.mjs
       - name: Build Windows installer
         run: pnpm desktop:dist
+      - name: Audit packaged source and runtime completeness
+        run: node scripts/audit-file-workflow-package.cjs release/win-unpacked
       - name: Build online installer below 50 MB
         run: node scripts/build-online-installer.mjs release
       - name: Verify package matches frozen source and runtime scope

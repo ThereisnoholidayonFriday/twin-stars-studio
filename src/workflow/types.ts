@@ -133,6 +133,7 @@ export type Message = {
 export type SessionRow = {
   id: string;
   name: string;
+  kind?: "canvas" | "chat";
   archived?: boolean;
   deleted?: boolean;
   pinnedAt?: string;
@@ -142,6 +143,7 @@ export type Project = {
   chatPreferences?: { mode: 'text' | 'image'; ratio: string; resolution: string };
   id: string;
   name: string;
+  kind?: "production" | "canvas" | "chat";
   revision: number;
   files: ProjectFile[];
   sources: {
@@ -198,6 +200,7 @@ export type ProjectRow = {
   projectMode?: 'visual' | 'chat';
   id: string;
   name: string;
+  kind?: "production" | "canvas" | "chat";
   updatedAt: string;
   state: string;
   slots: number;
@@ -270,6 +273,7 @@ export type FileResult = {
   data?: string;
 };
 export type Action =
+  | "canvas.invoke"
   | "profile.get"
   | "profile.save"
   | "workspace.list"

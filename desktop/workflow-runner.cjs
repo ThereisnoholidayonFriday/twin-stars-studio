@@ -183,14 +183,22 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
           content: data.content.slice(offset, offset + 18000),
           imageIds: [],
         });
-      for (const id of source.imageIds || [])
+      for (let offset = 0; offset < (source.imageIds || []).length; offset += 4) {
+        const ids = source.imageIds.slice(offset, offset + 4);
         pieces.push({
-          location: p.files.find((f) => f.id === id)?.label || file.name,
+          location: ids.map((id, index) => `图片 ${index + 1}：${p.files.find((f) => f.id === id)?.label || file.name}`).join('；'),
           content: "",
-          imageIds: [id],
+          imageIds: ids,
         });
+      }
       for (const piece of pieces) {
         signal.throwIfAborted();
+        // Local extraction already preserves exact text. Rewriting every text
+        // chunk through the model duplicates tokens and can lose requirements.
+        if (!piece.imageIds.length) {
+          rows.push({ fileId: file.id, imageIds: [], name: file.name, role: file.role, location: piece.location, verbatim: piece.content, content: piece.content });
+          continue;
+        }
         // OCR follows the current optional reader. Product/reference images
         // still require visual understanding; uploads never start remote OCR.
         const ocrModel =
@@ -257,7 +265,7 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
         const role = piece.imageIds.length && !ocrModel ? "vision" : "reading",
           config = await configuration(p, role);
         const key = digest({
-          version: 3,
+          version: 4,
           hash: file.versions.at(-1).hash,
           role: file.role,
           content: sourceText,
@@ -380,7 +388,7 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
     const documents = [];
     for (const file of p.files.filter(
       (f) =>
-        (f.kind === "working" &&
+        (!f.canvas && f.kind === "working" &&
           f.name !== "视觉方案.md" &&
           !f.name.startsWith("提示词/")) ||
         (f.binding &&
@@ -394,7 +402,7 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
     const context = JSON.stringify({
       executionRules:
         "verbatim 字段是原文，优先于阅读摘要。先从原文取尺寸、文案、完整提示词及参数，不因摘要遗漏而提问。gaps 只列无法执行某个明确要求的缺失项或事实冲突，并指出具体图位与阻塞原因。原图颜色可直接作为依据，不需要额外官方 HEX；以外观出图且无尺寸标注时不需要真实厘米尺寸、容量、用途或材质性能；未要求的品牌/参数不添加，也不提问。文件 ID 使用目录中的 id，无需向用户索取。模型能自行确定的光线、机位、默认生成参数不视为缺口。未知且未使用的产品属性只写在产品档案备注。只有确实无法实现当前图位要求才放到 gaps；其余情况 gaps 必须为空。",
-      evidence,
+      evidence: evidence.map(({ verbatim, content, ...row }) => ({ ...row, verbatim, ...(content !== verbatim ? { content } : {}) })),
       documents,
       history: p.sessions
         .filter((s) => !s.archived && !s.deleted)
@@ -846,7 +854,7 @@ function createWorkflowRunner({ store, models, settings, notify = () => {} }) {
         : '返回 {"plan":完整更新方案,"summary":"变更摘要"}。增加变体保留原有图位及共同风格；ID 保持稳定。';
     const result = await text(
       p,
-      `用户明确修改：${input.text}\n范围：${input.scope}；允许修改图位：${input.scope === "slot" ? selected.map((s) => s.id).join(",") : "整套"}。原方案：${JSON.stringify(plan)}\n产品：${await store.content(p, "产品档案.md")}\n规则：${await store.content(p, "项目规则.md")}\n可用图片：${JSON.stringify(p.files.filter((f) => f.mime.startsWith("image/") && f.kind !== "output").map((f) => ({ id: f.id, role: f.role, name: f.name })))}\n${responseContract}`,
+      `用户明确修改：${input.text}\n范围：${input.scope}；允许修改图位：${input.scope === "slot" ? selected.map((s) => s.id).join(",") : "整套"}。原方案：${JSON.stringify(plan)}\n产品：${await store.content(p, "产品档案.md")}\n规则：${await store.content(p, "项目规则.md")}\n可用图片：${JSON.stringify(p.files.filter((f) => !f.canvas && f.mime.startsWith("image/") && f.kind !== "output").map((f) => ({ id: f.id, role: f.role, name: f.name })))}\n${responseContract}`,
       [],
       "analysis",
       signal,

@@ -42,6 +42,11 @@ let window,
   updates,
   trayLifecycle;
 const errors = [];
+async function closeAfterRenderer() {
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
+    await window.webContents.executeJavaScript("window.__twinPrepareClose?.()", true);
+  await service.close();
+}
 if (!smoke && !app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => {
@@ -97,7 +102,7 @@ else {
         if (!window.isDestroyed())
           window.webContents.send("workflow:changed", value);
       };
-      const options = { profile, credentials, notify, dialog, window, shell };
+      const options = { profile, credentials, notify, dialog, window, shell, downloadsPath: app.getPath('downloads') };
       if (smoke)
         Object.assign(
           options,
@@ -168,7 +173,7 @@ else {
         if (action === "install") {
           if (!updates.enabled || updates.state.status !== "downloaded")
             throw new Error("更新尚未下载完成");
-          await service.close();
+          await closeAfterRenderer();
           await service.backup();
           for (const directory of ["IndexedDB", "Local Storage"]) {
             const source = path.join(profile, directory);
@@ -200,7 +205,7 @@ else {
           window,
           Tray,
           Menu,
-          service,
+          service: { runner: service.runner, close: closeAfterRenderer },
           dialog,
           icon: path.join(__dirname, "../dist/twin-stars.ico"),
           isClosing: () => closing,
@@ -251,8 +256,7 @@ else {
     if (service && !closing) {
       event.preventDefault();
       closing = true;
-      void service
-        .close()
+      void closeAfterRenderer()
         .then(() => app.quit())
         .catch((error) => {
           closing = false;

@@ -81,7 +81,7 @@ it("passes structured extraction into planning and reuses successful reads on a 
       await service.runner.idle(p.id);
       expect((await call("project.get")).run.state).toBe("awaiting_plan");
     }
-    expect(reads).toBe(2); // Product and requirements, each read once.
+    expect(reads).toBe(1); // Product pixels are read once; exact document text goes directly to planning.
   } finally {
     await service.close();
     if (!path.resolve(root).startsWith(path.join(os.tmpdir(), "twin-reading-"))) throw Error("unsafe cleanup");

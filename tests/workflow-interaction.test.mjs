@@ -256,11 +256,11 @@ it("shares a platform queue across model service instances and waits after 429 w
   const reply = second.call(config("b"), "chat", {}, undefined, undefined, {
     platformQueue: true,
   });
-  await vi.advanceTimersByTimeAsync(899999);
+  await vi.advanceTimersByTimeAsync(14999);
   expect(calls).toBe(1);
   await vi.advanceTimersByTimeAsync(2);
   expect((await reply).text).toBe("done");
-  expect(Date.now() - start).toBeGreaterThanOrEqual(900000);
+  expect(Date.now() - start).toBeGreaterThanOrEqual(15000);
   expect(calls).toBe(2);
   } finally { vi.useRealTimers(); }
 });

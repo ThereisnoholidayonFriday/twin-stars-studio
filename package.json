@@ -1,7 +1,7 @@
 {
   "name": "twin-stars-studio",
   "private": true,
-  "version": "0.1.83",
+  "version": "0.1.84",
   "type": "module",
   "description": "Twin Stars Studio file-driven visual production workspace",
   "author": "Twin Stars Studio",
@@ -33,6 +33,9 @@
     "undici": "7.30.1"
   },
   "devDependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "jszip": "3.10.1",
+    "mammoth": "1.11.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",

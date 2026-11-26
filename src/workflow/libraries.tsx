@@ -1640,6 +1640,7 @@ export function ProjectMaterials({
   act: Dispatch;
   initialProjectId?: string;
 }) {
+  const productionProjects = (workspace?.projects || []).filter(p => p.kind !== "canvas");
   const [id, setId] = useState(initialProjectId),
     [project, setProject] = useState<Project>(),
     [query, setQuery] = useState(""),
@@ -1790,10 +1791,10 @@ export function ProjectMaterials({
           <StatusTabs
             status={status}
             setStatus={setStatus}
-            rows={workspace?.projects || []}
+            rows={productionProjects}
           />
           <div className="resource-grid">
-            {workspace?.projects
+            {productionProjects
               .filter(
                 (p) =>
                   statusOf(p) === status &&
@@ -1818,7 +1819,7 @@ export function ProjectMaterials({
                 </article>
               ))}
           </div>
-          {!workspace?.projects.filter((p) => statusOf(p) === status)
+          {!productionProjects.filter((p) => statusOf(p) === status)
             .length && (
             <div className="resource-empty">
               <FolderOpen size={30} />

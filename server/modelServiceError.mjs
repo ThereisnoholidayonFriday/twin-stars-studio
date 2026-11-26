@@ -36,7 +36,7 @@ export async function modelServiceError(response, input) {
     .slice(0, 4096)
     .toLowerCase();
   const retry = response.headers.get("retry-after");
-  const retryAfterMs = retry
+  let retryAfterMs = retry
     ? /^\d+(?:\.\d+)?$/.test(retry)
       ? Number(retry) * 1000
       : Math.max(0, Date.parse(retry) - Date.now())
@@ -53,12 +53,20 @@ export async function modelServiceError(response, input) {
     const value = response.headers.get(name);
     if (value && /^[\d.smh :T+Z-]{1,80}$/.test(value)) rateLimits[name] = value;
   }
+  for (const name of ["x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"]) {
+    const value = rateLimits[name] || "";
+    if (/^(?:\d+(?:\.\d+)?(?:ms|s|m|h))+$/.test(value)) {
+      const ms = [...value.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/g)].reduce((sum, m) => sum + Number(m[1]) * ({ ms: 1, s: 1000, m: 60000, h: 3600000 }[m[2]]), 0);
+      retryAfterMs = Math.max(retryAfterMs || 0, ms);
+    }
+  }
   let message, category;
   if (
     /insufficient_(?:(?:user|token)_)?quota|credit_balance|quota_exceeded|billing_hard_limit/.test(
       code,
     ) ||
-    status === 402
+    status === 402 ||
+    (status === 429 && /insufficient.{0,20}(?:quota|balance|credit)|quota.{0,20}(?:exceeded|exhausted)|余额不足|额度不足/.test(description))
   ) {
     category = "quota";
     message = /insufficient_token_quota/.test(code)
@@ -87,7 +95,7 @@ export async function modelServiceError(response, input) {
       "请求方法与接口路径不匹配，请检查平台适配和 API 地址；这不代表 Key 无效";
   } else if (status === 429) {
     category = "rate_limit";
-    message = `服务商请求限流${retryAfterMs > 0 ? `；服务商建议等待 ${Math.ceil(retryAfterMs / 1000)} 秒` : "；稍后可手动重试"}。可能涉及并发数、请求频率或 Token 限额`;
+    message = `服务商请求限流${retryAfterMs > 0 ? `；服务商建议等待 ${Math.ceil(retryAfterMs / 1000)} 秒` : "；已保存进度，稍后可恢复未完成项"}。可能涉及并发数、请求频率或 Token 限额`;
   } else if (/context_length|max_tokens|token_limit/.test(code)) {
     category = "context_limit";
     message =

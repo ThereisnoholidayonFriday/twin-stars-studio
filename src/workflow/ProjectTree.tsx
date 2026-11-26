@@ -32,7 +32,7 @@ export function TreeActions({
   disabled,
   onAdd,
 }: {
-  item: SessionRow;
+  item: SessionRow | ProjectRow;
   projectId: string;
   kind: "project" | "session";
   act: Dispatch;
@@ -359,7 +359,7 @@ export function ProjectTree({
             try {
               await act("session.create", {
                 projectId: project.id,
-                name: "新对话 " + (sessions.length + 1),
+                name: (project.kind === "canvas" ? "灵感画布 " : "制作对话 ") + (sessions.length + 1),
               });
               openProject(project.id);
             } catch {}
@@ -385,7 +385,7 @@ export function ProjectTree({
                 onClick={() => void openSession(project.id, session.id)}
               >
                 {!!session.pinnedAt && <Pin size={11} aria-label="已置顶" />}
-                <span>{session.name}</span>
+                  <span>{session.name}</span>
               </button>
               <TreeActions
                 item={session}
@@ -443,8 +443,9 @@ export function ProjectTree({
                   ) : (
                     <Folder size={17} />
                   )}
-                  <span>{project.name}</span>
                   {!!project.pinnedAt && <Pin size={11} aria-label="已置顶" />}
+                  <span className="project-tree-name">{project.name}</span>
+                  <span className="project-kind-label">{project.kind === "canvas" ? "灵感画布" : project.projectMode === "chat" ? "历史对话" : "视觉制作"}</span>
                 </button>
                 <TreeActions
                   item={project}
@@ -466,7 +467,7 @@ export function ProjectTree({
                     onClick={() => void add()}
                   >
                     <MessageSquarePlus size={14} />
-                    新建对话
+                    {project.kind === "canvas" ? "新建画布" : "新建制作对话"}
                   </button>
                 </div>
               )}

@@ -70,7 +70,7 @@ async function run({ window, service, output, app, errors, trayLifecycle }) {
       stages.push("原生托盘关闭与恢复");
     }
     const { clipboard, ClipboardItem } = require("electron");
-    const savedClipboard = await Promise.all((await clipboard.read()).filter(item => item.types.length > 0).map(async item =>
+    const savedClipboard = await Promise.all((await clipboard.read()).map(async item =>
       new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type => [type, await item.getType(type)]))))
     ));
     try {
@@ -96,7 +96,7 @@ async function run({ window, service, output, app, errors, trayLifecycle }) {
       "新建项目弹窗",
     );
     await input("input[aria-label=项目名称]", "六图完整验收");
-    await js("document.querySelector('input[name=project-mode][value=visual]').click()");
+    await js("document.querySelector('input[type=radio][value=production]').click()");
     await click("创建项目");
     let p;
     await wait(async () => {
@@ -107,7 +107,34 @@ async function run({ window, service, output, app, errors, trayLifecycle }) {
       }
       return false;
     }, "新建项目");
+    await wait(()=>js("!!document.querySelector('.task-column')&&!document.querySelector('dialog[open]')"), '视觉制作项目已打开');
     const f = await fixture();
+    await click('新建项目');
+    await wait(() => js("!!document.querySelector('dialog[open] input[aria-label=项目名称]')"), '独立画布项目弹窗');
+    await input('input[aria-label=项目名称]', '独立灵感画布验收');
+    await click('创建项目');
+    await wait(() => js("!!document.querySelector('iframe[title=\"灵感画布\"]')?.contentDocument?.querySelector('.agent-sidebar-heading')"), '灵感画布原生协议与桥接启动');
+    const canvasProject = (await service.store.list()).find(row=>row.kind==='canvas');
+    const canvasSession = (await service.store.get(canvasProject.id)).activeSessionId;
+    await js(`(()=>{const frame=document.querySelector('iframe[title="灵感画布"]');const w=frame.contentWindow;const input=frame.contentDocument.querySelector('input[type="file"][accept="image/*"]');const bytes=Uint8Array.from(atob(${JSON.stringify(f.bytes.toString('base64'))}),c=>c.charCodeAt(0));const dt=new w.DataTransfer();dt.items.add(new w.File([bytes],'画布产品.png',{type:'image/png'}));input.files=dt.files;input.dispatchEvent(new w.Event('change',{bubbles:true}));})()`);
+    await wait(async () => (await service.store.get(canvasProject.id)).files.some(file => file.canvas && file.mime.startsWith('image/')), '画布图片原件保存');
+    const canvasTask = await service.call('canvas.invoke',{projectId:canvasProject.id,sessionId:canvasSession,command:'submit_generation',args:{request:{prompt:'离线画布验收图片',size:'128x128',imageSize:'1K'}}});
+    await wait(async()=> (await service.call('canvas.invoke',{projectId:canvasProject.id,sessionId:canvasSession,command:'get_generation_status',args:{taskId:canvasTask.taskId}})).status==='completed','画布异步生成保存');
+    await js("document.querySelector('iframe[title=\"灵感画布\"]').contentDocument.querySelector('.bar > button').click()");
+    await wait(()=>js("!!document.querySelector('iframe[title=\"灵感画布\"]').contentDocument.querySelector('.canvas-recovery-panel article button')"),'原请求记录可查询');
+    await js("document.querySelector('iframe[title=\"灵感画布\"]').contentDocument.querySelector('.canvas-recovery-panel article button').click()");
+    await wait(()=>js("document.querySelector('iframe[title=\"灵感画布\"]').contentDocument.querySelectorAll('.workflow-node').length > 0"),'原请求结果回到画布');
+    await js("document.querySelector('button[aria-label=\"打开项目 六图完整验收\"]').click()");
+    await wait(()=>js("!!document.querySelector('.task-column')"),'切换回制作任务');
+    const canvasScene = JSON.parse(await service.call('canvas.invoke',{projectId:canvasProject.id,sessionId:canvasSession,command:'read_canvas_scene',args:{projectId:'default'}}));
+    if(canvasScene.elements.filter(e=>e.type==='image').length<2) throw Error('切换前画布没有完整保存');
+    stages.push('离开画布前保存原图与取回结果');
+    await js("document.querySelector('button[aria-label=\"打开项目 独立灵感画布验收\"]').click()");
+    await wait(()=>js("!!document.querySelector('.canvas-project-header')"),'打开独立画布项目');
+    await click('新建画布');
+    await wait(()=>js("!!document.querySelector('iframe[title=\"灵感画布\"]')?.contentDocument?.querySelector('.canvas-start-card')"),'连续新建独立画布');
+    await js("document.querySelector('button[aria-label=\"打开项目 六图完整验收\"]').click()");
+    await wait(()=>js("!!document.querySelector('.task-column')"),'等待画布全部写入后切换');
     async function upload(role, label, name, data) {
       await wait(
         () =>
@@ -446,10 +473,14 @@ async function run({ window, service, output, app, errors, trayLifecycle }) {
     if (!bindingCorrect) throw Error("凭据未绑定规范化接口地址");
     await click("新建项目");
     await input("input[aria-label=项目名称]", "普通对话验收");
-    if (!await js("document.querySelector('input[name=project-mode][value=chat]').checked")) throw Error('普通对话未作为可选择模式');
+    if (!await js("document.querySelector('input[name=project-kind][value=canvas]').checked")) throw Error('灵感画布未作为默认独立模式');
     await new Promise(r => setTimeout(r, 400));
     await fs.writeFile(path.join(output, 'new-project-modes.png'), (await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG());
-    await click("创建项目");
+    await click("取消");
+    await service.call('project.create', {name:'普通对话验收',projectMode:'chat'});
+    window.webContents.send('workflow:changed', {});
+    await wait(()=>js("!!document.querySelector('button[aria-label=\"打开项目 普通对话验收\"]')"),'已有普通对话保留在项目列表');
+    await js("document.querySelector('button[aria-label=\"打开项目 普通对话验收\"]').click()");
     await wait(() => js("!!document.querySelector('.ordinary-chat')"), "进入普通对话，无需项目文件");
     if (await js("!!document.querySelector('.ordinary-chat .task-steps,.ordinary-chat .project-sidebar')")) throw Error('普通对话混入视觉流程');
     await input('textarea[aria-label=普通对话输入]', '你好，记住这是一段普通对话');

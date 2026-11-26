@@ -784,3 +784,19 @@ describe("file-driven production workflow", () => {
     expect(imported.files.length).toBe(p.files.length);
   }, 30000);
 });
+
+  it('reads exact document text locally and batches five source images into two vision requests', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'twin-workflow-test-'));
+    roots.push(root);
+    const f = await fixture(), exact = '逐字文案：丝绒绿色 · 不增添任何性能承诺';
+    const s = createWorkflowService({ profile: root, ...f, parse: async (bytes,name) => ({ content: name.endsWith('.pdf') ? exact : bytes.toString('utf8'), images: name.endsWith('.pdf') ? Array.from({length:5},(_,i)=>({bytes:f.bytes,name:`产品视角 ${i+1}`})) : [], warnings:[],locations:[] }) });
+    services.push(s); await s.call('settings.save',settings);
+    const p=await s.call('project.create',{name:'资料请求减量验收'}), projectId=p.id;
+    await s.call('files.import',{projectId,role:'product',files:[{name:'产品.pdf',data:Buffer.from('local parser fixture').toString('base64')}]});
+    await s.call('files.import',{projectId,role:'requirements',files:[{name:'图需.md',data:Buffer.from('六张图，128 × 128，中文，无字').toString('base64')}]});
+    await s.call('task.submit',{projectId,text:'制作六张图'}); await s.runner.idle(projectId);
+    expect((await s.call('project.get',{projectId})).run.state).toBe('awaiting_plan');
+    const reads=f.calls.filter(c=>c.payload.prompt.startsWith('按原文'));
+    expect(reads.map(c=>c.payload.images.length)).toEqual([4,1]);
+    expect(f.calls.find(c=>c.payload.prompt.startsWith('任务：')).payload.prompt).toContain(exact);
+  });

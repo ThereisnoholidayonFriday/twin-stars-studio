@@ -35,7 +35,7 @@ it('switches actual transport and streaming mode during rejected-request backoff
     const value = service.text(selected, 'hello', [], undefined, '', e => events.push(e), {}, { platformQueue: true, stream: true, singleAttempt: true, resolveModel: async () => selected });
     await vi.advanceTimersByTimeAsync(10);
     const waiting = events.find(e => e.stage === 'rate_limited');
-    expect(waiting.retryAt - Date.now()).toBeGreaterThan(899000);
+    expect(waiting.retryAt - Date.now()).toBeGreaterThan(14000);
     selected = model('new-platform');
     await vi.advanceTimersByTimeAsync(1100);
     expect(await value).toBe('new model answer');
@@ -79,18 +79,18 @@ it('keeps an in-flight image submission bound to its original model after settin
   expect(calls).toEqual(['inflight-old']);
 });
 
-it('honours a longer Retry-After, survives 30 minutes of backoff and remains cancellable', async () => {
+it('leaves long Retry-After windows for manual recovery without replay and keeps short backoff cancellable', async () => {
   vi.useFakeTimers();
   try {
     let count = 0;
     const events = [];
     const service = createStudioModels({ list: async () => [] }, async () => ++count < 3 ? { ...limited, retryAfterMs: 1200000 } : { ok: true, text: 'ok' });
-    const value = service.call(model('long-backoff'), 'chat', {}, undefined, e => events.push(e), { platformQueue: true });
-    await vi.advanceTimersByTimeAsync(1199999);
+    const value = service.call(model('long-backoff'), 'chat', {}, undefined, e => events.push(e), { platformQueue: true }).catch(e => e);
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await value).providerResult.retryAfterMs).toBe(1200000);
     expect(count).toBe(1);
-    await vi.advanceTimersByTimeAsync(1203000);
-    expect((await value).text).toBe('ok');
-    expect(count).toBe(3);
+    await vi.advanceTimersByTimeAsync(2400000);
+    expect(count).toBe(1);
     const abort = new AbortController();
     const cancelled = createStudioModels({ list: async () => [] }, async () => limited).call(model('cancel-wait'), 'chat', {}, abort.signal, undefined, { platformQueue: true }).catch(e => e);
     await vi.advanceTimersByTimeAsync(10); abort.abort(new Error('paused'));

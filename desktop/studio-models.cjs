@@ -1,6 +1,7 @@
 const { hash } = require('./service-storage.cjs');
 const { splitMaterialText } = require('./material-text.cjs');
 const { boundedMap, modelConcurrency } = require('./bounded-work.cjs');
+const scheduleProvider = require('./provider-scheduler.cjs').createProviderScheduler();
 // A gateway timeout may leave upstream inference running. Never replay those
 // requests or an unknown submission; only bounded transient failures are retried.
 const TEXT_RETRY_STATUSES = new Set([500, 502, 503]);
@@ -38,25 +39,13 @@ function createStudioModels(credentials, injected, ledger, beforeImage) {
     if (signal && typeof signal.addEventListener === 'function') signals.push(signal);
     try {
       const combined = AbortSignal.any(signals);
-      let retry = 0;
       for (;;) {
         combined.throwIfAborted();
         if (trace.resolveModel) config = await trace.resolveModel();
-        try { return await callInternal(config, action, payload, combined, onProgress, retry ? { ...trace, callId: undefined, retryKind: 'rate_limit' } : trace); }
+        try { return await callInternal(config, action, payload, combined, onProgress, trace); }
         catch (error) {
           if (error.code === 'MODEL_SELECTION_CHANGED') continue;
-          const result = error.providerResult;
-          // Only explicit rejections without an accepted task can be replayed.
-          // Unknown network outcomes, quota errors and polling failures cannot.
-          if (!trace.platformQueue || trace.rateLimitRetries === 0 || retry >= 2 || result?.httpStatus !== 429 || result.errorCategory !== 'rate_limit' || result.taskId || error.taskId) throw error;
-          retry++;
-          const delay = Math.max(result.retryAfterMs || 0, 15 * 60 * 1000) + Math.floor(Math.random() * 1000);
-          await onProgress?.({ stage: 'rate_limited', retry, retryAt: Date.now() + delay });
-          try {
-            await waitWithSelection(s => retryDelay(delay, s), config, trace.resolveModel, combined);
-          } catch (waitingError) {
-            if (waitingError.code !== 'MODEL_SELECTION_CHANGED') throw waitingError;
-          }
+          throw error;
         }
       }
     }
@@ -84,7 +73,6 @@ function createStudioModels(credentials, injected, ledger, beforeImage) {
     active.set(key, (active.get(key) || 0) + 1);
     try {
       const forward = injected || (await import('../server/modelBridge.mjs')).forwardModel;
-      await onProgress?.({ stage: 'requesting', model: config, modelName: config.name || config.modelId });
       let progressWrites = Promise.resolve();
       const progress = event => {
         if (onProgress) progressWrites = progressWrites.then(() => onProgress(event)).catch(error => { if (action === 'image' && error.code === 'AGENT_DISCONNECTED') return; throw error; });
@@ -92,9 +80,11 @@ function createStudioModels(credentials, injected, ledger, beforeImage) {
       };
       if (action === 'image') await beforeImage?.(payload, trace);
       // The timeout covers actual transport, not the 15-minute backoff or queue.
-      const transportSignal = AbortSignal.any([signal, AbortSignal.timeout(30 * 60 * 1000)].filter(Boolean));
       const requestPayload = action === 'chat' && trace.stream === true ? { ...payload, stream: new URL(config.baseUrl).hostname === 'open.bigmodel.cn' } : payload;
-      const invoke = emit => forward({ config, token, action, ...requestPayload }, undefined, transportSignal, emit);
+      const invoke = emit => scheduleProvider({ config, token, signal, progress: emit,
+        maxRetries: trace.rateLimitRetries === 0 ? 0 : 2,
+        checkReady: () => checkSelection(config, trace.resolveModel),
+        invoke: async () => { await onProgress?.({ stage: 'requesting', model: config, modelName: config.name || config.modelId }); return forward({ config, token, action, ...requestPayload }, undefined, AbortSignal.any([signal, AbortSignal.timeout(30 * 60 * 1000)].filter(Boolean)), emit); } });
       const requestShape = action === 'chat' && Array.isArray(payload.messages) ? {
         // Persist sizes and a digest only, never credentials, prompts or image bytes.
         fingerprint: hash([config.modelId, config.protocol, config.chatPath || '', config.maxOutputTokens, payload.messages]),
@@ -104,7 +94,6 @@ function createStudioModels(credentials, injected, ledger, beforeImage) {
       } : undefined;
       const result = ledger ? await ledger.run(config, action, { ...trace, requestShape }, invoke, progress) : await invoke(progress);
       await progressWrites;
-      if (result.httpStatus === 429) accountQueue?.cooldown(Math.max(result.retryAfterMs || 0, 15 * 60 * 1000));
       if (!result.ok) throw Object.assign(new Error(result.error || '模型未返回有效结果'), { taskId: result.taskId, providerResult: result, outputTruncated: result.outputTruncated, partialText: result.partialText, httpStatus: result.httpStatus, category: result.errorCategory || result.category });
       return result;
     } finally { active.set(key, active.get(key) - 1); }

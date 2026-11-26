@@ -81,6 +81,7 @@ function createWorkflowStore(profile) {
         rows.push({
           id: p.id,
           name: p.name,
+          kind: p.kind || (p.projectMode === "chat" ? "chat" : "production"),
           projectMode: p.projectMode || 'visual',
           updatedAt: p.updatedAt,
           state: p.run.state,
@@ -92,6 +93,7 @@ function createWorkflowStore(profile) {
           sessions: (p.sessions || []).map((s) => ({
             id: s.id,
             name: s.name,
+            kind: s.kind || "chat",
             archived: !!s.archived,
             deleted: !!s.deleted,
             pinnedAt: s.pinnedAt || "",
@@ -140,13 +142,14 @@ function createWorkflowStore(profile) {
     await atomic(path.join(projectRoot(p.id), "project.json"), p);
     return p;
   }
-  async function create(name, projectMode = 'visual') {
+  async function create(name, kind = "production", fields = {}) {
     const id = uuid(),
       sessionId = uuid();
     const p = {
       schema: 1,
       id,
-      projectMode: projectMode === 'chat' ? 'chat' : 'visual',
+      kind: kind === "canvas" ? "canvas" : kind === "chat" ? "chat" : "production",
+      projectMode: kind === 'chat' || kind === 'canvas' ? 'chat' : 'visual',
       name: String(name || "未命名项目")
         .trim()
         .slice(0, 100),
@@ -154,7 +157,7 @@ function createWorkflowStore(profile) {
       revision: 0,
       files: [],
       sources: [],
-      sessions: [{ id: sessionId, name: projectMode === 'chat' ? "普通对话" : "制作任务", messages: [] }],
+      sessions: [{ id: sessionId, name: kind === "canvas" ? "灵感画布 1" : kind === "chat" ? "普通对话" : "制作任务", kind: kind === "canvas" ? "canvas" : "chat", messages: [] }],
       activeSessionId: sessionId,
       bindings: [],
       run: {
@@ -173,7 +176,8 @@ function createWorkflowStore(profile) {
         modelIds: {},
       },
     };
-    return save(p);
+    if (fields.canvasModelIds) p.run.modelIds = fields.canvasModelIds;
+    return save({ ...p, ...fields });
   }
   async function put(
     p,

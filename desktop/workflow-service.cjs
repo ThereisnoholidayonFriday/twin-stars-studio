@@ -58,6 +58,7 @@ function createWorkflowService({
   dialog,
   window,
   shell,
+  downloadsPath,
 }) {
   const store = createWorkflowStore(profile),
     mutations = new Map();
@@ -90,6 +91,7 @@ function createWorkflowService({
       credentials,
     });
   const runner = createWorkflowRunner({ store, models, settings, notify });
+  const canvas = require('./inspiration-service.cjs').createInspirationService({ store, models, settings, exclusive, notify, hostCall: call, dialog, window, downloadsPath });
   const { libraryText } = require("./workflow-library.cjs");
   const library = require("./workflow-library.cjs").createLibraryService({
     store,
@@ -100,6 +102,49 @@ function createWorkflowService({
     settings,
   });
   let restoring;
+  let separating;
+  function ensureSeparateCanvases() {
+    return separating ||= (async () => {
+      for (const row of await store.list()) {
+        if (row.kind === "canvas") continue;
+        const source = await store.get(row.id);
+        const embedded = source.sessions.filter(s => s.kind === "canvas");
+        if (!embedded.length) continue;
+        // Preserve the original manifest and immutable objects before moving ownership.
+        const snapshot = path.join(store.projectRoot(source.id), "migrations", "before-canvas-separation.json");
+        if (!await read(snapshot)) await atomic(snapshot, source);
+        for (const session of embedded) {
+          const id = "canvas-" + digest(source.id + ":" + session.id).slice(0, 32);
+          const existing = await read(path.join(store.projectRoot(id), "project.json"));
+          if (existing && (existing.migratedFrom?.projectId !== source.id || existing.migratedFrom?.sessionId !== session.id))
+            throw new Error("画布迁移编号冲突，原资料已保留");
+          if (!existing) {
+            const prefix = "灵感画布/" + session.id + "/";
+            await store.create(source.name + " · " + session.name, "canvas", {
+              id,
+              files: structuredClone(source.files.filter(f => f.canvas && f.name.startsWith(prefix))).map(f => { delete f.materialized; return f; }),
+              sessions: [structuredClone(session)],
+              activeSessionId: session.id,
+              migratedFrom: { projectId: source.id, sessionId: session.id },
+              archived: !!source.archived,
+              deleted: !!source.deleted,
+              pinnedAt: source.pinnedAt || "",
+              canvasModelIds: structuredClone(source.run.modelIds || {}),
+            });
+          }
+          source.canvasMigrations ||= {};
+          source.canvasMigrations[session.id] = id;
+        }
+        const ids = new Set(embedded.map(s => s.id));
+        source.sessions = source.sessions.filter(s => !ids.has(s.id));
+        source.files = source.files.filter(f => !f.canvas || !embedded.some(s => f.name.startsWith("灵感画布/" + s.id + "/")));
+        if (!source.sessions.length) source.sessions.push({ id: uuid(), name: "制作任务", kind: "chat", messages: [] });
+        if (!source.sessions.some(s => s.id === source.activeSessionId)) source.activeSessionId = source.sessions[0].id;
+        source.kind = "production";
+        await store.save(source);
+      }
+    })().catch(error => { separating = undefined; throw error; });
+  }
   async function exclusive(id, fn) {
     identifier(id);
     if (mutations.has(id) || runner.isRunning(id))
@@ -257,6 +302,7 @@ function createWorkflowService({
     const plan = await runner.getPlan(p);
     return {
       ...p,
+      files: p.files.filter(f => !f.canvas),
       busy: runner.isRunning(p.id) || mutations.has(p.id),
       plan,
       planIssues: plan ? validatePlan(plan, p) : [],
@@ -464,8 +510,14 @@ function createWorkflowService({
   }
   async function call(action, input = {}) {
     if (!input || typeof input !== "object") throw new Error("请求参数无效");
+    await ensureSeparateCanvases();
     if (action === "profile.get") return personalProfile.get();
     if (action === "profile.save") return personalProfile.save(input);
+    if (action === "canvas.invoke") {
+      if (restoring) throw new Error('正在恢复备份，请稍后操作画布');
+      return canvas.invoke(input);
+    }
+    if (input.projectId) await canvas.idle(input.projectId);
     if (
       restoring &&
       ![
@@ -488,6 +540,8 @@ function createWorkflowService({
       });
       try {
         const result = await restoring;
+        separating = undefined;
+        await ensureSeparateCanvases();
         notify({ label: "备份已恢复为独立项目，当前资料保留" });
         return result;
       } finally {
@@ -560,8 +614,10 @@ function createWorkflowService({
       await atomic(path.join(report.backup, "migration-report.json"), report);
       return report;
     }
-    if (action === "project.create")
-      return hydrate(await store.create(input.name, input.projectMode));
+    if (action === "project.create") {
+      if (input.kind && !["canvas", "production"].includes(input.kind)) throw new Error("请选择灵感画布或视觉制作");
+      return hydrate(await store.create(input.name, input.kind || input.projectMode));
+    }
     if (
       action === "project.get" ||
       (action === "session.select" && runner.isRunning(input.projectId))
@@ -617,7 +673,7 @@ function createWorkflowService({
           throw new Error("项目包对象校验失败");
         await store.object(Buffer.from(bytes));
       }
-      const next = await store.create(input.name || old.name + " · 导入", old.projectMode);
+      const next = await store.create(input.name || old.name + " · 导入", old.kind || old.projectMode);
       if (old.projectMode === 'chat') next.chatPreferences = old.chatPreferences;
       next.files = old.files;
       next.sources = old.sources || [];
@@ -628,7 +684,9 @@ function createWorkflowService({
       next.history = { importedAt: stamp(), run: old.run };
       next.run.modelIds = old.run?.modelIds || {};
       await runner.persist(next, "资料包已导入，旧执行记录作为历史保留");
-      return hydrate(next);
+      separating = undefined;
+      await ensureSeparateCanvases();
+      return hydrate(await store.get(next.id));
     }
     if (action === "task.pause") {
       await runner.pause(input.projectId);
@@ -994,6 +1052,7 @@ function createWorkflowService({
       };
     }
     return exclusive(input.projectId, async (p) => {
+      if (p.kind === "canvas" && action.startsWith("task.")) throw new Error("灵感画布与视觉制作独立，请在视觉制作项目中执行制作任务");
       if (action.startsWith("task.")) {
         if (p.archived || p.deleted) throw new Error("请先恢复项目再执行任务");
         if (
@@ -1096,8 +1155,9 @@ function createWorkflowService({
         if (p.archived || p.deleted) throw new Error("请先恢复项目再新建对话");
         const s = {
           id: uuid(),
-          name: String(input.name || "新会话").slice(0, 80),
+          name: String(input.name || (p.kind === "canvas" ? "灵感画布" : "制作对话")).slice(0, 80),
           messages: [],
+          kind: p.kind === "canvas" ? "canvas" : "chat",
         };
         p.sessions.push(s);
         p.activeSessionId = s.id;
@@ -1521,7 +1581,7 @@ function createWorkflowService({
         const next = await store.create(input.name || p.name + " · 新任务", p.projectMode);
         next.files = structuredClone(
           p.files
-            .filter((f) => f.kind !== "output")
+            .filter((f) => !f.canvas && f.kind !== "output")
             .map((f) => ({ ...f, versions: [f.versions.at(-1)] })),
         );
         for (const file of next.files) delete file.materialized;
@@ -1547,6 +1607,7 @@ function createWorkflowService({
     return mutations.size + runner.count();
   }
   async function recover() {
+    await ensureSeparateCanvases();
     for (const row of await store.list()) {
       const p = await store.get(row.id);
       let changed = false;
@@ -1577,6 +1638,7 @@ function createWorkflowService({
     recover,
     close: async () => {
       await restoring;
+      await canvas.close();
       await library.close();
       await runner.close();
       await Promise.all([...mutations.values()].map((t) => t.done));

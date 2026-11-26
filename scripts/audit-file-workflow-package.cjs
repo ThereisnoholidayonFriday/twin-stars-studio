@@ -36,6 +36,13 @@ const extra = fs.readdirSync(resources);
 if (extra.some(name => name !== "runtime")) problems.push("Unexpected extra resource root");
 if (fs.readdirSync(path.join(resources, "runtime")).some(name => name !== "libreoffice")) problems.push("Unexpected runtime");
 if (!fs.existsSync(path.join(resources, "runtime/libreoffice/program/soffice.exe"))) problems.push("Office reader missing");
+for (const name of fs.readdirSync("docs/third-party")) {
+  const source = path.join("docs/third-party", name);
+  if (!fs.statSync(source).isFile()) continue;
+  const installed = path.join(root, "resources/third-party-licenses", name);
+  if (!fs.existsSync(installed) || !fs.readFileSync(installed).equals(fs.readFileSync(source)))
+    problems.push("Missing or different license: " + name);
+}
 const report = { ok: !problems.length, checkedAt: new Date().toISOString(), comparedFiles: expected.length, asarSha256: crypto.createHash("sha256").update(fs.readFileSync(archive)).digest("hex"), problems };
 fs.mkdirSync("build-cache/refactor-audit", { recursive: true });
 fs.writeFileSync("build-cache/refactor-audit/package-audit.json", JSON.stringify(report, null, 2));

@@ -47,10 +47,10 @@ export function WorkbenchHome({
       {recent && (
         <section className="home-continue">
           <div>
-            <small>{recent.projectMode === 'chat' ? '继续对话' : '继续制作'}</small>
+            <small>{recent.kind === "canvas" ? "继续创作" : recent.projectMode === "chat" ? "继续历史对话" : "继续制作"}</small>
             <h2>{recent.name}</h2>
             <p>
-              {recent.projectMode === 'chat' ? '普通对话' : states[recent.state] || recent.state}
+              {recent.kind === "canvas" ? "灵感画布" : recent.projectMode === "chat" ? "历史对话" : states[recent.state] || recent.state}
               {recent.slots ? ` · ${recent.slots} 个图位` : ""}
             </p>
           </div>
@@ -97,11 +97,11 @@ export function WorkbenchHome({
             key={p.id}
             onClick={() => open(p.id)}
           >
-            <Folder size={32} />
+            {p.kind === "canvas" ? <MessageSquare size={32} /> : <Folder size={32} />}
             <span>
               <strong>{p.name}</strong>
               <small>
-                {p.projectMode === 'chat' ? '普通对话 · 聊天与生图' : `${states[p.state] || p.state} · ${p.slots || 0} 个图位`}
+                {p.kind === "canvas" ? "灵感画布" : p.projectMode === "chat" ? "历史对话" : `视觉制作 · ${states[p.state] || p.state} · ${p.slots || 0} 个图位`}
               </small>
               <small>
                 {new Date(p.updatedAt).toLocaleDateString("zh-CN")} 更新
@@ -156,7 +156,7 @@ export function NewProjectDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
-  const [projectMode, setProjectMode] = useState<'chat' | 'visual'>('chat');
+  const [kind, setKind] = useState<"canvas" | "production">("canvas");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -177,7 +177,7 @@ export function NewProjectDialog({
           if (!name.trim() || busy) return;
           setBusy(true);
           try {
-            await act("project.create", { name: name.trim(), projectMode });
+            await act("project.create", { name: name.trim(), kind });
             close();
           } catch (e) {
             setError((e as Error).message);
@@ -204,15 +204,20 @@ export function NewProjectDialog({
             onChange={(e) => setName(e.target.value)}
           />
         </label>
-        <fieldset className="project-mode-options">
+        <fieldset className="project-kind-options">
           <legend>这次想做什么？</legend>
-          {([['chat', '普通对话', '自由聊天，按提示词直接生成图片'], ['visual', '视觉制作', '资料分析、完整方案与成套图片制作']] as const).map(([mode, title, detail]) => (
-            <label key={mode} className={projectMode === mode ? 'selected' : ''}>
-              <input type="radio" name="project-mode" value={mode} checked={projectMode === mode} onChange={() => setProjectMode(mode)} />
-              {mode === 'chat' ? <MessageSquare size={22} /> : <Images size={22} />}
-              <strong>{title}</strong><small>{detail}</small>
-            </label>
-          ))}
+          <label className={kind === "canvas" ? "selected" : ""}>
+            <input type="radio" name="project-kind" value="canvas" checked={kind === "canvas"} onChange={() => setKind("canvas")} />
+            <MessageSquare size={22} />
+            <strong>灵感画布</strong>
+            <span>自由对话、图片编辑，在画布中探索和生成图片</span>
+          </label>
+          <label className={kind === "production" ? "selected" : ""}>
+            <input type="radio" name="project-kind" value="production" checked={kind === "production"} onChange={() => setKind("production")} />
+            <Images size={22} />
+            <strong>视觉制作</strong>
+            <span>资料分析、完整方案与成套图片制作</span>
+          </label>
         </fieldset>
         {error && (
           <p role="alert" className="error">
