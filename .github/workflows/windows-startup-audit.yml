@@ -1,0 +1,58 @@
+name: Windows startup audit
+on:
+  push:
+    branches: ['codex/release-startup-audit']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CI: true
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.25.0
+      - run: pnpm install --frozen-lockfile
+      - name: Restore pinned runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/prepare-release-runtime.mjs
+      - run: pnpm desktop:pack
+      - name: Exercise startup and print diagnostic files
+        shell: pwsh
+        run: |
+          $out = Join-Path $PWD 'release/smoke-ci'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $exe = Join-Path $PWD 'release/win-unpacked/Twin Stars Studio.exe'
+          $process = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', ('"--smoke-output=' + $out + '"'), '--enable-logging=file', ('"--log-file=' + (Join-Path $out 'chromium.log') + '"')) -RedirectStandardOutput (Join-Path $out 'stdout.log') -RedirectStandardError (Join-Path $out 'stderr.log') -WindowStyle Hidden -PassThru -Wait
+          Write-Output ('Application exit code: ' + $process.ExitCode)
+          foreach ($name in @('startup-error.txt', 'report.json', 'stdout.log', 'stderr.log', 'chromium.log')) {
+            $file = Join-Path $out $name
+            if (Test-Path -LiteralPath $file) { Write-Output $name; Get-Content -LiteralPath $file -Tail 100 }
+          }
+          if ($process.ExitCode -ne 0) { throw 'Packaged startup audit failed' }
+          $report = Get-Content (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
+          if (-not $report.ok) { throw 'Packaged readiness audit failed' }
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: startup-audit
+          path: |
+            release/smoke-ci/*.txt
+            release/smoke-ci/*.json
+            release/smoke-ci/*.log
+          if-no-files-found: ignore
+          retention-days: 7
