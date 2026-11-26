@@ -18,6 +18,7 @@ async function run({ window, service, output, app, errors, trayLifecycle }) {
       }
       await new Promise((r) => setTimeout(r, 100));
     }
+    await fs.writeFile(path.join(output, 'wait-diagnostics.json'), JSON.stringify({ label, state: await js(`(()=>{const f=document.querySelector('iframe[title="灵感画布"]');return {body:document.body.innerText,frameUrl:f?.src,frameReady:f?.contentDocument?.readyState,frameBody:f?.contentDocument?.body.innerText}})()`) }, null, 2));
     throw new Error("等待失败：" + label);
   };
   const click = async (text) => {
@@ -70,7 +71,9 @@ async function run({ window, service, output, app, errors, trayLifecycle }) {
       stages.push("原生托盘关闭与恢复");
     }
     const { clipboard, ClipboardItem } = require("electron");
-    const savedClipboard = await Promise.all((await clipboard.read()).map(async item =>
+    // A fresh Windows clipboard can expose an empty item with no MIME types.
+    // ClipboardItem requires at least one type; an empty clipboard restores clear.
+    const savedClipboard = await Promise.all((await clipboard.read()).filter(item => item.types.length > 0).map(async item =>
       new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type => [type, await item.getType(type)]))))
     ));
     try {
@@ -131,8 +134,12 @@ async function run({ window, service, output, app, errors, trayLifecycle }) {
     stages.push('离开画布前保存原图与取回结果');
     await js("document.querySelector('button[aria-label=\"打开项目 独立灵感画布验收\"]').click()");
     await wait(()=>js("!!document.querySelector('.canvas-project-header')"),'打开独立画布项目');
+    const previousCanvasCount = (await service.store.get(canvasProject.id)).sessions.length;
     await click('新建画布');
-    await wait(()=>js("!!document.querySelector('iframe[title=\"灵感画布\"]')?.contentDocument?.querySelector('.canvas-start-card')"),'连续新建独立画布');
+    await wait(async()=>{
+      const current = await service.store.get(canvasProject.id);
+      return current.sessions.length === previousCanvasCount + 1 && await js(`(()=>{const f=document.querySelector('iframe[title="灵感画布"]');return !!f?.contentDocument?.querySelector('.canvas-start-card') && new URL(f.src).searchParams.get('session')===${JSON.stringify(current.activeSessionId)}})()`);
+    },'连续新建独立画布');
     await js("document.querySelector('button[aria-label=\"打开项目 六图完整验收\"]').click()");
     await wait(()=>js("!!document.querySelector('.task-column')"),'等待画布全部写入后切换');
     async function upload(role, label, name, data) {

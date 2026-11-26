@@ -1540,7 +1540,7 @@ function App() {
     // 插件收件箱是全局队列；加载项目期间绝不能提前取走图片并写入旧项目。
     projectSwitchingRef.current = true
     projectHydratingRef.current = true
-    await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+    await new Promise((resolve) => setTimeout(resolve, 0))
     if (token !== projectLoadTokenRef.current) return
     // 项目切换不再同步序列化包含图片的大场景，交给空闲保存，避免点击时卡顿。
     persist(sceneRef.current.elements, sceneRef.current.appState || emptyScene.appState, sceneRef.current.files, sceneRef.current.workflowNodes || [])
@@ -1566,7 +1566,7 @@ function App() {
     setProjectAssets([])
     if (assetDrawerOpen) void refreshProjectAssets(projectId)
     projectSwitchingRef.current = false
-    requestAnimationFrame(() => { if (token === projectLoadTokenRef.current) void hydrateSceneAssets(projectId, token) })
+    setTimeout(() => { if (token === projectLoadTokenRef.current) void hydrateSceneAssets(projectId, token) }, 0)
   }
   useEffect(() => { try { setChatMessages(JSON.parse(storage.getItem(chatKey(activeProjectId))) || []) } catch { setChatMessages([]) } }, [])
   useEffect(() => {
@@ -1578,7 +1578,7 @@ function App() {
         projectHydratingRef.current = true
         projectReadyRef.current = false
         setProjectReady(false)
-        requestAnimationFrame(() => { if (token === projectLoadTokenRef.current) void hydrateSceneAssets(activeProjectRef.current, token) })
+        setTimeout(() => { if (token === projectLoadTokenRef.current) void hydrateSceneAssets(activeProjectRef.current, token) }, 0)
         return
       }
       const token = ++projectLoadTokenRef.current
@@ -1590,7 +1590,7 @@ function App() {
       sceneRef.current = nextScene; setWorkflowNodes(nextScene.workflowNodes || [])
       setCanvasTheme(nextScene.appState?.viewBackgroundColor === '#ffffff' ? 'light' : 'dark')
       setCanvasInstanceVersion((version) => version + 1)
-      requestAnimationFrame(() => { if (token === projectLoadTokenRef.current) void hydrateSceneAssets(activeProjectRef.current, token) })
+      setTimeout(() => { if (token === projectLoadTokenRef.current) void hydrateSceneAssets(activeProjectRef.current, token) }, 0)
     }).catch((error) => console.warn('启动时读取桌面项目失败', error))
   }, [])
   useEffect(() => { if (assetDrawerOpen) void refreshProjectAssets() }, [assetDrawerOpen])
@@ -4051,6 +4051,10 @@ function App() {
           return true
         }} excalidrawAPI={(instance) => {
           api.current = instance
+          // Asset loading also completes in hidden/offscreen canvases. Register
+          // files here when loading finished before the drawing API mounted.
+          const loadedFiles = Object.values(displayFilesRef.current)
+          if (loadedFiles.length) instance.addFiles(loadedFiles)
           // initialData 会先被 Excalidraw 内部默认状态覆盖一次；实例就绪后的下一帧再同步，
           // 才能保证实际绘制的 canvas 与项目保存的背景一致。
           const background = CANVAS_BACKGROUND
