@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { api } from './api';
 let activeFrame: HTMLIFrameElement | null = null;
 const readyFrames = new WeakSet<HTMLIFrameElement>();
@@ -21,7 +21,7 @@ export default function InspirationCanvas({ projectId, sessionId, name, settings
   const frame = useRef<HTMLIFrameElement>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = frame.current;
     activeFrame = element;
     const listener = async (event: MessageEvent) => {

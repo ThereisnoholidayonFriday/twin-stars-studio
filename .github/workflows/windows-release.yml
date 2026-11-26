@@ -61,7 +61,7 @@ jobs:
           $exe = Join-Path $PWD 'release/win-unpacked/Twin Stars Studio.exe'
           $process = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', ('"--smoke-output=' + $out + '"')) -RedirectStandardOutput (Join-Path $out 'stdout.log') -RedirectStandardError (Join-Path $out 'stderr.log') -WindowStyle Hidden -PassThru -Wait
           Write-Output ('Application exit code: ' + $process.ExitCode)
-          foreach ($name in @('startup-error.txt', 'report.json', 'stdout.log', 'stderr.log')) {
+          foreach ($name in @('startup-error.txt', 'report.json', 'wait-diagnostics.json', 'stdout.log', 'stderr.log')) {
             $file = Join-Path $out $name
             if (Test-Path -LiteralPath $file) { Write-Output $name; Get-Content -LiteralPath $file -Tail 100 }
           }
