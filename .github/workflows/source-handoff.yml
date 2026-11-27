@@ -1,0 +1,86 @@
+name: V0.1.86 source handoff
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/source-handoff.yml'
+      - 'scripts/export-source-handoff.py'
+      - 'scripts/upload-source-handoff.py'
+      - 'docs/building-v0.1.86.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: source-handoff-v0.1.86
+  cancel-in-progress: false
+jobs:
+  handoff:
+    if: github.repository == 'ThereisnoholidayonFriday/twin-stars-studio'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      CI: true
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: d46549e9b59defa50fe164d50157fd9638195c08
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.25.0
+          package_json_file: upstream/package.json
+      - name: Check export scripts
+        run: python -m py_compile control/scripts/export-source-handoff.py control/scripts/upload-source-handoff.py
+      - name: Restore pinned Office runtime
+        working-directory: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/prepare-release-runtime.mjs
+      - name: Create fixed source and sanitized project
+        run: python control/scripts/export-source-handoff.py prepare --source upstream --output delivery --guide control/docs/building-v0.1.86.md
+      - name: Install locked dependencies in sanitized project
+        working-directory: delivery/project
+        run: pnpm install --frozen-lockfile
+      - name: Test sanitized project
+        working-directory: delivery/project
+        run: pnpm test --reporter=default --reporter=json --outputFile=build-cache/handoff-tests.json
+      - name: Build sanitized Windows application
+        working-directory: delivery/project
+        run: pnpm desktop:pack
+      - name: Audit packaged source and licenses
+        working-directory: delivery/project
+        run: node scripts/audit-file-workflow-package.cjs release/win-unpacked
+      - name: Verify packaged Office conversion
+        working-directory: delivery/project
+        run: node scripts/office-runtime-smoke.cjs release/win-unpacked
+      - name: Verify packaged application
+        working-directory: delivery/project
+        shell: pwsh
+        run: |
+          $out = Join-Path $PWD 'build-cache/handoff-smoke'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $exe = Join-Path $PWD 'release/win-unpacked/Twin Stars Studio.exe'
+          $process = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', ('"--smoke-output=' + $out + '"')) -RedirectStandardOutput (Join-Path $out 'stdout.log') -RedirectStandardError (Join-Path $out 'stderr.log') -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw ('Packaged application exit code: ' + $process.ExitCode) }
+          $report = Get-Content (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
+          if (-not $report.ok -or $report.errors.Count -gt 0) { throw 'Packaged application readiness failed' }
+          Write-Output 'Packaged application readiness passed'
+      - name: Finalize verified ZIPs and checksums
+        run: python control/scripts/export-source-handoff.py finalize --output delivery
+      - name: Upload private source handoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python control/scripts/upload-source-handoff.py delivery
