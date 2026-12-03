@@ -2,9 +2,9 @@
 
 提供独立灵感画布与文件驱动视觉制作的本地工作台。本文对应 0.1.86。
 
-[V0.1.86 源码与完整脱敏项目下载](https://github.com/ThereisnoholidayonFriday/twin-stars-studio/releases/tag/source-handoff-v0.1.86-45982373801-1) · [V0.1.86 构建说明](docs/building-v0.1.86.md)
+[全部源码索引](docs/source-index.md) · [V0.1.86 源码与完整脱敏项目下载](https://github.com/ThereisnoholidayonFriday/twin-stars-studio/releases/tag/source-handoff-v0.1.86-45982373801-1) · [V0.1.86 构建说明](docs/building-v0.1.86.md)
 
-交付页提供原始源码、含 Office 运行资源的完整脱敏工程、构建说明、脱敏报告、验收报告和 SHA-256。请选择明确命名的交付附件；GitHub 自动生成的 Source code 链接对应交付工具提交，不代替已验证的两份 ZIP。源码与交付附件已公开，无需登录即可访问和下载。
+交付页提供原始源码、含 Office 运行资源的完整脱敏工程、构建说明、脱敏报告、验收报告和 SHA-256。请选择明确命名的交付附件；GitHub 自动生成的 Source code 链接对应交付工具提交，不代替已验证的两份 ZIP。源码与交付附件已公开，无需登录即可访问和下载。完整源码索引还提供本机 0.1.82、0.1.27 开发归档与 0.1.1 初始版本，保留设计原型、历史维护脚本、旧版技能及适配器。
 
 
 [下载最新版本](https://github.com/ThereisnoholidayonFriday/twin-stars-studio-releases/releases/latest)。联网安装器小于 50 MB，安装时联网下载并校验完整组件。

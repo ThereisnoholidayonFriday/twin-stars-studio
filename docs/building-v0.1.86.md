@@ -6,13 +6,13 @@
 - 原始版本标签：`v0.1.86`。
 - 原始源码提交：`d46549e9b59defa50fe164d50157fd9638195c08`。
 - 本次整理日期：2026-11-27（北京时间）。
-- 源码及交付附件保存在私有源码仓库；本次操作是源码交付，不改变已发布客户端或更新通道。
+- 源码及交付附件现已公开，无需登录即可访问；本说明于 2026-12-03 更新可见性和获取方式。源码交付不改变已发布客户端或更新通道。
 
 | 文件 | 内容 |
 | --- | --- |
-| `Twin-Stars-Studio-v0.1.86-source.zip` | 原始标签的已跟踪文件快照；不含 Git 历史、依赖缓存或本机未提交文件。含内部文档，仅供授权维护者使用。 |
+| `Twin-Stars-Studio-v0.1.86-source.zip` | 原始标签的已跟踪文件快照；不含 Git 历史、依赖缓存或本机未提交文件。保留原始开发文档；完整脱敏工程另列。 |
 | `Twin-Stars-Studio-v0.1.86-sanitized-project.zip` | 脱敏后的完整可构建工程：源码、测试、锁文件、静态资源、构建配置、用户说明、许可证，以及已校验的 LibreOffice 读取运行资源。 |
-| `BUILDING-v0.1.86.md` | 本说明，压缩包外独立提供，脱敏工程内也有一份。 |
+| `BUILDING-v0.1.86.md` | 原交付时的构建说明；当前公开获取方式以本页面为准。 |
 | `SANITIZATION-REPORT.json` | 脱敏范围、移除数量、替换文件及扫描结果；不记录被移除的敏感值。 |
 | `VALIDATION.json` | 此次干净 Windows 构建、测试、包审计及程序验收结果。 |
 | `SHA256SUMS.txt` | 交付文件的 SHA-256。 |
@@ -73,7 +73,7 @@ Windows Electron 验收须在普通 Windows 进程中运行；受限宿主导致
 
 ## 从原始源码包恢复运行资源
 
-原始源码 ZIP 保持原样，不包含被 Git 忽略的 Office 运行资源。优先使用完整脱敏包；授权维护者也可将已校验的原运行资源档案放在 `build-cache/studio-runtime-v1.zip` 后执行：
+原始源码 ZIP 保持原样，不包含被 Git 忽略的 Office 运行资源。优先使用完整脱敏包；也可从 [公开运行资源](https://github.com/ThereisnoholidayonFriday/twin-stars-studio/releases/tag/studio-runtime-v1) 下载 `studio-runtime-v1.zip`，将已校验的档案放在 `build-cache/studio-runtime-v1.zip` 后执行：
 
 ```powershell
 node scripts/prepare-release-runtime.mjs
@@ -83,7 +83,7 @@ node scripts/prepare-release-runtime.mjs
 
 `273f1950d00acd87597a9add2a6e0ef4c027ae44be2986cdc8017db209ac35ab`
 
-没有本地档案时，原脚本需要以进程环境 `GH_TOKEN` 提供私有源码仓库只读授权。不要将令牌写入源码、说明、命令记录或 ZIP。脚本校验大小及哈希后仅提取 `runtime/libreoffice/`，不会引入旧 Python、OCR 或语义模型运行资源。原始第三方许可证保留。
+仓库已经公开，手动下载上述档案无需令牌。原版本脚本的在线下载分支仍要求进程环境 `GH_TOKEN`，因此匿名构建请先将公开档案下载至上述缓存位置，再执行脚本。不要将令牌写入源码、说明、命令记录或 ZIP。脚本校验大小及哈希后仅提取 `runtime/libreoffice/`，不会引入旧 Python、OCR 或语义模型运行资源。原始第三方许可证保留。
 
 ## 脱敏规则与项目结构
 
