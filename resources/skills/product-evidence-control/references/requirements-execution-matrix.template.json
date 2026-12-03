@@ -1,0 +1,35 @@
+{
+  "schema_version": "5.0",
+  "project_id": "PROJECT_ID",
+  "requirements_document": {"file_path": "inputs/requirements.docx", "sha256": "SHA256", "read_status": "readable"},
+  "status": "pending",
+  "requirements": [
+    {
+      "requirement_id": "REQ-001",
+      "requirement_type": "commercial_narrative",
+      "source_locator": {"section": "", "table": "", "row": "", "cell": ""},
+      "source_text": "",
+      "asset_ids": [],
+      "sku_or_variant": "",
+      "asset_count": 1,
+      "dimensions": {"width": 0, "height": 0, "format": "PNG"},
+      "primary_selling_point_id": "",
+      "secondary_selling_point_id": null,
+      "scene": "",
+      "people": "",
+      "product_count_and_state": "",
+      "copy_ids": [],
+      "brand_asset_ids": [],
+      "must_show": [],
+      "forbidden": [],
+      "reference_role": "",
+      "priority": "required",
+      "confidence": "high",
+      "qa_checks": [],
+      "status": "mapped"
+    }
+  ],
+  "unmapped_requirements": [],
+  "orphan_asset_ids": [],
+  "blockers": []
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": "5.0",
+  "project_id": "PROJECT_ID",
+  "status": "pending",
+  "assets": [
+    {
+      "physical_logic_id": "PHYS-001",
+      "asset_id": "ASSET_ID",
+      "mode": "required",
+      "relations": [{"subject": "", "relation": "", "object": "", "evidence_id": ""}],
+      "must_hold": [],
+      "forbidden_states": [],
+      "functional_direction": [],
+      "contact_and_support": [],
+      "scale_and_perspective": [],
+      "confidence": "high",
+      "status": "approved"
+    }
+  ],
+  "blockers": []
+}

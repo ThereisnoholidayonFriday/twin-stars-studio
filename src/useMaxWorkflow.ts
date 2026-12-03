@@ -1,3 +1,7 @@
+import { projectFolders } from "./projectResources";
+import { projectMemberModels } from "./projectMembers";
+import { isActiveItem } from "./lifecycle";
+import { useProjectActivity } from "./projectActivity";
 import { useEffect, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { StudioState } from "./types";
@@ -21,6 +25,7 @@ export function useMaxWorkflow(
     null,
   );
   const recovered = useRef(false);
+  useProjectActivity(running.current?.projectId || "", !!running.current);
   useEffect(() => {
     if (!state || recovered.current) return;
     recovered.current = true;
@@ -39,6 +44,7 @@ export function useMaxWorkflow(
     const flow = project?.maxWorkflow;
     if (
       !project ||
+      !isActiveItem(project) ||
       recoverMaxWorkflow(project) !== project ||
       !flow?.enabled ||
       flow.status !== "failed" ||
@@ -72,25 +78,30 @@ export function useMaxWorkflow(
       if (!current || running.current) return;
       const project =
         current.projects.find(
-          (p) => p.maxWorkflow?.enabled && p.maxWorkflow.status === "running",
+          (p) =>
+            isActiveItem(p) &&
+            p.maxWorkflow?.enabled &&
+            p.maxWorkflow.status === "running",
         ) ??
         current.projects.find(
           (p) =>
+            isActiveItem(p) &&
             p.id === current.activeProjectId &&
             current.view === "workbench" &&
             p.mode !== "canvas" &&
+            (!p.autoRunPaused || !!p.maxWorkflow) &&
             p.maxWorkflow?.enabled !== false &&
             !["paused", "failed", "complete"].includes(
               p.maxWorkflow?.status || "",
             ) &&
-            (p.linkedFolder ||
+            (projectFolders(p).length ||
               maxSourceAssets(p).length ||
               p.documents.some((d) => d.status === "parsed")),
         );
       if (!project) return;
       const flow = project.maxWorkflow ?? newMaxWorkflow(project);
       if (
-        !current.models.some(
+        !projectMemberModels(project, current.models).some(
           (m) => m.status !== "demo" && m.baseUrl && m.modelId,
         )
       )
@@ -99,7 +110,7 @@ export function useMaxWorkflow(
       running.current = { projectId: project.id, abort };
       const getProject = () => {
         const p = latest.current?.projects.find((p) => p.id === project.id);
-        if (!p) throw new Error("项目已移除。");
+        if (!p || !isActiveItem(p)) throw new Error("项目已归档或移除。");
         return p;
       };
       const save = async (patch: Partial<typeof project>) => {
@@ -127,7 +138,12 @@ export function useMaxWorkflow(
             },
           });
           await runMaxWorkflow(
-            { getProject, getModels: () => latest.current!.models, save },
+            {
+              getProject,
+              getModels: () =>
+                projectMemberModels(getProject(), latest.current!.models),
+              save,
+            },
             abort.signal,
           );
         } catch (error) {

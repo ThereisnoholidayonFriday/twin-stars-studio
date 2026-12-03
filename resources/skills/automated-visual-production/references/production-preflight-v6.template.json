@@ -1,0 +1,36 @@
+{
+  "schema_version": "6.0",
+  "project_id": "PROJECT_ID",
+  "status": "pending",
+  "execution_engine": "codex_builtin",
+  "tool_capability_evidence": {
+    "observed_at": "",
+    "tool_name": "",
+    "evidence_path": "",
+    "sha256": "",
+    "supported_native_sizes": [],
+    "reference_inputs_verified": false
+  },
+  "outputs": [
+    {
+      "output_contract_id": "OUTPUT_ID",
+      "target_width": 0,
+      "target_height": 0,
+      "target_format": "PNG",
+      "native_size": null,
+      "unknown_size_reason": "",
+      "transform": null,
+      "safe_crop_review": null,
+      "typography_risk": "pending",
+      "sample_asset_ids": []
+    }
+  ],
+  "ocr_runtime": {
+    "available": null,
+    "engine": "",
+    "languages": []
+  },
+  "attempt_limit_per_logical_asset": null,
+  "model": null,
+  "resolution": null
+}

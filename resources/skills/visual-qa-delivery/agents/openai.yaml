@@ -1,0 +1,6 @@
+interface:
+  display_name: "Visual QA Delivery"
+  short_description: "独立评审实际图片，验证产品文字与真实使用尺寸并交付当前通过版本"
+  default_prompt: "Use $visual-qa-delivery to independently inspect actual commercial images, verify exact copy and real use-size quality, and deliver only current approved passing assets."
+policy:
+  allow_implicit_invocation: true

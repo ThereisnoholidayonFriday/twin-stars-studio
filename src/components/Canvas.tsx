@@ -1,9 +1,14 @@
 import {
+  useProjectActivity,
+  useProjectSessionVisibility,
+} from "../projectActivity";
+import {
   createContext,
   useCallback,
   useContext,
   useEffect,
   useRef,
+  useMemo,
   useState,
 } from "react";
 import {
@@ -70,7 +75,7 @@ import {
   imageTargetLabel,
   type ImageOutputTarget,
 } from "../imageOutputCheck";
-import { formatLatency, modelIsImage } from "../modelApi";
+import { formatLatency, modelIsImage, usesApilioBanana } from "../modelApi";
 import { saveOriginalImage, cacheProjectImage } from "../imageDownloads";
 import { isLegacyCanvasPreview } from "../canvasLegacy";
 import type { Asset, CanvasNodeData, CanvasProps } from "../types";
@@ -78,7 +83,8 @@ import { exportProject, resolveSize } from "../utils";
 import "@xyflow/react/dist/style.css";
 import "./Canvas.css";
 import StudioCard from "./CanvasNodeCard";
-import { NodeContext } from "./CanvasNodeContext";
+import { NodeContext, useNodeActions } from "./CanvasNodeContext";
+import { createCanvasRenderer, canvasSnapshot } from "../canvasRendering";
 import {
   captureSelection,
   pasteFragment,
@@ -99,13 +105,19 @@ import {
 } from "../canvasWorkflow";
 import CanvasComposer, { type CanvasComposerValue } from "./CanvasComposer";
 import CanvasAssistantPanel from "./CanvasAssistantPanel";
+import RequestElapsed from "./RequestElapsed";
+import ImageGenerationProgress from "./ImageGenerationProgress";
+import { generationKey, setGenerationProgress } from "../generationProgress";
+import CanvasNodeSidebar, { type SidebarTask } from "./CanvasNodeSidebar";
+import { hasNodeSidebar, nodePrompt, recordNodePrompt } from "../canvasSidebar";
 import {
   canvasChatMessages,
   planCanvasAssistantChanges,
 } from "../canvasAssistant";
 import { linkNewNode, type PendingCanvasLink } from "../canvasNodeUI";
 import {
-  OPERATIONS,
+  AVAILABLE_OPERATIONS,
+  isAvailableOperation,
   CATEGORY_LABELS,
   getOperation,
   inferOperation,
@@ -124,6 +136,7 @@ import {
 type StudioNode = Node<CanvasNodeData>;
 type Snapshot = { nodes: StudioNode[]; edges: Edge[] };
 type CanvasRun = {
+  startedAt: number;
   cancelled: boolean;
   projectId: string;
   workflow?: boolean;
@@ -410,23 +423,19 @@ export function canConnectCards(
     !reachableNodes(remaining, [target], nodes).has(source)
   );
 }
-function orderParentNodes(nodes: StudioNode[]) {
-  const result: StudioNode[] = [];
-  const visited = new Set<string>();
-  const visiting = new Set<string>();
-  const visit = (node: StudioNode) => {
-    if (visited.has(node.id) || visiting.has(node.id)) return;
-    visiting.add(node.id);
-    const parent = nodes.find((n) => n.id === node.parentId);
-    if (parent) visit(parent);
-    visiting.delete(node.id);
-    visited.add(node.id);
-    result.push(node);
-  };
-  nodes.forEach(visit);
-  return result;
+function GenerationPlaceholder({ data }: NodeProps<StudioNode>) {
+  return (
+    <div className="canvas-generation-placeholder">
+      <ImageGenerationProgress
+        progressKey={String(data.progressKey)}
+        label={data.label}
+        aspectRatio={(data.width || 1024) / (data.height || 1024)}
+      />
+    </div>
+  );
 }
 const nodeTypes = {
+  generationProgress: GenerationPlaceholder,
   studio: StudioCard,
   image: StudioCard,
   prompt: StudioCard,
@@ -445,7 +454,9 @@ function CanvasWorkspace({
   onSettings,
   onDetail,
   onAngle,
+  onCollect,
 }: CanvasProps) {
+  const visible = useProjectSessionVisibility();
   const flow = useReactFlow<StudioNode>();
   const projectRef = useRef(project);
   projectRef.current = project;
@@ -483,10 +494,14 @@ function CanvasWorkspace({
   const [redoStack, setRedoStack] = useState<Snapshot[]>([]);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const [nodeSidebarOpen, setNodeSidebarOpen] = useState(false);
   const [zoom, setZoom] = useState(() =>
     Math.round((project.viewport?.zoom || 1) * 100),
   );
   const [runBusy, setRunBusy] = useState(false);
+  const [generationCards, setGenerationCards] = useState<StudioNode[]>([]);
+  useProjectActivity(project.id, runBusy);
   const [savingImages, setSavingImages] = useState<string[]>([]);
   const activeRun = useRef<CanvasRun | null>(null);
   const [runStates, setRunStates] = useState<
@@ -541,12 +556,25 @@ function CanvasWorkspace({
     project.nodes.find((n) => n.id === selectedId) ||
     project.nodes.find((n) => n.selected);
   const selectedData = selected?.data;
+  const selectedCards = project.nodes.filter((n) => n.selected);
+  const sidebarNode = selectedCards.length === 1 ? selectedCards[0] : undefined;
+  const sidebarSelectionKey = selectedCards
+    .map((n) => n.id)
+    .sort()
+    .join("|");
+  useEffect(() => {
+    const cards = projectRef.current.nodes.filter((n) => n.selected);
+    const open =
+      cards.length > 1 || (cards.length === 1 && hasNodeSidebar(cards[0].data));
+    setNodeSidebarOpen(open);
+    if (open) {
+      setInspectorOpen(false);
+      setAssistantOpen(false);
+    }
+  }, [sidebarSelectionKey]);
   const history = useCallback(() => {
     const p = projectRef.current;
-    setUndoStack((s) => [
-      ...s.slice(-29),
-      { nodes: structuredClone(p.nodes), edges: structuredClone(p.edges) },
-    ]);
+    setUndoStack((s) => [...s.slice(-29), canvasSnapshot(p.nodes, p.edges)]);
     setRedoStack([]);
   }, []);
   const patchById = (id: string, data: Partial<CanvasNodeData>) => {
@@ -678,6 +706,7 @@ function CanvasWorkspace({
     extra?: Partial<CanvasNodeData>,
     sourceIds?: string[],
   ) => {
+    if (extra?.operation && !isAvailableOperation(extra.operation)) return;
     const p = projectRef.current;
     if (
       menu?.sourceId &&
@@ -999,8 +1028,8 @@ function CanvasWorkspace({
       );
   };
   const executeNode = async (id: string, run: CanvasRun): Promise<boolean> => {
-    const p = projectRef.current;
-    const node = p.nodes.find((n) => n.id === id);
+    let p = projectRef.current;
+    let node = p.nodes.find((n) => n.id === id);
     if (!node || run.cancelled || run.projectId !== p.id) return false;
     const operationId = inferOperation(node.data);
     const definition = getOperation(operationId);
@@ -1273,7 +1302,7 @@ function CanvasWorkspace({
         };
         projectRef.current = { ...current, ...patch };
         onChange(patch);
-        if (!run.workflow) setSelectedId(id);
+        if (!run.workflow && !node.data.sidebarSourceId) setSelectedId(id);
         onNotify(
           `${outputs[0].notice} 已保存 ${outputs.length} 张新图片，原图保留。`,
         );
@@ -1295,6 +1324,7 @@ function CanvasWorkspace({
     if (
       ![
         "generate",
+        "migrate",
         "prompt-reverse",
         "angle-reference",
         "prompt-edit",
@@ -1304,10 +1334,11 @@ function CanvasWorkspace({
         `${definition.label}的模型执行尚未接入，未发送请求。可在图片生成节点连接参考图并输入改图要求。`,
       );
     }
-    const imageOutput = operationId === "generate";
+    const imageOutput = operationId === "generate" || operationId === "migrate";
     // An explicitly selected model must never silently fall back to another provider.
-    const model = node.data.modelId
-      ? models.find((m) => m.id === node.data.modelId)
+    const requestedModelId = node.data.modelId;
+    const model = requestedModelId
+      ? models.find((m) => m.id === requestedModelId)
       : models.find(
           (m) =>
             m.status !== "demo" &&
@@ -1351,12 +1382,32 @@ function CanvasWorkspace({
           : "2K",
       nativeTier:
         (model.protocol === "gemini" ||
+          usesApilioBanana(model) ||
           model.imageAdapter === "evolink-gemini" ||
           model.imageAdapter === "evolink-gpt") &&
         !["custom", "original", "prompt-pixels"].includes(actualSize.source),
     };
+    // Capture the actual combined prompt, not the mutable upstream draft.
+    if (prompt.trim()) {
+      const record = {
+        id: uid(),
+        text: prompt,
+        createdAt: new Date().toISOString(),
+        source: "executed" as const,
+        nodeId: id,
+        operation: operationId,
+      };
+      let nodes = recordNodePrompt(p.nodes, id, record);
+      if (node.data.sidebarSourceId)
+        nodes = recordNodePrompt(nodes, node.data.sidebarSourceId, record);
+      p = { ...p, nodes };
+      node = nodes.find((n) => n.id === id)!;
+      projectRef.current = p;
+      onChange({ nodes });
+    }
     const reply = await requestCanvasModel(
       {
+        project: p,
         operation: operationId,
         model,
         prompt,
@@ -1373,6 +1424,13 @@ function CanvasWorkspace({
         size: imageOutput ? actualSize : undefined,
       },
       run.controller.signal,
+      (index, progress) => {
+        if (!run.cancelled && projectRef.current.id === run.projectId)
+          setGenerationProgress(
+            generationKey("canvas", run.projectId, id, String(index)),
+            progress,
+          );
+      },
     );
     const latest = projectRef.current;
     const currentNode = latest.nodes.find((n) => n.id === id);
@@ -1477,6 +1535,7 @@ function CanvasWorkspace({
     const batchId = uid();
     const position = outputPosition(liveNode, fresh.nodes, fresh.edges);
     const metadata = {
+      promptHistory: node.data.promptHistory,
       outputBatchId: batchId,
       status,
       stale: stale || incomplete,
@@ -1504,6 +1563,8 @@ function CanvasWorkspace({
             ...metadata,
             outputIndex: index + 1,
             kind: "result",
+            prompt,
+            generationPrompt: prompt,
             label: asset.name,
             assetId: asset.id,
             url: asset.url,
@@ -1538,9 +1599,19 @@ function CanvasWorkspace({
         ? "运行期间输入已变化，请重新运行；本次返回已保留。"
         : `${definition.label}完成 · ${model.name} · ${formatLatency(reply.elapsedMs)}${imageOutput ? ` · 实际返回 ${outputAssets.length} 张 ${outputAssets.map((a) => `${a.width} × ${a.height}`).join("、")} px` : ""}`;
     if (outputs.length) history();
-    const baseNodes = outputs.length
+    let baseNodes = outputs.length
       ? invalidateResults(fresh.nodes, fresh.edges, [id], false)
       : fresh.nodes;
+    if (node.data.sidebarSourceId && reply.text && !stale && !incomplete) {
+      baseNodes = recordNodePrompt(baseNodes, node.data.sidebarSourceId, {
+        id: uid(),
+        text: reply.text,
+        createdAt: new Date().toISOString(),
+        source: "saved",
+        nodeId: outputs[0]?.id || id,
+        operation: operationId,
+      });
+    }
     const patch = {
       assets: [...fresh.assets, ...outputAssets],
       nodes: [
@@ -1551,6 +1622,8 @@ function CanvasWorkspace({
                 data: {
                   ...n.data,
                   executionMessage: message,
+                  callDetails: reply.callDetails,
+                  requestPrompt: reply.requestPrompt,
                   executionFailed: incomplete || stale,
                   latencyMs: reply.elapsedMs,
                 },
@@ -1571,7 +1644,7 @@ function CanvasWorkspace({
     };
     projectRef.current = { ...fresh, ...patch };
     onChange(patch);
-    if (!run.workflow) setSelectedId(id);
+    if (!run.workflow && !node.data.sidebarSourceId) setSelectedId(id);
     onNotify(message);
     return !incomplete && !stale;
   };
@@ -1580,6 +1653,57 @@ function CanvasWorkspace({
     if (!node || run.cancelled || projectRef.current.id !== run.projectId)
       return false;
     setRunStates((states) => ({ ...states, [id]: "running" }));
+    const imageRun = ["generate", "migrate"].includes(
+      inferOperation(node.data),
+    );
+    const count = Math.max(
+      1,
+      Math.min(4, Number(node.data.count || node.data.params?.count || 1)),
+    );
+    const keys = Array.from({ length: imageRun ? count : 0 }, (_, index) =>
+      generationKey("canvas", run.projectId, id, String(index)),
+    );
+    if (imageRun) {
+      const p = projectRef.current;
+      const input = getInputs(node);
+      const size = resolveOperationSize({
+        sizeMode: node.data.outputSizeMode || "auto",
+        ratio: node.data.ratio,
+        width: node.data.width,
+        height: node.data.height,
+        resolution: (node.data.resolution || "2K") as "2K",
+        reference:
+          input.ref ||
+          (input.refNode
+            ? {
+                width: input.refNode.data.width || 1024,
+                height: input.refNode.data.height || 1024,
+              }
+            : undefined),
+      });
+      const point = outputPosition(node, p.nodes, p.edges);
+      keys.forEach((key) => setGenerationProgress(key, { stage: "queued" }));
+      const cards: StudioNode[] = keys.map((key, index) => ({
+        id: `progress-${key}`,
+        type: "generationProgress",
+        position: { x: point.x + index * 300, y: point.y },
+        draggable: false,
+        selectable: false,
+        connectable: false,
+        deletable: false,
+        data: {
+          kind: "result",
+          label:
+            count > 1
+              ? `${node.data.label} · ${index + 1} / ${count}`
+              : node.data.label,
+          progressKey: key,
+          width: size.width,
+          height: size.height,
+        },
+      }));
+      setGenerationCards(placeOutputNodes(cards, p.nodes));
+    }
     let ok = false;
     try {
       ok = await executeNode(id, run);
@@ -1612,11 +1736,14 @@ function CanvasWorkspace({
         { id, label: node.data.label, state },
       ]);
     }
+    keys.forEach((key) => setGenerationProgress(key));
+    setGenerationCards([]);
     return ok;
   };
   const runNode = async (id: string) => {
     if (activeRun.current) return;
     const run: CanvasRun = {
+      startedAt: Date.now(),
       cancelled: false,
       projectId: projectRef.current.id,
       controller: new AbortController(),
@@ -1651,6 +1778,7 @@ function CanvasWorkspace({
       return;
     }
     const run: CanvasRun = {
+      startedAt: Date.now(),
       cancelled: false,
       projectId: p.id,
       workflow: true,
@@ -1679,7 +1807,7 @@ function CanvasWorkspace({
     }
   };
   useEffect(() => {
-    if (runBusy) return;
+    if (runBusy || !visible) return;
     const timer = setTimeout(() => {
       if (activeRun.current) return;
       for (const node of projectRef.current.nodes) {
@@ -1721,7 +1849,7 @@ function CanvasWorkspace({
       }
     }, 800);
     return () => clearTimeout(timer);
-  }, [project.nodes, project.edges, project.id, models, runBusy]);
+  }, [project.nodes, project.edges, project.id, models, runBusy, visible]);
   const saveNodeImage = async (id: string) => {
     const p = projectRef.current;
     const node = p.nodes.find((n) => n.id === id);
@@ -2132,8 +2260,20 @@ function CanvasWorkspace({
     requestAnimationFrame(() => flow.fitView({ padding: 0.18, duration: 350 }));
   };
   useEffect(() => {
+    if (!visible) return;
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
+      if (
+        e.key === "Escape" &&
+        nodeSidebarOpen &&
+        !document.querySelector(
+          ".editor-overlay,.modal-backdrop,.ma-backdrop,.cf-output-panel,.cf-model-menu",
+        )
+      ) {
+        e.preventDefault();
+        setNodeSidebarOpen(false);
+        return;
+      }
       if (
         document.querySelector(
           ".editor-overlay,.modal-backdrop,.ma-backdrop",
@@ -2386,7 +2526,7 @@ function CanvasWorkspace({
     });
   };
   useEffect(() => {
-    if (!connectionDrag) return;
+    if (!visible || !connectionDrag) return;
     const highlight = (event: MouseEvent) => {
       const element = document.elementFromPoint(
         event.clientX,
@@ -2415,9 +2555,15 @@ function CanvasWorkspace({
     };
     window.addEventListener("mousemove", highlight, true);
     return () => window.removeEventListener("mousemove", highlight, true);
-  }, [connectionDrag]);
+  }, [connectionDrag, visible]);
   const onNodesChange = (changes: NodeChange<StudioNode>[]) => {
     const p = projectRef.current;
+    // Progress cards are transient UI, never saved or added to undo history.
+    const idsInProject = new Set(p.nodes.map((n) => n.id));
+    changes = changes.filter(
+      (change) => change.type !== "add" && idsInProject.has(change.id),
+    );
+    if (!changes.length) return;
     const removed = changes.filter((c) => c.type === "remove").map((c) => c.id);
     if (!removed.length) {
       const nodes = applyNodeChanges(changes, p.nodes);
@@ -2564,6 +2710,7 @@ function CanvasWorkspace({
     else setDraft((current) => ({ ...current, ...patch }));
   };
   const changeOperation = (operation: OperationId) => {
+    if (!isAvailableOperation(operation)) return;
     const params = createOperationParams(operation);
     const modelId = selectCanvasModel(models, operation, params)?.id || "";
     if (editingOperation) {
@@ -2748,58 +2895,140 @@ function CanvasWorkspace({
       onNotify(error instanceof Error ? error.message : "附件保存失败。");
     }
   };
-  const selectionCount = project.nodes.filter((n) => n.selected).length;
-  const renderedNodes = orderParentNodes(
-    project.nodes.map((n) => ({
-      ...n,
-      className:
-        `${n.className || ""}${connectionTargetId === n.id ? " canvas-connection-target" : ""}`.trim(),
+  const saveSidebarPrompt = () => {
+    const p = projectRef.current;
+    const node = p.nodes.find((n) => n.id === sidebarNode?.id);
+    if (!node) return;
+    const nodes = recordNodePrompt(p.nodes, node.id, {
+      id: uid(),
+      text: nodePrompt(node, p),
+      createdAt: new Date().toISOString(),
+      source: "saved",
+      nodeId: node.id,
+    });
+    projectRef.current = { ...p, nodes };
+    onChange({ nodes });
+  };
+  const focusSidebarNode = (id: string) => {
+    const p = projectRef.current;
+    const node = p.nodes.find((n) => n.id === id);
+    if (!node) return;
+    const select = () => {
+      const current = projectRef.current;
+      const nodes = current.nodes.map((n) =>
+        n.selected === (n.id === id) ? n : { ...n, selected: n.id === id },
+      );
+      projectRef.current = { ...current, nodes };
+      onChange({ nodes });
+      setSelectedId(id);
+      focusNodes([id]);
+    };
+    if (node.hidden && node.parentId) {
+      toggleGroup(node.parentId);
+      requestAnimationFrame(select);
+    } else select();
+  };
+  const createSidebarTask = ({
+    operation,
+    data = {},
+    sourceIds,
+    run = true,
+  }: SidebarTask) => {
+    if (activeRun.current || !sidebarNode || !isAvailableOperation(operation))
+      return;
+    const p = projectRef.current;
+    const source = p.nodes.find((n) => n.id === sidebarNode.id);
+    if (!source) return;
+    const ids = sourceIds || [source.id];
+    if (ids.some((id) => !p.nodes.some((n) => n.id === id))) {
+      onNotify("输入节点已移除，请重新选择。");
+      return;
+    }
+    const definition = getOperation(operation);
+    const point = nodeWorldPosition(source, p.nodes);
+    const task: StudioNode = {
+      id: uid(),
+      type: "studio",
+      position: { x: point.x + 380, y: point.y },
+      selected: !run,
       data: {
-        ...n.data,
-        legacyPreview: isLegacyCanvasPreview(
-          n.data,
-          project.assets.find((a) => a.id === n.data.assetId),
-        ),
-        producerRunning:
-          n.data.kind === "result" &&
-          project.edges.some(
-            (edge) =>
-              edge.target === n.id && runStates[edge.source] === "running",
-          ),
-        showActions: selectionCount <= 1,
-        waitingForInput: getInputs(n).pendingSources.length > 0,
-        inputPreviews: getInputs(n).imageNodes.map((ref) => ({
-          id: ref.id,
-          url: ref.data.url,
-          label: ref.data.label,
-          assetId: ref.data.assetId,
-        })),
-        ...(n.data.kind === "group"
-          ? { imageCount: expandImageSources(project.nodes, [n]).length }
-          : {}),
+        kind: "generate",
+        label: definition.label,
+        operation,
+        params: createOperationParams(operation),
+        prompt: "",
+        modelId: selectCanvasModel(models, operation)?.id,
+        language: p.language,
+        width: source.data.width || 1024,
+        height: source.data.height || 1024,
+        sizeMode: "auto",
+        outputSizeMode: "auto",
+        count: 1,
+        resolution: "2K",
+        ...data,
+        sidebarSourceId: source.id,
       },
-      ...(n.data.kind === "group"
-        ? {
-            style: {
-              ...n.style,
-              background: "transparent",
-              border: "none",
-              padding: 0,
-            },
-          }
-        : {}),
-    })),
+    };
+    history();
+    const placed = placeOutputNodes([task], p.nodes);
+    const nodes = [
+      ...(run
+        ? p.nodes
+        : p.nodes.map((n) => (n.selected ? { ...n, selected: false } : n))),
+      ...placed,
+    ];
+    const edges = [
+      ...p.edges,
+      ...ids.map((id) => ({
+        id: uid(),
+        source: id,
+        target: task.id,
+        type: "default",
+      })),
+    ];
+    projectRef.current = { ...p, nodes, edges };
+    onChange({ nodes, edges });
+    if (run) void runNode(task.id);
+    else {
+      setSelectedId(task.id);
+      setNodeSidebarOpen(false);
+      focusNodes([task.id]);
+    }
+  };
+  const sidebarInputs =
+    sidebarNode && nodeSidebarOpen ? getInputs(sidebarNode) : null;
+  const selectionCount = project.nodes.filter((node) => node.selected).length;
+  const renderCanvas = useMemo(() => createCanvasRenderer(), []);
+  const renderedProjectNodes = renderCanvas({
+    nodes: project.nodes,
+    edges: project.edges,
+    assets: project.assets,
+    runStates,
+    connectionTargetId,
+    getInputs,
+    groupImages: (node) => expandImageSources(project.nodes, [node]),
+  });
+  const renderedNodes = useMemo(
+    () =>
+      generationCards.length
+        ? [...renderedProjectNodes, ...generationCards]
+        : renderedProjectNodes,
+    [renderedProjectNodes, generationCards],
   );
-  const renderedEdges = project.edges.map((edge) => ({
-    ...edge,
-    type: "default",
-    interactionWidth: 20,
-    style: { ...edge.style, stroke: "#858585", strokeWidth: 1.4 },
-  }));
+  const renderedEdges = useMemo(
+    () =>
+      project.edges.map((edge) => ({
+        ...edge,
+        type: "default",
+        interactionWidth: 20,
+        style: { ...edge.style, stroke: "#858585", strokeWidth: 1.4 },
+      })),
+    [project.edges],
+  );
   const size = selected
     ? { ...composerSize, source: composerSize.sourceLabel }
     : null;
-  const paletteOperations = OPERATIONS.filter((op) => {
+  const paletteOperations = AVAILABLE_OPERATIONS.filter((op) => {
     if (
       !`${op.label} ${op.description} ${op.id}`
         .toLowerCase()
@@ -2818,6 +3047,43 @@ function CanvasWorkspace({
         (!!source && acceptsCanvasSource(source.data, data))) &&
       (!menu?.targetId || (!!target && acceptsCanvasSource(data, target.data)))
     );
+  });
+
+  const nodeActions = useNodeActions({
+    edit: editNode,
+    run: runNode,
+    toggleGroup,
+    angle: angleNode,
+    branch: branchNode,
+    saveImage: (id) => void saveNodeImage(id),
+    regenerate: regenerateResult,
+    savingImages,
+    configure: (id) => {
+      const p = projectRef.current;
+      const nodes = p.nodes.map((n) => ({
+        ...n,
+        selected: n.id === id,
+      }));
+      projectRef.current = { ...p, nodes };
+      onChange({ nodes });
+      setSelectedId(id);
+    },
+    patch: patchById,
+    models,
+    busy: runBusy,
+    runStates,
+    importForNode: (id, files) => void importImages(files, id),
+    chooseReferences: openReferences,
+    removeReference: (id, referenceId) => {
+      if (runBusy) return;
+      const p = projectRef.current;
+      history();
+      const patch = removeInputReference(p.nodes, p.edges, id, referenceId);
+      projectRef.current = { ...p, ...patch };
+      onChange(patch);
+    },
+    translate: (id, language) => createTranslation(id, language),
+    detail: onDetail,
   });
 
   return (
@@ -2896,6 +3162,7 @@ function CanvasWorkspace({
             onClick={() => {
               setInspectorOpen((v) => !v);
               setAssistantOpen(false);
+              setNodeSidebarOpen(false);
             }}
           >
             <Settings2 size={16} />
@@ -2906,12 +3173,16 @@ function CanvasWorkspace({
             onClick={() => {
               setAssistantOpen((v) => !v);
               setInspectorOpen(false);
+              setNodeSidebarOpen(false);
             }}
           >
             画布对话
           </button>
         </div>
         <div className="canvas-execution-controls">
+          {runBusy && activeRun.current && (
+            <RequestElapsed startedAt={activeRun.current.startedAt} />
+          )}
           {workflowProgress && (
             <span className="canvas-run-progress" role="status">
               {workflowProgress.done} / {workflowProgress.total}
@@ -2978,17 +3249,19 @@ function CanvasWorkspace({
             <Sparkles size={20} />
             <span>生成</span>
           </button>
-          <button
-            title="插入工作流模板"
-            onClick={() => {
-              setMenu(null);
-              setToolMenu(true);
-              setPaletteTab("workflows");
-            }}
-          >
-            <Workflow size={20} />
-            <span>工作流</span>
-          </button>
+          {CANVAS_PRESETS.length > 0 && (
+            <button
+              title="插入工作流模板"
+              onClick={() => {
+                setMenu(null);
+                setToolMenu(true);
+                setPaletteTab("workflows");
+              }}
+            >
+              <Workflow size={20} />
+              <span>工作流</span>
+            </button>
+          )}
           <button
             className={toolMenu ? "active" : ""}
             onClick={() => {
@@ -3121,49 +3394,7 @@ function CanvasWorkspace({
               </div>
             </section>
           )}
-          <NodeContext.Provider
-            value={{
-              edit: editNode,
-              run: runNode,
-              toggleGroup,
-              angle: angleNode,
-              branch: branchNode,
-              saveImage: (id) => void saveNodeImage(id),
-              regenerate: regenerateResult,
-              savingImages,
-              configure: (id) => {
-                const p = projectRef.current;
-                const nodes = p.nodes.map((n) => ({
-                  ...n,
-                  selected: n.id === id,
-                }));
-                projectRef.current = { ...p, nodes };
-                onChange({ nodes });
-                setSelectedId(id);
-              },
-              patch: patchById,
-              models,
-              busy: runBusy,
-              runStates,
-              importForNode: (id, files) => void importImages(files, id),
-              chooseReferences: openReferences,
-              removeReference: (id, referenceId) => {
-                if (runBusy) return;
-                const p = projectRef.current;
-                history();
-                const patch = removeInputReference(
-                  p.nodes,
-                  p.edges,
-                  id,
-                  referenceId,
-                );
-                projectRef.current = { ...p, ...patch };
-                onChange(patch);
-              },
-              translate: (id, language) => createTranslation(id, language),
-              detail: onDetail,
-            }}
-          >
+          <NodeContext.Provider value={nodeActions}>
             <ReactFlow<StudioNode>
               nodes={renderedNodes}
               edges={renderedEdges}
@@ -3265,10 +3496,19 @@ function CanvasWorkspace({
                     null,
                 );
                 setMenu(null);
+                if (
+                  nodes.filter((node) => node.selected).length > 1 ||
+                  hasNodeSidebar(n.data)
+                ) {
+                  setNodeSidebarOpen(true);
+                  setInspectorOpen(false);
+                  setAssistantOpen(false);
+                } else setNodeSidebarOpen(false);
               }}
               onPaneClick={() => {
                 setMenu(null);
                 setSelectedId(null);
+                setNodeSidebarOpen(false);
               }}
               onPaneContextMenu={(e) => {
                 e.preventDefault();
@@ -3363,7 +3603,7 @@ function CanvasWorkspace({
                 variant={BackgroundVariant.Dots}
                 gap={24}
                 size={1}
-                color="#3b3b3b"
+                color="#d0d5df"
               />
               {showMinimap && (
                 <MiniMap
@@ -3371,7 +3611,7 @@ function CanvasWorkspace({
                   nodeColor={(n) =>
                     n.data.kind === "prompt" ? "#999999" : "#737373"
                   }
-                  maskColor="rgba(18,18,18,.65)"
+                  maskColor="rgba(230,234,242,.65)"
                   pannable
                   zoomable
                 />
@@ -3384,6 +3624,8 @@ function CanvasWorkspace({
             </ReactFlow>
           </NodeContext.Provider>
           <CanvasComposer
+            anchorId={selectionCount === 1 ? selected?.id : undefined}
+            visible={selectionCount > 0 || project.nodes.length === 0}
             operation={activeOperation}
             value={composerValue}
             refs={composerRefs}
@@ -3559,82 +3801,163 @@ function CanvasWorkspace({
             </section>
           )}
         </div>
-        {assistantOpen && (
-          <CanvasAssistantPanel
-            key={project.id}
-            project={project}
-            models={models}
-            selectedIds={project.nodes
-              .filter((n) => n.selected || n.id === selectedId)
-              .map((n) => n.id)}
-            running={runBusy}
-            getProject={() => projectRef.current}
-            onClose={() => setAssistantOpen(false)}
-            onRun={(id) => void runNode(id)}
-            onMessage={(message) => {
-              const p = projectRef.current;
-              if (p.id !== project.id) return;
-              const canvasChat = [
-                ...canvasChatMessages(p.canvasChat),
-                message,
-              ].slice(-100);
-              projectRef.current = { ...p, canvasChat };
-              onChange({ canvasChat });
-            }}
-            onApply={(reply, snapshot, imageModel) => {
-              if (activeRun.current)
-                throw new Error("画布正在运行，请完成后再修改节点。");
-              const p = projectRef.current;
-              const plan = planCanvasAssistantChanges(
-                p,
-                snapshot,
-                reply,
-                uid,
-                imageModel,
-              );
-              if (!plan.changedIds.length && !plan.createdIds.length)
+        {(assistantOpen || assistantBusy) && (
+          <div
+            style={{ display: assistantOpen ? "contents" : "none" }}
+            hidden={!assistantOpen}
+            inert={!assistantOpen}
+          >
+            <CanvasAssistantPanel
+              onBusyChange={setAssistantBusy}
+              key={project.id}
+              project={project}
+              models={models}
+              selectedIds={project.nodes
+                .filter((n) => n.selected || n.id === selectedId)
+                .map((n) => n.id)}
+              running={runBusy}
+              getProject={() => projectRef.current}
+              onClose={() => setAssistantOpen(false)}
+              onProjectChange={(patch) => {
+                projectRef.current = { ...projectRef.current, ...patch };
+                onChange(patch);
+              }}
+              onRun={(id) => void runNode(id)}
+              onHistoryChange={(canvasChat) => {
+                const p = projectRef.current;
+                projectRef.current = {
+                  ...p,
+                  canvasChat,
+                  folderMemories: undefined,
+                };
+                onChange({ canvasChat, folderMemories: undefined });
+              }}
+              onMessage={(message) => {
+                const p = projectRef.current;
+                if (p.id !== project.id) return;
+                const canvasChat = [
+                  ...canvasChatMessages(p.canvasChat),
+                  message,
+                ];
+                projectRef.current = { ...p, canvasChat };
+                onChange({ canvasChat });
+              }}
+              onApply={(reply, snapshot, imageModel) => {
+                if (activeRun.current)
+                  throw new Error("画布正在运行，请完成后再修改节点。");
+                const p = projectRef.current;
+                const plan = planCanvasAssistantChanges(
+                  p,
+                  snapshot,
+                  reply,
+                  uid,
+                  imageModel,
+                );
+                if (!plan.changedIds.length && !plan.createdIds.length)
+                  return plan;
+                history();
+                const existing = plan.nodes.filter(
+                  (n) => !plan.createdIds.includes(n.id),
+                );
+                const anchor = snapshot.nodes.find((n) =>
+                  snapshot.selectedIds.includes(n.id),
+                );
+                const created = placeOutputNodes(
+                  plan.nodes
+                    .filter((n) => plan.createdIds.includes(n.id))
+                    .map((n) => ({
+                      ...n,
+                      position: {
+                        x: (anchor?.position.x || 0) + 460,
+                        y: anchor?.position.y || 0,
+                      },
+                    })),
+                  existing,
+                );
+                const nodes = invalidateResults(
+                  [...existing, ...created],
+                  plan.edges,
+                  plan.changedIds,
+                  false,
+                );
+                projectRef.current = { ...p, nodes, edges: plan.edges };
+                onChange({ nodes, edges: plan.edges });
+                setRunStates({});
+                if (created[0]) {
+                  setSelectedId(created[0].id);
+                  void flow.fitView({
+                    nodes: [{ id: created[0].id }],
+                    maxZoom: 1,
+                    duration: 250,
+                  });
+                }
                 return plan;
-              history();
-              const existing = plan.nodes.filter(
-                (n) => !plan.createdIds.includes(n.id),
-              );
-              const anchor = snapshot.nodes.find((n) =>
-                snapshot.selectedIds.includes(n.id),
-              );
-              const created = placeOutputNodes(
-                plan.nodes
-                  .filter((n) => plan.createdIds.includes(n.id))
-                  .map((n) => ({
-                    ...n,
-                    position: {
-                      x: (anchor?.position.x || 0) + 460,
-                      y: anchor?.position.y || 0,
-                    },
-                  })),
-                existing,
-              );
-              const nodes = invalidateResults(
-                [...existing, ...created],
-                plan.edges,
-                plan.changedIds,
-                false,
-              );
-              projectRef.current = { ...p, nodes, edges: plan.edges };
-              onChange({ nodes, edges: plan.edges });
-              setRunStates({});
-              if (created[0]) {
-                setSelectedId(created[0].id);
-                void flow.fitView({
-                  nodes: [{ id: created[0].id }],
-                  maxZoom: 1,
-                  duration: 250,
-                });
-              }
-              return plan;
-            }}
-          />
+              }}
+            />
+          </div>
         )}
-        {inspectorOpen && (
+        {nodeSidebarOpen &&
+          (selectionCount > 1 ||
+            (sidebarNode && hasNodeSidebar(sidebarNode.data))) && (
+            <CanvasNodeSidebar
+              key={selectionCount > 1 ? "multi" : sidebarNode?.id}
+              node={sidebarNode}
+              count={selectionCount}
+              project={project}
+              models={models}
+              images={sidebarInputs?.imageNodes || []}
+              sources={sidebarInputs?.directSources || []}
+              groupImages={
+                sidebarNode?.data.kind === "group"
+                  ? expandImageSources(project.nodes, [sidebarNode])
+                  : []
+              }
+              busy={runBusy}
+              saving={savingImages.includes(sidebarNode?.id || "")}
+              onClose={() => setNodeSidebarOpen(false)}
+              onPatch={(data, record = true) => {
+                if (!runBusy && sidebarNode) {
+                  if (record) history();
+                  patchById(sidebarNode.id, data);
+                }
+              }}
+              onHistory={history}
+              onSavePrompt={saveSidebarPrompt}
+              onCreate={createSidebarTask}
+              onRun={() => {
+                if (sidebarNode) void runNode(sidebarNode.id);
+              }}
+              onFocus={focusSidebarNode}
+              onEdit={() => {
+                if (sidebarNode) editNode(sidebarNode.id);
+              }}
+              onSave={() => {
+                if (sidebarNode) void saveNodeImage(sidebarNode.id);
+              }}
+              onCollect={
+                onCollect && sidebarNode
+                  ? () => onCollect(sidebarNode.id)
+                  : undefined
+              }
+              onDuplicate={duplicate}
+              onDelete={removeSelected}
+              onToggleGroup={() => {
+                if (sidebarNode) toggleGroup(sidebarNode.id);
+              }}
+              onUngroup={ungroupSelected}
+              onGroup={groupSelected}
+              onReferences={() => {
+                if (sidebarNode) openReferences(sidebarNode.id);
+              }}
+              onRemoveReference={(id) => {
+                if (sidebarNode)
+                  nodeActions.removeReference?.(sidebarNode.id, id);
+              }}
+              onSettings={onSettings}
+              onNotify={onNotify}
+            />
+          )}
+        {inspectorOpen && !nodeSidebarOpen && (
           <aside className="canvas-inspector">
             <div className="canvas-inspector-heading">
               <span>
@@ -4136,12 +4459,14 @@ function CanvasWorkspace({
             <input
               autoFocus
               aria-label="搜索节点功能"
-              placeholder="搜索节点或工作流…"
+              placeholder={
+                CANVAS_PRESETS.length ? "搜索节点或工作流…" : "搜索节点…"
+              }
               value={paletteQuery}
               onChange={(event) => setPaletteQuery(event.target.value)}
             />
           </label>
-          {!menu?.sourceId && !menu?.targetId && (
+          {CANVAS_PRESETS.length > 0 && !menu?.sourceId && !menu?.targetId && (
             <div
               className="canvas-palette-tabs"
               role="tablist"
@@ -4163,7 +4488,10 @@ function CanvasWorkspace({
               </button>
             </div>
           )}
-          {paletteTab === "workflows" && !menu?.sourceId && !menu?.targetId ? (
+          {CANVAS_PRESETS.length > 0 &&
+          paletteTab === "workflows" &&
+          !menu?.sourceId &&
+          !menu?.targetId ? (
             <div className="canvas-preset-list">
               {CANVAS_PRESETS.filter((preset) =>
                 `${preset.name} ${preset.description}`.includes(paletteQuery),

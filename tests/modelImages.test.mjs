@@ -26,7 +26,7 @@ it("ignores Gemini thought images and keeps only final images", () => {
   expect(normalizeModelResult(data, "image", "gemini").images).toEqual([image]);
   data.candidates[0].content.parts.pop();
   expect(() => normalizeModelResult(data, "image", "gemini")).toThrow(
-    "没有有效图片",
+    "没有可用图片",
   );
 });
 it.each(["1K", "2K", "4K"])(

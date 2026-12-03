@@ -1,4 +1,10 @@
-import { createContext } from "react";
+import {
+  createContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type ContextType,
+} from "react";
 import type { CanvasNodeData, ModelConfig } from "../types";
 export const NodeContext = createContext<{
   edit: (id: string) => void;
@@ -26,3 +32,56 @@ export const NodeContext = createContext<{
   angle: () => {},
   branch: () => {},
 });
+
+type NodeActions = ContextType<typeof NodeContext>;
+const actionNames = [
+  "edit",
+  "run",
+  "toggleGroup",
+  "angle",
+  "branch",
+  "saveImage",
+  "regenerate",
+  "configure",
+  "patch",
+  "importForNode",
+  "chooseReferences",
+  "removeReference",
+  "translate",
+  "detail",
+] as const;
+
+/** Stable dispatchers call the latest committed handler without broadcasting
+ * every drag or composer keystroke to every card through React context. */
+export function useNodeActions(actions: NodeActions): NodeActions {
+  const latest = useRef(actions);
+  useLayoutEffect(() => {
+    latest.current = actions;
+  });
+  const dispatchers = useMemo(
+    () =>
+      Object.fromEntries(
+        actionNames.map((name) => [
+          name,
+          (...args: unknown[]) => {
+            const handler = latest.current[name] as
+              ((...values: unknown[]) => unknown) | undefined;
+            return handler?.(...args);
+          },
+        ]),
+      ),
+    [],
+  );
+  const { models, busy, runStates, savingImages } = actions;
+  return useMemo(
+    () =>
+      ({
+        ...dispatchers,
+        models,
+        busy,
+        runStates,
+        savingImages,
+      }) as NodeActions,
+    [dispatchers, models, busy, runStates, savingImages],
+  );
+}

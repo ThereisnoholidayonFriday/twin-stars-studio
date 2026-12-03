@@ -1,3 +1,4 @@
+import { projectFolders } from "./projectResources";
 import type { Project } from "./types";
 
 /** Migrate the specific 0.1.20 intake bug, without replaying ambiguous image requests. */
@@ -8,7 +9,7 @@ export function recoverMaxWorkflow(project: Project): Project {
   const legacyReadingLimit =
     flow.status === "failed" &&
     flow.phase === "intake" &&
-    !!project.linkedFolder &&
+    !!projectFolders(project).length &&
     !flow.evidence &&
     flow.error === "已保存进度，发送“继续”接着处理。";
   if (flow.status !== "running" && !legacyReadingLimit) return project;

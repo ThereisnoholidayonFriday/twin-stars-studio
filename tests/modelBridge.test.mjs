@@ -24,6 +24,24 @@ const json = (value, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 describe("model transport contracts", () => {
+  it("uses a larger default answer budget and preserves partial text without marking it complete", async () => {
+    const request = buildModelRequest(
+      input({ action: "chat", messages: [{ role: "user", content: "hello" }] }),
+    );
+    expect(JSON.parse(request.options.body).max_tokens).toBe(8192);
+    const result = await forwardModel(input(), async () =>
+      json({
+        choices: [
+          { message: { content: "Partial answer" }, finish_reason: "length" },
+        ],
+      }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.outputTruncated).toBe(true);
+    expect(result.partialText).toBe("Partial answer");
+    expect(result.text).toBeUndefined();
+    expect(result.error).toContain("长度上限");
+  });
   it.each([
     "https://example.com",
     "https://example.com/",
@@ -185,7 +203,7 @@ describe("model transport contracts", () => {
       ).ok,
     ).toBe(false);
   });
-  it("times out and cancels without retrying billed requests", async () => {
+  it("waits beyond legacy deadlines and only cancels when explicitly stopped", async () => {
     vi.useFakeTimers();
     try {
       const fetcher = vi.fn(
@@ -196,6 +214,7 @@ describe("model transport contracts", () => {
             ),
           ),
       );
+      const controller = new AbortController();
       const pending = forwardModel(
         input({
           config: {
@@ -205,11 +224,14 @@ describe("model transport contracts", () => {
           },
         }),
         fetcher,
+        controller.signal,
       );
-      await vi.advanceTimersByTimeAsync(3100);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(fetcher.mock.calls[0][1].signal.aborted).toBe(false);
+      controller.abort();
       const r = await pending;
       expect(r.ok).toBe(false);
-      expect(r.error).toContain("超时");
+      expect(r.error).toContain("已停止");
       expect(fetcher).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
@@ -328,7 +350,7 @@ it.each([
   "detects truncated %s replies without exposing reasoning or partial instructions",
   async (protocol, body) => {
     expect(() => normalizeModelResult(body, "chat", protocol)).toThrow(
-      "额度已耗尽",
+      "长度上限",
     );
   },
 );

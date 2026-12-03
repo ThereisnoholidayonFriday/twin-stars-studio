@@ -1,0 +1,17 @@
+{
+  "schema_version": "6.0",
+  "project_id": "PROJECT_ID",
+  "current_revision_id": "PR-0001",
+  "revisions": [
+    {
+      "revision_id": "PR-0001",
+      "reason": "initial compilation",
+      "affected_asset_ids": [
+        "D1-ASSET_ID"
+      ],
+      "protected_elements": [],
+      "changed_controls": [],
+      "approval_ref": null
+    }
+  ]
+}

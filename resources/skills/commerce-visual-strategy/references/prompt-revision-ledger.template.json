@@ -1,0 +1,25 @@
+{
+  "schema_version": "5.1",
+  "project_id": "PROJECT_ID",
+  "current_revision_id": "PR-0001",
+  "revisions": [
+    {
+      "revision_id": "PR-0001",
+      "parent_revision_id": null,
+      "rollback_revision_id": null,
+      "requested_at": "ISO-8601",
+      "requested_by": "USER_OR_OPERATOR",
+      "scope": {"scope_mode": "direction_full_set", "selected_direction_id": "D1", "direction_ids": ["D1"], "asset_ids": ["ASSET_ID"], "editable_fields": ["scene", "tone", "lighting", "color", "material_mood", "camera", "composition", "typography_style"]},
+      "change_request": "",
+      "field_diffs": [{"field_path": "direction_layers.D1.tone_system", "before_value": {}, "after_value": {}, "before_sha256": "SHA256", "after_sha256": "SHA256"}],
+      "locked_control_hashes_before": {},
+      "locked_control_hashes_after": {},
+      "locked_fields_preserved": ["product_truth", "claims", "approved_copy", "brand_assets", "cast_presence", "physical_logic", "dimensions_and_platform", "supported_views"],
+      "affected_asset_ids": ["ASSET_ID"],
+      "invalidated_outputs": ["compiled_prompts", "generated_candidates", "qa_results"],
+      "recompiled_prompt_package_version": "VERSION",
+      "approval_status": "pending",
+      "created_at": "ISO-8601"
+    }
+  ]
+}

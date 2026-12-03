@@ -120,6 +120,9 @@ export function pasteFragment(
       dragging: false,
       data: {
         ...structuredClone(node.data),
+        sidebarSourceId: node.data.sidebarSourceId
+          ? ids.get(node.data.sidebarSourceId)
+          : undefined,
         primaryReferenceId:
           ids.get(String(node.data.primaryReferenceId)) || undefined,
         ...(Array.isArray(node.data.inputImageIds)

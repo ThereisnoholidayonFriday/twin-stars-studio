@@ -1,4 +1,5 @@
 node_modules/
+resources/semantic-model/
 .pnpm-store/
 dist/
 *.tsbuildinfo
@@ -11,6 +12,20 @@ docs/screenshots/
 .env
 .env.*
 !.env.example
+*.pem
+*.p12
+*.pfx
+
+# Archive hygiene
+resources/runtime/
+resources/ocr/
+resources/semantic-model/
+resources/**/__pycache__/
+resources/**/*.pyc
+output/
+**/*profile*/
+.env
+.env.*
 *.pem
 *.p12
 *.pfx

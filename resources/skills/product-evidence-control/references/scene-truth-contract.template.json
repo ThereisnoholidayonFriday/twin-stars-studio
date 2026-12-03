@@ -1,0 +1,26 @@
+{
+  "schema_version": "4.0",
+  "project_id": "PROJECT_ID",
+  "assets": [
+    {
+      "scene_truth_id": "SCENE-001",
+      "asset_id": "ASSET_ID",
+      "requirement_ids": ["REQ-001"],
+      "sku_or_variant": "",
+      "product_count": 1,
+      "pack_relationship": "single_item",
+      "product_state": "",
+      "support_surface_or_furniture_type": "",
+      "empty_position_count": 0,
+      "people_count": 0,
+      "people_relationship": "none",
+      "occasion": "ordinary",
+      "interaction": "none",
+      "contact_and_support": "",
+      "must_visible_components": [],
+      "forbidden_scene_changes": [],
+      "confidence": "high",
+      "status": "approved"
+    }
+  ]
+}

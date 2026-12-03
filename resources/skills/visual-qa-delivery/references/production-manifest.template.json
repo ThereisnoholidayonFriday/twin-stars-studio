@@ -1,0 +1,53 @@
+{
+  "project_id": "PROJECT_ID",
+  "agent_name": "Twin Stars",
+  "schema_version": "5.1",
+  "status": "pending",
+  "set_review_artifacts": {
+    "color_contact_sheets": {},
+    "grayscale_contact_sheets": {},
+    "cross_direction_triptychs": []
+  },
+  "inputs": [],
+  "assets": [
+    {
+      "asset_id": "ASSET_ID",
+      "asset_set_id": "SET-D1-S1",
+      "comparison_group_id": "CMP-SP-001",
+      "output_path": "",
+      "format": "PNG",
+      "expected_dimensions": "1080x1350",
+      "planned_dimensions": "1080x1350",
+      "actual_dimensions": null,
+      "sha256": null,
+      "attempt_count": 0,
+      "generation_mode": "integrated_full_canvas",
+      "provider": "codex_builtin",
+      "requested_model": "codex_builtin_imagegen",
+      "actual_model": "not_exposed",
+      "model_version": "not_exposed",
+      "prompt_source_revision_id": "PR-0001",
+      "compiled_prompt_sha256": "SHA256",
+      "portable_product_reference_id": "PRODUCT-REFERENCE-ID",
+      "planned_visual_argument": {},
+      "observed_visual_argument": {},
+      "planned_shot_signature": {},
+      "observed_shot_signature": {},
+      "native_dimensions": null,
+      "final_dimensions": "1080x1350",
+      "upscale_factor": null,
+      "resample_count": 0,
+      "postprocess_history": [],
+      "quality_metrics": {"global_edge_variance": null, "product_roi": "pending", "copy_roi": "not_applicable", "logo_roi": "not_applicable", "face_roi": "not_applicable", "compression_artifacts": "pending"},
+      "requirements_ids": [],
+      "scene_truth_id": "",
+      "full_image_attempts": [{"attempt": 1, "prompt_source_revision_id": "PR-0001", "compiled_prompt_sha256": "SHA256", "output_sha256": "SHA256", "change_scope": "initial_full_generation"}],
+      "stale_due_to_revision": false,
+      "deterministic_status": "pending",
+      "visual_status": "pending",
+      "set_diversity_status": "pending",
+      "qa_status": "pending",
+      "delivery_status": "pending"
+    }
+  ]
+}

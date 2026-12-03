@@ -1,0 +1,21 @@
+{
+  "schema_version": "5.0",
+  "project_id": "PROJECT_ID",
+  "status": "pending",
+  "assets": [
+    {
+      "cast_presence_id": "CAST-PRESENCE-001",
+      "asset_id": "ASSET_ID",
+      "mode": "none",
+      "minimum_people": 0,
+      "maximum_people": 0,
+      "face_visibility": "forbidden",
+      "basis": "explicit_requirement_text",
+      "source_locator": {"file": "", "sheet_or_page": "", "cell_or_range": ""},
+      "reference_role_used": "requirements_reference",
+      "confidence": "high",
+      "status": "approved"
+    }
+  ],
+  "blockers": []
+}

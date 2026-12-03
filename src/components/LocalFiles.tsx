@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Check,
+  Trash2,
+  Undo2,
   Download,
   FileText,
   FolderOpen,
@@ -51,6 +53,11 @@ export default function LocalFiles({
   compact = false,
 }: LocalFilesProps) {
   const [busy, setBusy] = useState(false);
+  const [removed, setRemoved] = useState<{
+    doc: DocumentAsset;
+    index: number;
+    scope: string;
+  } | null>(null);
   const [directoryName, setDirectoryName] = useState("");
   const [feedback, setFeedback] = useState("");
   const [preview, setPreview] = useState<DocumentAsset | null>(null);
@@ -227,6 +234,32 @@ export default function LocalFiles({
           {feedback}
         </p>
       )}
+      {removed && removed.scope === scopeKey && (
+        <div className="management-actions">
+          <span className="lifecycle-note">已移除 {removed.doc.name}</span>
+          <button
+            className="button secondary"
+            onClick={() => {
+              const current = latest.current;
+              if (current.scopeKey !== removed.scope) return;
+              if (!current.documents.some((doc) => doc.id === removed.doc.id)) {
+                const restored = [...current.documents];
+                restored.splice(
+                  Math.min(removed.index, restored.length),
+                  0,
+                  removed.doc,
+                );
+                current.onDocumentsChange(restored);
+              }
+              setRemoved(null);
+              announce("资料已恢复。");
+            }}
+          >
+            <Undo2 size={13} />
+            撤销移除
+          </button>
+        </div>
+      )}
       {!!documents.length && (
         <div className="lf-files">
           {documents.map((doc) => (
@@ -261,15 +294,27 @@ export default function LocalFiles({
               </button>
               <button
                 disabled={busy}
-                title="从当前资料列表移除，保留本机文件副本"
+                title="删除资料记录（保留电脑上的源文件）"
                 aria-label={`移除 ${doc.name}`}
-                onClick={() =>
-                  onDocumentsChange(
-                    documents.filter((item) => item.id !== doc.id),
-                  )
-                }
+                onClick={() => {
+                  const current = latest.current;
+                  setRemoved({
+                    doc,
+                    index: current.documents.findIndex(
+                      (item) => item.id === doc.id,
+                    ),
+                    scope: scopeKey,
+                  });
+                  current.onDocumentsChange(
+                    current.documents.filter((item) => item.id !== doc.id),
+                  );
+                  if (preview?.id === doc.id) setPreview(null);
+                  announce(
+                    "资料记录已移除，可在当前页面撤销。电脑上的源文件保留。",
+                  );
+                }}
               >
-                <X size={14} />
+                <Trash2 size={14} />
               </button>
             </div>
           ))}

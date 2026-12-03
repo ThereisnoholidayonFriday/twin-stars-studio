@@ -1,0 +1,6 @@
+interface:
+  display_name: "Product Evidence Control"
+  short_description: "读取产品真值与需求，诊断缺口并创建可确认的文案、场景和执行提案"
+  default_prompt: "Use $product-evidence-control to read my product and requirement files, diagnose gaps, and propose a complete brief and copy while preserving verified product truth."
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,13 @@
+{
+  "schema_version": "4.0",
+  "project_id": "PROJECT_ID",
+  "people_required": false,
+  "project_demographic_rules": {"source": "requirements_or_user_instruction", "allowed": [], "prohibited": []},
+  "directions": {
+    "D1": {"cast_ids": [], "direction_cast_signature": ""},
+    "D2": {"cast_ids": [], "direction_cast_signature": ""},
+    "D3": {"cast_ids": [], "direction_cast_signature": ""}
+  },
+  "casts": [{"cast_id": "CAST-D1-01", "direction_id": "D1", "approved_reference_ids": [], "age_range": "", "gender_expression": "", "appearance": "", "hair": "", "wardrobe": "", "body_type": "", "role_relationship": "", "interaction": "", "continuity_rules": [], "prohibited_traits": [], "approval_status": "pending"}],
+  "cross_direction_similarity_check": {"status": "pending", "evidence": []}
+}

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   OPERATIONS,
+  AVAILABLE_OPERATIONS,
+  isAvailableOperation,
   createDemoOperationResult,
   createOperationParams,
   getOperation,
@@ -209,5 +211,39 @@ describe("explicit pixel, Auto and resolution sizing", () => {
       resolveOperationSize({ sizeMode: "custom", width: 0, height: 100 })
         .conflict,
     ).toBe(true);
+  });
+});
+
+describe("available node catalogue", () => {
+  it("retires nine creation entries without losing saved node identities and parameters", () => {
+    const retired = [
+      "image-collect",
+      "image-select",
+      "color-adjust",
+      "upscale",
+      "crop",
+      "rotate",
+      "split",
+      "layer-separate",
+      "grid",
+    ] as const;
+    expect(AVAILABLE_OPERATIONS).toHaveLength(17);
+    for (const id of retired) {
+      expect(isAvailableOperation(id)).toBe(false);
+      expect(getOperation(id).id).toBe(id);
+      expect(inferOperation({ operation: id, label: "自定义旧节点" })).toBe(id);
+      expect(normalizeOperationParams(id, createOperationParams(id))).toEqual(
+        createOperationParams(id),
+      );
+    }
+    for (const id of [
+      "generate",
+      "resize",
+      "text-join",
+      "detail",
+      "layout",
+      "cutout",
+    ])
+      expect(isAvailableOperation(id)).toBe(true);
   });
 });

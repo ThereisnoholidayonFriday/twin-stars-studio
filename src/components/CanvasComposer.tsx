@@ -15,11 +15,14 @@ import {
   FileText,
   Loader2,
   Search,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
+import { useCanvasComposerPosition } from "./useCanvasComposerPosition";
 import type { Asset, ModelConfig } from "../types";
 import {
   CATEGORY_LABELS,
-  OPERATIONS,
+  AVAILABLE_OPERATIONS,
   getOperation,
   supportsOperationModel,
   type OperationId,
@@ -42,6 +45,8 @@ export type CanvasComposerValue = OutputValue & {
   primaryReferenceId?: string;
 };
 export type CanvasComposerProps = {
+  anchorId?: string;
+  visible?: boolean;
   operation: OperationId;
   value: CanvasComposerValue;
   refs: Asset[];
@@ -87,6 +92,8 @@ export default function CanvasComposer({
   onRemoveReference,
   onChooseReferences,
   onTranslate,
+  anchorId,
+  visible = true,
 }: CanvasComposerProps) {
   const definition = getOperation(operation),
     ui = nodeControls(operation, value.params);
@@ -98,6 +105,19 @@ export default function CanvasComposer({
     [menu, setMenu] = useState(false),
     [category, setCategory] = useState<OperationCategory>(definition.category);
   const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const promptInput = useRef<HTMLTextAreaElement>(null);
+  const position = useCanvasComposerPosition(root, anchorId, expanded, visible);
+  useEffect(() => {
+    setExpanded(false);
+  }, [anchorId, visible]);
+  const toggleExpanded = () => {
+    setExpanded((value) => !value);
+    setCollapsed(false);
+    requestAnimationFrame(() =>
+      promptInput.current?.focus({ preventScroll: true }),
+    );
+  };
   const primary =
     refs.find((asset) => asset.id === value.primaryReferenceId) || refs[0];
   const imageRoles = definition.inputs.filter(
@@ -129,7 +149,10 @@ export default function CanvasComposer({
   return (
     <div
       ref={root}
-      className={`cc-composer cc-v2 nodrag nopan nowheel ${collapsed ? "is-collapsed" : ""}`}
+      className={`cc-composer cc-v2 cc-node-follow nodrag nopan nowheel ${collapsed ? "is-collapsed" : ""} ${expanded ? "is-expanded" : ""}`}
+      style={position}
+      hidden={!visible}
+      data-anchor-id={anchorId}
       aria-label="画布创作框"
       role="region"
       onPointerDown={(event) => event.stopPropagation()}
@@ -139,6 +162,7 @@ export default function CanvasComposer({
         if (event.key === "Escape") {
           setMenu(false);
           setParamsOpen(false);
+          setExpanded(false);
         }
       }}
     >
@@ -207,7 +231,7 @@ export default function CanvasComposer({
             ))}
           </div>
           <div className="cc-v2-operation-list">
-            {OPERATIONS.filter((op) =>
+            {AVAILABLE_OPERATIONS.filter((op) =>
               query
                 ? `${op.label} ${op.id} ${op.description}`
                     .toLowerCase()
@@ -260,6 +284,15 @@ export default function CanvasComposer({
         <div className="cc-v2-header-spacer" />
         <button
           className="cc-icon-button"
+          aria-label={expanded ? "收起大编辑器" : "展开大编辑器"}
+          title={expanded ? "收起大编辑器" : "展开大编辑器"}
+          aria-expanded={expanded}
+          onClick={toggleExpanded}
+        >
+          {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+        </button>
+        <button
+          className="cc-icon-button"
           aria-label="功能参数"
           aria-expanded={paramsOpen}
           title="功能参数"
@@ -273,7 +306,10 @@ export default function CanvasComposer({
         <button
           className="cc-icon-button"
           aria-label={collapsed ? "展开创作框" : "折叠创作框"}
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={() => {
+            setCollapsed(!collapsed);
+            setExpanded(false);
+          }}
         >
           {collapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
@@ -410,6 +446,7 @@ export default function CanvasComposer({
           {ui.prompt && (
             <textarea
               className="cc-prompt"
+              ref={promptInput}
               aria-label="创作描述"
               value={value.prompt}
               rows={2}

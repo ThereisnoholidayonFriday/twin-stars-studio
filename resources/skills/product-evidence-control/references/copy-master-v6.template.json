@@ -1,0 +1,21 @@
+{
+  "schema_version": "6.0",
+  "project_id": "PROJECT_ID",
+  "entries": [
+    {
+      "copy_id": "COPY_ID",
+      "text": "",
+      "language": "",
+      "status": "proposed",
+      "origin": "agent_proposal",
+      "requirement_id": "REQ_ID",
+      "occurrences": 1,
+      "source": {
+        "path": "",
+        "locator": "",
+        "quote": ""
+      },
+      "claim_evidence_ids": []
+    }
+  ]
+}

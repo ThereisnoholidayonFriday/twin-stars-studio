@@ -1,6 +1,9 @@
+import { useConfirm } from "./LifecycleControls";
+import { activeAssets, projectIsBusy } from "../lifecycle";
 import { useRef, useState } from "react";
 import {
   ArrowRight,
+  Trash2,
   Check,
   Grid2X2,
   Pencil,
@@ -32,6 +35,7 @@ export default function DesignSetsPanel({
   section,
   onNext,
 }: Props) {
+  const confirm = useConfirm();
   const [picker, setPicker] = useState<string | null>(null);
   const [compare, setCompare] = useState<Asset | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -91,6 +95,30 @@ export default function DesignSetsPanel({
     } finally {
       setUploading(false);
     }
+  }
+  async function removeSet(set: DesignSet) {
+    if (
+      !(await confirm({
+        title: "删除套图？",
+        description:
+          "“" +
+          set.name +
+          "”及其任务记录将删除，已生成的图片仍保留在素材库。此操作无法撤销。",
+        confirmLabel: "删除套图",
+      }))
+    )
+      return;
+    const p = latest.current;
+    if (uploading || projectIsBusy(p)) {
+      onNotify("请先停止或暂停任务，再删除套图。");
+      return;
+    }
+    onChange({
+      designSets: projectSets(p).filter((s) => s.id !== set.id),
+      tasks: p.tasks.filter((t) => t.designSetId !== set.id),
+    });
+    setPicker(null);
+    onNotify("套图已删除，图片保留在素材库。");
   }
   function start(id: string) {
     try {
@@ -240,6 +268,15 @@ export default function DesignSetsPanel({
                               updateSet(set.id, { name: e.target.value })
                             }
                           />
+                          <button
+                            className="icon-button"
+                            disabled={uploading || running}
+                            title="删除套图"
+                            aria-label={`删除套图 ${set.name}`}
+                            onClick={() => void removeSet(set)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
                           <span className="ds-subtle">
                             {set.styleConfirmed ? "风格已确认" : "待确认风格"}
                           </span>
@@ -488,7 +525,7 @@ export default function DesignSetsPanel({
               </button>
             </header>
             <div className="ds-picker">
-              {project.assets.map((asset) => (
+              {activeAssets(project).map((asset) => (
                 <button
                   key={asset.id}
                   onClick={() => {
@@ -506,7 +543,7 @@ export default function DesignSetsPanel({
                 </button>
               ))}
             </div>
-            {!project.assets.length && <p>还没有图片，请上传样图。</p>}
+            {!activeAssets(project).length && <p>还没有图片，请上传样图。</p>}
           </section>
         </div>
       )}

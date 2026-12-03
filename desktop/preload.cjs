@@ -6,11 +6,17 @@ contextBridge.exposeInMainWorld(
       writeText: (text) =>
         ipcRenderer.invoke("studio:clipboard:write-text", text),
     }),
+    web: Object.freeze({
+      tool: (id, input) => ipcRenderer.invoke("studio:web:tool", { id, input }),
+      cancel: (id) => ipcRenderer.invoke("studio:web:cancel", id),
+    }),
     folder: Object.freeze({
-      choose: (initialPath) =>
-        ipcRenderer.invoke("studio:folder:choose", initialPath),
-      tool: (folderId, input) =>
-        ipcRenderer.invoke("studio:folder:tool", { folderId, input }),
+      choose: (initialPath, scope) =>
+        ipcRenderer.invoke("studio:folder:choose", { initialPath, scope }),
+      manage: (folderId, input) =>
+        ipcRenderer.invoke("studio:folder:manage", { folderId, input }),
+      tool: (folderId, input, scope) =>
+        ipcRenderer.invoke("studio:folder:tool", { folderId, input, scope }),
     }),
     materials: Object.freeze({
       choose: (initialPath) =>
@@ -72,6 +78,8 @@ if (process.argv.includes("--studio-smoke")) {
       let materialBridgeAvailable = false;
       let materialUiPassed = false;
       let folderReadBridgeAvailable = false;
+      let documentReadBridgeAvailable = false;
+      let semanticReadBridgeAvailable = false;
       let folderLinkUiPassed = false;
       let materialUiError = "";
       const initialWorkspace = root.textContent.includes("工作空间");
@@ -181,9 +189,80 @@ if (process.argv.includes("--studio-smoke")) {
           folderId: choice.folder.id,
           input: { tool: "read_file", path: "../outside.txt" },
         });
+        const search = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "search_content", query: "fixture material text" },
+        });
+        const pdf = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "read_file", path: "document.pdf", page: 1 },
+        });
+        const scan = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "read_file", path: "document.pdf", page: 2 },
+        });
+        const rendered = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "open_image", path: "document.pdf", page: 2 },
+        });
+        documentReadBridgeAvailable =
+          pdf.ok &&
+          pdf.text.includes("specification") &&
+          scan.ok &&
+          scan.ocr &&
+          scan.text.includes("42") &&
+          rendered.ok &&
+          rendered.image.startsWith("data:image/png;");
+        if (!documentReadBridgeAvailable)
+          materialUiError = JSON.stringify({
+            pdf: pdf.error,
+            scan: scan.error,
+            rendered: rendered.error,
+          });
+        await ipcRenderer.invoke("studio:folder:manage", {
+          folderId: choice.folder.id,
+          input: { action: "semantic_start" },
+        });
+        let semanticStatus;
+        for (let i = 0; i < 100; i++) {
+          semanticStatus = await ipcRenderer.invoke("studio:folder:manage", {
+            folderId: choice.folder.id,
+            input: { action: "status" },
+          });
+          if (["ready", "error"].includes(semanticStatus.semantic?.state))
+            break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const semantic = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "search_semantic", query: "packaging measurements" },
+        });
+        semanticReadBridgeAvailable =
+          semantic.ok &&
+          semantic.mode === "hybrid" &&
+          semantic.matches.some((item) => item.path === "document.pdf");
+        if (!semanticReadBridgeAvailable)
+          materialUiError += JSON.stringify({
+            semanticError:
+              semanticStatus?.semantic?.error ||
+              semantic.error ||
+              semantic.mode,
+          });
+        const revoked = await ipcRenderer.invoke("studio:folder:manage", {
+          folderId: choice.folder.id,
+          input: { action: "revoke" },
+        });
+        const denied = await ipcRenderer.invoke("studio:folder:tool", {
+          folderId: choice.folder.id,
+          input: { tool: "list_files" },
+        });
         folderReadBridgeAvailable =
           choice.ok &&
-          listing.entries.length === 2 &&
+          search.ok &&
+          search.matches.some((item) => item.path === "reading.txt") &&
+          revoked.ok &&
+          !denied.ok &&
+          listing.entries.length === 3 &&
           read.text === "fixture material text" &&
           outside.ok === false;
       } catch {}
@@ -203,6 +282,7 @@ if (process.argv.includes("--studio-smoke")) {
         workbench?.click();
         (await waitFor('button[title="新建项目"]')).click();
         (await waitFor('.new-project-modal button[type="submit"]')).click();
+        (await waitFor(".wb-attachment-menu > summary")).click();
         const folderButton = await waitFor(
           'button[aria-label="关联本地文件夹"]',
         );
@@ -211,13 +291,18 @@ if (process.argv.includes("--studio-smoke")) {
           document.querySelector('button[aria-label="关联本地文件夹"]') ||
           folderButton
         ).click();
-        await waitFor('[aria-label="关联文件夹"]');
+        (await waitFor(".project-resources-button")).click();
+        await waitFor(".resource-folder");
         folderLinkUiPassed =
           !document.querySelector(".material-dialog") &&
           !document.querySelector(".wb-reference-strip img") &&
-          !document.querySelector('[aria-label="关联文件夹"]').open;
-        [...document.querySelectorAll("button")]
-          .find((button) => button.textContent === "保存资料副本")
+          document
+            .querySelector(".resource-folder")
+            .textContent.includes("material-fixture");
+        document.querySelector('[aria-label="关闭项目资料"]').click();
+        document.querySelector(".wb-attachment-menu > summary").click();
+        [...document.querySelectorAll(".wb-attachment-options button")]
+          .find((button) => button.textContent.trim() === "导入资料")
           .click();
         await waitFor(".material-dialog");
         [...document.querySelectorAll(".material-dialog button")]
@@ -245,6 +330,8 @@ if (process.argv.includes("--studio-smoke")) {
         materialBridgeAvailable,
         materialUiPassed,
         folderReadBridgeAvailable,
+        documentReadBridgeAvailable,
+        semanticReadBridgeAvailable,
         folderLinkUiPassed,
         materialUiError,
         credentialsRecoveredAfterRestart,

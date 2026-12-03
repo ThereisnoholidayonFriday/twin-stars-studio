@@ -1,3 +1,4 @@
+import { validProjectMemory } from "./projectMemory";
 import type { Asset, DocumentAsset, Project, StudioState } from "./types";
 export const uid = (prefix = "id") => `${prefix}-${crypto.randomUUID()}`;
 export const now = () => new Date().toISOString();
@@ -151,6 +152,9 @@ export function createProjectExport(project: Project) {
     version: 1,
     project: {
       ...project,
+      linkedFolder: undefined,
+      linkedFolders: undefined,
+      folderMemories: undefined,
       documents,
       ...(brandDocuments ? { brandDocuments } : {}),
       ...(researchDocuments ? { researchDocuments } : {}),
@@ -213,6 +217,25 @@ export function validateImportedProject(data: unknown): Project {
     )
       throw new Error("项目中包含不支持的图片地址");
   };
+  const validSources = (value: unknown) =>
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.length <= 100 &&
+      value.every(
+        (s) =>
+          record(s) &&
+          str(s.folderId, 200) &&
+          str(s.folderName, 500) &&
+          relativePath(s.path) &&
+          str(s.version, 200) &&
+          str(s.readAt, 100) &&
+          (s.offset === undefined || finite(s.offset, 0, 10000000)) &&
+          (s.imageIndex === undefined || finite(s.imageIndex, 0, 10000)) &&
+          (s.page === undefined ||
+            (Number.isInteger(s.page) && finite(s.page, 1, 100000))) &&
+          (s.location === undefined || str(s.location, 1000)) &&
+          (s.ocr === undefined || typeof s.ocr === "boolean"),
+      ));
   const uniqueIds = (items: unknown[]) => {
     const ids = new Set<string>();
     for (const item of items) {
@@ -343,6 +366,16 @@ export function validateImportedProject(data: unknown): Project {
     if (!Array.isArray(list) || list.length > 10000) fail();
     uniqueIds(list);
   }
+  for (const item of [p, ...p.assets, ...p.messages]) {
+    for (const key of ["archivedAt", "deletedAt"] as const) {
+      const value = (item as unknown as Record<string, unknown>)[key];
+      if (
+        value !== undefined &&
+        (!str(value, 100) || !Number.isFinite(Date.parse(value as string)))
+      )
+        fail();
+    }
+  }
   for (const asset of p.assets) {
     if (
       !str(asset.name) ||
@@ -392,14 +425,16 @@ export function validateImportedProject(data: unknown): Project {
     }
   }
   const nodeIds = new Set(p.nodes.map((n) => n.id));
+  if (p.memory !== undefined && !validProjectMemory(p.memory)) fail();
   if (p.canvasChat !== undefined) {
-    if (!Array.isArray(p.canvasChat) || p.canvasChat.length > 100) fail();
+    if (!Array.isArray(p.canvasChat) || p.canvasChat.length > 10000) fail();
     uniqueIds(p.canvasChat);
     for (const message of p.canvasChat) {
       if (
         !oneOf(message.role, ["user", "assistant"]) ||
         !str(message.content, 20000) ||
         !str(message.time, 100) ||
+        !validSources(message.sourceRecords) ||
         (message.nodeIds !== undefined &&
           (!Array.isArray(message.nodeIds) ||
             message.nodeIds.length > 16 ||
@@ -525,6 +560,7 @@ export function validateImportedProject(data: unknown): Project {
       !str(msg.role, 200) ||
       !str(msg.text) ||
       !str(msg.time, 200) ||
+      !validSources(msg.sourceRecords) ||
       (msg.modelId !== undefined && !str(msg.modelId, 200)) ||
       (msg.assetIds !== undefined &&
         (!Array.isArray(msg.assetIds) ||
@@ -586,7 +622,13 @@ export function validateImportedProject(data: unknown): Project {
     });
   return {
     ...p,
+    linkedFolder: undefined,
+    linkedFolders: undefined,
+    folderMemories: undefined,
     id: uid("project"),
+    archivedAt: undefined,
+    deletedAt: undefined,
+    autoRunPaused: true,
     // Imported project files cannot authorize automatic paid execution.
     maxWorkflow: undefined,
     documents,
@@ -601,6 +643,15 @@ export function recoverState(state: StudioState): StudioState {
     ...state,
     projects: state.projects.map((p) => ({
       ...p,
+      messages: p.messages.map((message) =>
+        message.delivery === "pending"
+          ? {
+              ...message,
+              delivery: "failed" as const,
+              errorDetail: "软件已重启，上次请求已中断。",
+            }
+          : message,
+      ),
       tasks: p.tasks.map((t) =>
         t.status === "running" || t.status === "queued"
           ? { ...t, status: "paused", error: "演示已暂停，可继续运行" }

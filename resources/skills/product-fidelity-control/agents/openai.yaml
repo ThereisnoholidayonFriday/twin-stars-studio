@@ -1,0 +1,6 @@
+interface:
+  display_name: "产品保真与材质控制"
+  short_description: "在换品、换环境和材质优化中保护产品结构，并接入现有图像验收"
+  default_prompt: "使用 $product-fidelity-control 检查我的产品与参考图角色，把结构、部件和材质保护写进当前完整 Prompt，并按现有流程验收实际图片。"
+policy:
+  allow_implicit_invocation: true

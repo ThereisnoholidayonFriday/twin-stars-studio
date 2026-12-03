@@ -1,0 +1,17 @@
+{
+  "schema_version": "6.0",
+  "asset_id": "ASSET_ID",
+  "visible_copy_ids": ["COPY_ID"],
+  "confidence_threshold": 0.9,
+  "regions": [
+    {
+      "copy_id": "COPY_ID",
+      "bbox": [0, 0, 0, 0],
+      "language": "",
+      "ocr_language": "",
+      "word_separator": " ",
+      "psm": 6
+    }
+  ],
+  "full_image": {"ocr_language": "", "psm": 11}
+}

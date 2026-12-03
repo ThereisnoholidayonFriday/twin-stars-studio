@@ -2,4 +2,7 @@ allowBuilds:
   esbuild: true
   electron: true
   electron-winstaller: false
+  tesseract.js: false
+  onnxruntime-node: false
+  protobufjs: false
 verifyDepsBeforeRun: false

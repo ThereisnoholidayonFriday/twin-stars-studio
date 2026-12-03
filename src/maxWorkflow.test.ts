@@ -157,11 +157,23 @@ describe("Max autonomous execution", () => {
       path: "D:/fixture",
       name: "large-project",
     };
-    const tool = vi.fn(async () => ({
-      ok: true,
-      text: "文件中的真实需求",
-      images: [],
-    }));
+    const tool = vi.fn(async (_id: string, input: Record<string, unknown>) =>
+      input.tool === "validate_sources"
+        ? {
+            ok: true,
+            sources: (input.sources as object[]).map((s) => ({
+              ...s,
+              valid: true,
+            })),
+          }
+        : {
+            ok: true,
+            path: input.path,
+            version: "v1",
+            text: "文件中的真实需求",
+            images: [],
+          },
+    );
     vi.stubGlobal("window", { studioDesktop: { folder: { tool } } });
     let calls = 0;
     vi.stubGlobal(
@@ -190,10 +202,11 @@ describe("Max autonomous execution", () => {
     expect(f.get().maxWorkflow?.readingRounds).toBe(3);
     expect(f.get().maxWorkflow?.readingMemory?.sources).toHaveLength(50);
     expect(f.get().maxWorkflow?.readingMemory?.completedTools).toHaveLength(50);
-    expect(tool).toHaveBeenCalledTimes(50);
-    expect(
-      new Set(tool.mock.calls.map((call) => JSON.stringify(call))).size,
-    ).toBe(50);
+    const reads = tool.mock.calls.filter(
+      (call) => call[1].tool === "read_file",
+    );
+    expect(reads).toHaveLength(50);
+    expect(new Set(reads.map((call) => JSON.stringify(call))).size).toBe(50);
     expect(calls).toBe(51);
     expect(f.generated()).toBe(4);
   });

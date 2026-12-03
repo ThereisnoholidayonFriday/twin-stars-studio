@@ -1,0 +1,23 @@
+{
+  "schema_version": "6.0",
+  "project_id": "PROJECT_ID",
+  "requirements": [
+    {
+      "requirement_id": "REQ_ID",
+      "origin": "user_document",
+      "source": {
+        "path": "inputs/requirements.docx",
+        "locator": "",
+        "quote": ""
+      },
+      "status": "proposed",
+      "text": "",
+      "diagnosis": {
+        "issue": "",
+        "suggestion": "",
+        "impact": "",
+        "alternative": ""
+      }
+    }
+  ]
+}

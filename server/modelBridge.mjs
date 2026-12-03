@@ -1,3 +1,21 @@
+import { modelServiceError } from "./modelServiceError.mjs";
+import { resolveModelProfile } from "./modelProfile.mjs";
+import {
+  isYishangImage,
+  yishangImageRequest,
+  runYishangImage,
+} from "./yishangImages.mjs";
+import { modelFetch } from "./modelFetch.mjs";
+import {
+  describeModelRequest,
+  describeModelResponse,
+} from "./modelDiagnostics.mjs";
+import {
+  isApilioBanana,
+  apilioBananaPayload,
+  runApilioImage,
+} from "./apilioImages.mjs";
+import { normalizeImageResult } from "./modelImageResult.mjs";
 import {
   MODEL_BODY_LIMIT,
   parseImages,
@@ -35,8 +53,9 @@ export function modelBaseUrl(value, protocol = "openai") {
     fail("远程接口请使用 HTTPS；本机服务可使用 HTTP");
   let base = url.href
     .replace(/\/+$/, "")
+    .replace(/\/models\/[^/]+:generateContent$/, "")
     .replace(
-      /\/(chat\/completions|responses|messages|images\/(?:generations|edits)|models)$/,
+      /\/(chat\/completions|responses|messages|images\/(?:generations|edits|task)|models)$/,
       "",
     );
   if (new URL(base).pathname === "/")
@@ -63,6 +82,8 @@ const integer = (value, fallback, min, max) => {
 };
 // Gemini uses native resolution tiers and aspect ratios, not the OpenAI size field.
 export function geminiImageConfig(input) {
+  if (input.aspectRatio === "auto")
+    return input.imageResolution ? { imageSize: input.imageResolution } : {};
   if (!input.size && !input.imageResolution) return undefined;
   const [width, height] = (input.size || "1024x1024").split("x").map(Number);
   const ratios = [
@@ -97,6 +118,8 @@ export function geminiImageConfig(input) {
   return { aspectRatio, imageSize };
 }
 export function buildModelRequest(input) {
+  if (input?.config)
+    input = { ...input, config: resolveModelProfile(input.config) };
   if (
     !input ||
     typeof input !== "object" ||
@@ -105,6 +128,10 @@ export function buildModelRequest(input) {
     fail("不支持的模型操作");
   const config = input.config || {},
     protocol = config.protocol || "openai";
+  if (input.aspectRatio !== undefined && input.aspectRatio !== "auto")
+    fail("自动比例参数无效");
+  // Auto must not inherit a stale fixed size or the legacy square fallback.
+  if (input.aspectRatio === "auto") input = { ...input, size: undefined };
   if (!protocols.has(protocol)) fail("不支持的接口协议");
   const base = modelBaseUrl(config.baseUrl, protocol);
   const token = input.token ?? "";
@@ -119,8 +146,7 @@ export function buildModelRequest(input) {
     !["localhost", "127.0.0.1", "[::1]"].includes(new URL(base).hostname)
   )
     fail("请先填写 API Key");
-  const timeout = integer(config.timeoutSeconds, 60, 3, 300);
-  const maxTokens = integer(config.maxOutputTokens, 2048, 16, 32768);
+  const maxTokens = integer(config.maxOutputTokens, 8192, 16, 32768);
   const headers = {
     Accept: "application/json",
     "Content-Type": "application/json",
@@ -141,7 +167,7 @@ export function buildModelRequest(input) {
     if (
       image &&
       config.imageAdapter &&
-      !["standard", "evolink-gemini", "evolink-gpt"].includes(
+      !["standard", "evolink-gemini", "evolink-gpt", "apilio-banana"].includes(
         config.imageAdapter,
       )
     )
@@ -246,7 +272,25 @@ export function buildModelRequest(input) {
                   ];
           return { role: m.role, content };
         });
-    if (protocol === "gemini") {
+    if (isApilioBanana(input)) {
+      if (config.imagePath && config.imagePath !== "/images/generations")
+        fail(
+          "Apilio Banana 适配使用 /images/generations，请清空自定义图片生成路径。",
+        );
+      url = route(base, "", "/images/generations") + "?async=true";
+      body = apilioBananaPayload(
+        input,
+        references,
+        geminiImageConfig(input) || {
+          aspectRatio: "1:1",
+          imageSize: /-4k$/i.test(model)
+            ? "4K"
+            : /-2k$/i.test(model)
+              ? "2K"
+              : "1K",
+        },
+      );
+    } else if (protocol === "gemini") {
       if (!/^[a-zA-Z0-9._-]+$/.test(model.replace(/^models\//, "")))
         fail("Gemini 模型 ID 格式不正确");
       url = route(
@@ -292,6 +336,14 @@ export function buildModelRequest(input) {
           imageSize: "2K",
         },
       );
+    } else if (isYishangImage(input)) {
+      const request = yishangImageRequest(
+        input,
+        references,
+        geminiImageConfig(input),
+      );
+      url = route(base, request.path, request.path);
+      body = request.body;
     } else if (image) {
       if (references.length) {
         url = route(base, config.imageEditPath, "/images/edits");
@@ -313,7 +365,9 @@ export function buildModelRequest(input) {
           model,
           prompt: input.prompt,
           n: 1,
-          size: input.size || "1024x1024",
+          ...(input.aspectRatio === "auto"
+            ? {}
+            : { size: input.size || "1024x1024" }),
         };
       }
     } else if (protocol === "anthropic") {
@@ -355,7 +409,6 @@ export function buildModelRequest(input) {
         : {}),
       redirect: "error",
     },
-    timeout,
   };
 }
 async function readJson(response) {
@@ -427,52 +480,8 @@ export function normalizeModelResult(data, action, protocol) {
     return { models };
   }
   const parts = data.candidates?.[0]?.content?.parts;
-  if (action === "image") {
-    const images = (
-      protocol === "gemini"
-        ? (parts || [])
-            .filter((p) => !p.thought)
-            .map((p) => p.inlineData || p.inline_data)
-            .filter(Boolean)
-            .map((p) => ({ b64_json: p.data, mime: p.mimeType || p.mime_type }))
-        : data.data || []
-    )
-      .map((item) => {
-        if (item.b64_json && /^[A-Za-z0-9+/\r\n]+={0,2}$/.test(item.b64_json)) {
-          const mime = item.mime || "image/png";
-          if (!["image/png", "image/jpeg", "image/webp"].includes(mime))
-            return null;
-          const bytes = Buffer.from(item.b64_json, "base64");
-          if (!(
-            bytes
-              .subarray(0, 8)
-              .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
-            (bytes[0] === 255 && bytes[1] === 216) ||
-            (bytes.toString("ascii", 0, 4) === "RIFF" &&
-              bytes.toString("ascii", 8, 12) === "WEBP")
-          ))
-            return null;
-          return `data:${mime};base64,${item.b64_json}`;
-        }
-        try {
-          const u = new URL(item.url);
-          if (
-            ["https:", "http:"].includes(u.protocol) &&
-            !u.username &&
-            !u.password
-          )
-            return u.href;
-        } catch {}
-        return null;
-      })
-      .filter(Boolean);
-    if (!images.length)
-      fail(
-        "请求已返回，但没有有效图片。若服务为异步生图接口，请核对任务记录；不要重复提交",
-        502,
-      );
-    return { images };
-  }
+  if (action === "image") return normalizeImageResult(data, protocol);
+
   const text =
     protocol === "anthropic"
       ? textParts(data.content)
@@ -492,10 +501,16 @@ export function normalizeModelResult(data, action, protocol) {
     data.incomplete_details?.reason === "max_output_tokens";
   // Never execute a partial tool instruction or present a partial answer as complete.
   if (outputTruncated)
-    throw Object.assign(new Error("模型输出额度已耗尽，回答未完成。"), {
-      status: 502,
-      outputTruncated: true,
-    });
+    throw Object.assign(
+      new Error(
+        "回答达到单次输出长度上限，尚未完成。请在模型高级设置中增大输出上限；这不代表账户余额不足。",
+      ),
+      {
+        status: 502,
+        outputTruncated: true,
+        partialText: text || undefined,
+      },
+    );
   if (!text?.trim()) fail("模型未返回正文。", 502);
   const tokens =
     data.usage?.completion_tokens ??
@@ -506,18 +521,59 @@ export function normalizeModelResult(data, action, protocol) {
     ...(Number.isFinite(tokens) && tokens >= 0 ? { outputTokens: tokens } : {}),
   };
 }
-export async function forwardModel(input, fetcher = fetch, externalSignal) {
+export async function forwardModel(
+  input,
+  fetcher = modelFetch,
+  externalSignal,
+  onProgress,
+) {
   const start = performance.now();
-  let timer;
+  let diagnostics;
+  let providerDetail;
+  const connectionOnly = input?.action === "connection";
   try {
-    const timeout = integer(input?.config?.timeoutSeconds, 60, 3, 300);
-    const controller = new AbortController();
-    timer = setTimeout(() => controller.abort(), timeout * 1000);
-    const signal = externalSignal
-      ? AbortSignal.any([externalSignal, controller.signal])
-      : controller.signal;
-    input = await resolveReferenceImages(input, fetcher, signal);
+    if (input?.config)
+      input = { ...input, config: resolveModelProfile(input.config) };
+    if (connectionOnly) {
+      if (!input.config?.modelId?.trim()) fail("请填写服务商提供的准确模型 ID");
+      input = { ...input, action: "models" };
+    }
+    // Old timeoutSeconds settings deliberately do not impose a model deadline.
+    const signal = externalSignal || new AbortController().signal;
+    if (input?.action === "image") onProgress?.({ stage: "preparing" });
+    input = await resolveReferenceImages(
+      input,
+      fetcher,
+      signal,
+      isYishangImage(input),
+    );
     const { url, options } = buildModelRequest(input);
+    diagnostics = describeModelRequest(input, { url, options });
+    if (isYishangImage(input) && input.imageResolution)
+      diagnostics.requestDetails += `\n清晰度选择：${input.imageResolution}；此接口文档未定义独立清晰度参数，实际规格由完整模型 ID 决定，软件未改写模型名。`;
+    if (isApilioBanana(input) || isYishangImage(input)) {
+      const runner = isYishangImage(input) ? runYishangImage : runApilioImage;
+      const result = await runner(
+        input,
+        { url, options },
+        fetcher,
+        signal,
+        readJson,
+        normalizeImageResult,
+        (detail) => {
+          providerDetail = detail;
+        },
+        onProgress,
+      );
+      return {
+        ...result,
+        ...diagnostics,
+        providerDetail,
+        ok: true,
+        elapsedMs: Math.round(performance.now() - start),
+        checkedAt: new Date().toISOString(),
+      };
+    }
     if (isEvolinkImage(input)) {
       const result = await runEvolinkImage(
         input,
@@ -525,6 +581,8 @@ export async function forwardModel(input, fetcher = fetch, externalSignal) {
         fetcher,
         signal,
         readJson,
+        2000,
+        onProgress,
       );
       return {
         ...result,
@@ -537,20 +595,13 @@ export async function forwardModel(input, fetcher = fetch, externalSignal) {
     const fetchJson = async (target) => {
       const upstream = await fetcher(target, { ...options, signal });
       if (!upstream.ok) {
-        await upstream.body?.cancel();
-        const hints = {
-          401: "认证失败，请检查 API Key",
-          403: "无访问权限，请检查模型权限或地区限制",
-          404: "接口或模型不存在，请检查协议、路径与模型 ID",
-          429: "请求限流或额度不足，请稍后再试",
-        };
-        fail(
-          `HTTP ${upstream.status} · ${hints[upstream.status] || "模型服务请求失败，请检查参数或服务状态"}`,
-          upstream.status,
-        );
+        throw await modelServiceError(upstream, input);
       }
-      return { data: await readJson(upstream), status: upstream.status };
+      const data = await readJson(upstream);
+      providerDetail = describeModelResponse(data, upstream, input);
+      return { data, status: upstream.status };
     };
+    if (input.action === "image") onProgress?.({ stage: "generating" });
     let { data, status } = await fetchJson(url);
     let result = normalizeModelResult(
       data,
@@ -580,8 +631,31 @@ export async function forwardModel(input, fetcher = fetch, externalSignal) {
         ...new Map(result.models.map((m) => [m.id, m])).values(),
       ].sort((a, b) => a.id.localeCompare(b.id));
     }
+    if (input.action === "image") onProgress?.({ stage: "receiving" });
+    if (connectionOnly) {
+      const modelId = input.config.modelId.trim().replace(/^models\//, "");
+      const available = result.models.some((model) => model.id === modelId);
+      return {
+        ok: available,
+        connectionOnly: true,
+        modelAvailable: available,
+        ...diagnostics,
+        providerDetail,
+        httpStatus: status,
+        ...(!available
+          ? {
+              error:
+                "接口连接成功，但返回列表中没有这个模型 ID。请核对完整名称；部分平台不会列出全部可调用模型，可保存后实际使用。",
+            }
+          : {}),
+        elapsedMs: Math.round(performance.now() - start),
+        checkedAt: new Date().toISOString(),
+      };
+    }
     return {
       ...result,
+      ...diagnostics,
+      providerDetail,
       ok: true,
       httpStatus: status,
       elapsedMs: Math.round(performance.now() - start),
@@ -592,22 +666,34 @@ export async function forwardModel(input, fetcher = fetch, externalSignal) {
       error.name === "AbortError" || error.name === "TimeoutError";
     return {
       ok: false,
+      ...(connectionOnly ? { connectionOnly: true } : {}),
+      ...diagnostics,
+      ...(error.providerDetail || providerDetail
+        ? { providerDetail: error.providerDetail || providerDetail }
+        : {}),
       httpStatus: error.status,
+      errorCategory: error.category,
       elapsedMs: Math.round(performance.now() - start),
       checkedAt: new Date().toISOString(),
       ...(error.taskId ? { taskId: error.taskId } : {}),
       ...(error.outputTruncated ? { outputTruncated: true } : {}),
-      error: error.status
-        ? error.message
-        : aborted
-          ? "请求超时或已取消；服务端可能仍在处理，请核对后再重试"
-          : "无法连接模型服务，请检查地址、网络与证书",
+      ...(error.outputTruncated && error.partialText
+        ? { partialText: error.partialText }
+        : {}),
+      error:
+        connectionOnly && [404, 405].includes(error.status)
+          ? "平台未提供可用的模型列表接口，无法通过只读方式验证；可保存配置后实际调用。未发送生图或对话请求。"
+          : error.status
+            ? error.message
+            : aborted
+              ? externalSignal?.aborted
+                ? "请求已停止；服务端可能仍在处理，请核对后再重试"
+                : "连接已中断或服务商超时；请核对服务商记录后再重试"
+              : "无法连接模型服务，请检查地址、网络与证书",
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
-export function modelMiddleware(fetcher = fetch) {
+export function modelMiddleware(fetcher = modelFetch) {
   return async (req, res, next) => {
     if (req.url?.split("?")[0] !== "/api/studio/model") return next();
     let status = 200,
@@ -652,6 +738,29 @@ export function modelMiddleware(fetcher = fetch) {
         input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       } catch {
         fail("请求格式不正确");
+      }
+      if (input.streamProgress === true && input.action === "image") {
+        res.writeHead(200, {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Accel-Buffering": "no",
+        });
+        res.flushHeaders?.();
+        const progress = (value) => {
+          if (!res.destroyed)
+            res.write(
+              JSON.stringify({ type: "progress", progress: value }) + "\n",
+            );
+        };
+        const data = await forwardModel(
+          input,
+          fetcher,
+          controller.signal,
+          progress,
+        );
+        if (!res.destroyed)
+          res.end(JSON.stringify({ type: "result", data }) + "\n");
+        return;
       }
       payload = { data: await forwardModel(input, fetcher, controller.signal) };
     } catch (error) {

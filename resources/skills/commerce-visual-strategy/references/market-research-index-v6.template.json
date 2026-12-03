@@ -1,0 +1,29 @@
+{
+  "schema_version": "6.0",
+  "project_id": "PROJECT_ID",
+  "sources": [
+    {
+      "source_id": "SOURCE_ID",
+      "url": "",
+      "path": "",
+      "sha256": "",
+      "accessed_at": "",
+      "observation": "",
+      "inference": ""
+    }
+  ],
+  "coverage": [
+    {
+      "question_id": "QUESTION_ID",
+      "topic": "",
+      "status": "hypothesis",
+      "resolution": "",
+      "evidence_ids": []
+    }
+  ],
+  "stop_assessment": {
+    "remaining_questions": [],
+    "new_information_changes_direction": null,
+    "reason": ""
+  }
+}

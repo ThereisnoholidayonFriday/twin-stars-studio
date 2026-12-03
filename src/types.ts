@@ -11,6 +11,8 @@ export type Stage =
   | "review"
   | "complete";
 export type Asset = {
+  archivedAt?: string;
+  deletedAt?: string;
   generatedByModelId?: string;
   referenceAssetIds?: string[];
   id: string;
@@ -25,6 +27,11 @@ export type Asset = {
   prompt?: string;
   layers?: EditorLayer[];
   createdAt: string;
+};
+export type SharedAsset = Asset & {
+  sourceProjectId?: string;
+  sourceProjectName?: string;
+  sourceAssetId?: string;
 };
 export type EditorLayer = {
   id: string;
@@ -63,6 +70,10 @@ export type Task = {
   error?: string;
 };
 export type Message = {
+  sourceRecords?: import("./projectResources").ResourceSource[];
+  callDetails?: string;
+  requestPrompt?: string;
+  deletedAt?: string;
   errorDetail?: string;
   action?: "chat" | "image";
   assetIds?: string[];
@@ -96,7 +107,18 @@ export type DocumentAsset = {
   content?: string;
   status: "attached" | "parsed" | "demo";
 };
+export type CanvasPromptRecord = {
+  id: string;
+  text: string;
+  createdAt: string;
+  source: "saved" | "executed";
+  nodeId: string;
+  operation?: string;
+};
 export type CanvasNodeData = {
+  promptHistory?: CanvasPromptRecord[];
+  sidebarSourceId?: string;
+  generationPrompt?: string;
   label: string;
   kind: "image" | "prompt" | "generate" | "result" | "detail" | "group";
   assetId?: string;
@@ -121,7 +143,13 @@ export type CanvasNodeData = {
   [key: string]: unknown;
 };
 export type Project = {
+  memory?: import("./projectMemory").ProjectMemory;
+  workbenchImageSettings?: import("./workbenchImageSettings").WorkbenchImageSettings;
+  autoRunPaused?: boolean;
+  archivedAt?: string;
+  deletedAt?: string;
   maxWorkflow?: import("./maxWorkflow").MaxWorkflow;
+  linkedFolders?: import("./folderAgent").LinkedFolder[];
   linkedFolder?: import("./folderAgent").LinkedFolder;
   folderMemories?: Record<string, import("./folderAgent").FolderMemory>;
   canvasChat?: import("./canvasAssistant").CanvasChatMessage[];
@@ -134,6 +162,7 @@ export type Project = {
   researchAssetIds?: string[];
   linkedWorkbenchId?: string;
   participantModelIds?: string[];
+  chatCallScope?: "current" | "team";
   activeChatModelId?: string;
   mode?: "workbench" | "canvas";
   sourceProjectId?: string;
@@ -184,8 +213,11 @@ export type DesignSet = {
   styleConfirmed: boolean;
 };
 export type ModelConfig = {
-  imageAdapter?: "standard" | "evolink-gemini" | "evolink-gpt";
+  connectionMode?: "auto" | "manual";
+  imageAdapter?:
+    "standard" | "evolink-gemini" | "evolink-gpt" | "apilio-banana";
   protocol?: "openai" | "responses" | "anthropic" | "gemini";
+  /** Legacy saved setting; model calls now wait until completion or explicit stop. */
   timeoutSeconds?: number;
   maxOutputTokens?: number;
   chatPath?: string;
@@ -221,6 +253,7 @@ export type Connector = {
   status: "unconfigured" | "demo" | "unverified";
 };
 export type StudioState = {
+  sharedAssets?: SharedAsset[];
   hermes?: HermesConnection;
   activeMode?: "workbench" | "canvas";
   lastProjectByMode?: Partial<Record<"workbench" | "canvas", string>>;
@@ -267,6 +300,7 @@ export type CanvasProps = {
   onNotify: (text: string) => void;
   onSettings: () => void;
   onDetail: () => void;
+  onCollect?: (nodeId: string) => void;
 };
 export type EditorProps = {
   asset: Asset;
@@ -275,6 +309,7 @@ export type EditorProps = {
   onNotify: (text: string) => void;
 };
 export type SettingsProps = {
+  onUseModel?: (modelId: string) => void;
   updatesRequest?: number;
   state: StudioState;
   onChange: (patch: Partial<StudioState>) => void;

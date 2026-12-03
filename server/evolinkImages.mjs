@@ -23,9 +23,11 @@ export function evolinkImagePayload(input, nativeConfig) {
     prompt: input.prompt,
     n: 1,
     size:
-      banana || input.imageResolution
-        ? nativeConfig.aspectRatio
-        : input.size || "1:1",
+      input.aspectRatio === "auto"
+        ? undefined
+        : banana || input.imageResolution
+          ? nativeConfig.aspectRatio
+          : input.size || "1:1",
     ...(banana
       ? { quality: nativeConfig.imageSize }
       : { resolution: input.imageResolution || nativeConfig.imageSize }),
@@ -40,6 +42,7 @@ export async function runEvolinkImage(
   signal,
   readJson,
   pollMs = 2000,
+  onProgress,
 ) {
   let taskId;
   const auth = request.options.headers.Authorization;
@@ -111,6 +114,17 @@ export async function runEvolinkImage(
       fail("EvoLink 未返回有效任务 ID，请检查服务记录后再重试。", 502);
     while (true) {
       signal.throwIfAborted();
+      if (["pending", "processing"].includes(task.status))
+        onProgress?.({
+          stage: task.status === "pending" ? "queued" : "generating",
+          taskId,
+          ...(typeof task.progress === "number" &&
+          Number.isFinite(task.progress) &&
+          task.progress >= 0 &&
+          task.progress <= 100
+            ? { percent: task.progress }
+            : {}),
+        });
       if (task.status === "completed") {
         const images = (Array.isArray(task.results) ? task.results : []).filter(
           (url) => {
@@ -129,6 +143,7 @@ export async function runEvolinkImage(
         );
         if (!images.length)
           fail("任务已完成但未返回图片，请检查服务记录。", 502);
+        onProgress?.({ stage: "receiving", taskId });
         return { images, taskId };
       }
       if (["failed", "cancelled", "canceled"].includes(task.status))

@@ -51,7 +51,12 @@ export function parseImages(values = []) {
 }
 // Fetch only user-selected image resources, never forwarding provider credentials.
 // This also supports generated image URLs that do not enable browser CORS.
-export async function resolveReferenceImages(input, fetcher, signal) {
+export async function resolveReferenceImages(
+  input,
+  fetcher,
+  signal,
+  preserveImageUrls = false,
+) {
   const lists = [
     input.images,
     ...(Array.isArray(input.messages)
@@ -118,9 +123,16 @@ export async function resolveReferenceImages(input, fetcher, signal) {
     return image.url;
   };
   const result = { ...input };
+  // Only preserve validated, user-selected HTTPS image links for providers whose
+  // image array supports URLs. Never trust this internal field from the caller.
+  delete result.imageSourceUrls;
   if (input.images !== undefined) {
     result.images = [];
     for (const value of input.images) result.images.push(await resolve(value));
+    if (preserveImageUrls)
+      result.imageSourceUrls = input.images.map((value) =>
+        value.startsWith("https://") ? value : undefined,
+      );
   }
   if (Array.isArray(input.messages)) {
     result.messages = [];

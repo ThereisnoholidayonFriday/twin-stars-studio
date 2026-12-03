@@ -1,0 +1,16 @@
+{
+  "schema_version": "5.0",
+  "project_id": "PROJECT_ID",
+  "status": "pending",
+  "profile_id": "twin_stars_montserrat",
+  "source": "twin_stars_baseline",
+  "brand_override": null,
+  "font": {"family": "Montserrat", "file_path": "", "glyph_coverage": "", "license_status": "pending", "approval_status": "pending"},
+  "title": {"size_px_min": 75, "size_px_max": 100, "weight_min": 600, "weight_max": 800},
+  "subtitle": {"size_px_min": 35, "size_px_max": 50, "weight_min": 400, "weight_max": 500},
+  "letter_spacing_px": {"minimum": 0, "maximum": 20, "negative_forbidden": true},
+  "alignment": {"title_subtitle_ui_shared_anchor": true, "optical_alignment_required": true},
+  "emphasis": {"brand_color_only": true},
+  "logo": {"mutation_forbidden": true},
+  "blockers": []
+}
