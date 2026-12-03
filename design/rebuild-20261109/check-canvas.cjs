@@ -1,0 +1,41 @@
+const {app,BrowserWindow,session,nativeTheme}=require('electron');
+const fs=require('node:fs'),path=require('node:path');
+app.setPath('userData',path.join(__dirname,'.canvas-review-profile'));
+app.disableHardwareAcceleration();nativeTheme.themeSource='light';
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+app.whenReady().then(async()=>{
+  session.defaultSession.webRequest.onBeforeRequest((d,cb)=>cb({cancel:/^https?:/.test(d.url)}));
+  const win=new BrowserWindow({show:false,width:1440,height:1080,webPreferences:{offscreen:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
+  await win.loadFile(path.join(__dirname,'canvas-preview.html'));await pause(400);
+  const frame=win.webContents.mainFrame.frames[0];const run=s=>frame.executeJavaScript(s);
+  const React=require('react'),ReactDOM=require('react-dom/server'),icons=require('lucide-react');
+  const names='plus layout-grid images folder-open library files text-cursor-input palette chevron-down message-square scan archive list-checks folder-lock settings-2 panel-left-close network download play mouse-pointer-2 hand image-plus group sparkles workflow history sliders-horizontal box undo-2 redo-2 maximize x search bookmark image ellipsis pin arrow-up-right arrow-left arrow-up users chevron-right'.split(' ');
+  const markup=Object.fromEntries(names.map(n=>{const c=icons[n.split('-').map(s=>s[0].toUpperCase()+s.slice(1)).join('')];return[n,c?ReactDOM.renderToStaticMarkup(React.createElement(c,{width:16,height:16,'aria-hidden':true})):null];}).filter(([,v])=>v));
+  await run(`globalThis.lucide={createIcons(){const m=${JSON.stringify(markup)};document.querySelectorAll('i[data-lucide]').forEach(e=>{if(m[e.dataset.lucide])e.outerHTML=m[e.dataset.lucide];});}};lucide.createIcons();`);
+  const result={checks:[],layouts:[]};
+  const check=async(n,s)=>{const ok=await run(s);result.checks.push({name:n,ok});if(!ok)throw Error(n);};
+  const click=async a=>{await run(`(()=>{const e=document.querySelector('#ts-preserved [data-do="${a}"]');if(!e)throw Error('Missing ${a}');e.click()})()`);await pause(70);};
+  const shot=async n=>{await run('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');win.webContents.invalidate();await pause(80);fs.writeFileSync(path.join(__dirname,n+'.png'),(await win.webContents.capturePage()).toPNG());};
+  await check('Canvas is the main workspace',`document.querySelectorAll('.p-node').length===4 && document.querySelectorAll('.p-connectors path').length===3`);
+  await shot('v2-01-full-canvas');
+  const before=await run(`({left:document.querySelector('[data-node="ref"]').offsetLeft,top:document.querySelector('[data-node="ref"]').offsetTop})`);
+  // Synthetic pointer events validate the prototype handlers inside the opaque preview frame.
+  await run(`(()=>{const vp=document.querySelector('.p-viewport'),head=document.querySelector('[data-drag="ref"]'),r=head.getBoundingClientRect(),capture=vp.setPointerCapture;vp.setPointerCapture=()=>{};head.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:1,clientX:r.x+20,clientY:r.y+12}));vp.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerId:1,clientX:r.x+60,clientY:r.y+37}));vp.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:1}));vp.setPointerCapture=capture;})()`);
+  await check('Synthetic drag updates node position and connector paths',`document.querySelector('[data-node="ref"]').offsetLeft>${before.left} && document.querySelectorAll('.p-connectors path').length===3`);
+  await click('panel:resources');
+  await check('Resource dock occupies space instead of covering canvas',`(()=>{const a=document.querySelector('.p-canvas-area').getBoundingClientRect(),b=document.querySelector('.p-dock').getBoundingClientRect();return b.left>=a.right-1 || b.top>=a.bottom-1})()`);
+  await shot('v2-02-resources-docked');
+  await click('resource:folder');
+  await check('Folder import preserves existing nodes and edges',`document.querySelectorAll('.p-node').length===5 && document.querySelectorAll('.p-connectors path').length===3`);
+  await click('close');await click('mode:chat');await shot('v2-03-chatstars');await click('mode:canvas');
+  await check('Switching ChatStars and Canvas preserves graph',`document.querySelectorAll('.p-node').length===5 && document.querySelectorAll('.p-connectors path').length===3`);
+  await click('panel:angle');await shot('v2-04-image-tools-docked');
+  await click('close');await click('page:new');
+  await check('Three creation modes remain available',`document.querySelector('.p-page').textContent.includes('ChatStars') && document.querySelector('.p-page').textContent.includes('无限画布') && document.querySelector('.p-page').textContent.includes('完整项目制作')`);
+  await shot('v2-05-new-project');await click('mode:canvas');await click('panel:resources');
+  win.setSize(1024,1080);await pause(100);
+  await check('Narrow dock moves below the canvas',`(()=>{const a=document.querySelector('.p-canvas-area').getBoundingClientRect(),b=document.querySelector('.p-dock').getBoundingClientRect();return b.top>=a.bottom-1})()`);
+  await shot('v2-06-narrow-dock');
+  for(const width of [1440,1024,768,390]){win.setSize(width,1080);await pause(100);result.layouts.push({window:width,...await run(`({content:innerWidth,scroll:document.documentElement.scrollWidth})`)});}
+  fs.writeFileSync(path.join(__dirname,'canvas-checks.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));win.destroy();app.quit();
+}).catch(e=>{console.error(e);app.exit(1);});

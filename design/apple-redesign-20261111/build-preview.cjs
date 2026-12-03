@@ -1,0 +1,15 @@
+const fs=require('node:fs');const path=require('node:path');const React=require('react');const {renderToStaticMarkup}=require('react-dom/server');const lucide=require('lucide-react');
+const dir=__dirname,root=path.resolve(dir,'../..');
+const css=fs.readFileSync(path.join(dir,'preview.css'),'utf8')+'\n'+fs.readFileSync(path.join(dir,'preview-ios.css'),'utf8');
+let js=fs.readFileSync(path.join(dir,'preview.js'),'utf8').replace('/*SETTINGS*/',()=>fs.readFileSync(path.join(dir,'preview-settings.js'),'utf8'));
+const iconNames=[...new Set([...js.matchAll(/(?:icon|ib|btn)\('([a-z0-9-]+)'/g)].map(m=>m[1]).concat('circle layout-grid images palette settings-2 user-round cpu sliders-horizontal sparkles users plug message-circle folder refresh-cw message-square scan file-text chevron-down'.split(' ')))];
+// Include all icon identifiers found in helper calls and data arrays, without remote dependencies.
+for(const m of js.matchAll(/'([a-z][a-z0-9-]*)'/g)){const key=m[1].split('-').map(s=>s[0].toUpperCase()+s.slice(1)).join('');if(lucide[key]&&!iconNames.includes(m[1]))iconNames.push(m[1]);}
+const icons={};for(const name of iconNames){const key=name.split('-').map(s=>s[0].toUpperCase()+s.slice(1)).join('');if(lucide[key])icons[name]=renderToStaticMarkup(React.createElement(lucide[key],{'aria-hidden':true,focusable:false}));}
+for(const [token,file,mime] of [['CHAIR','chair.jpg','image/jpeg'],['INTERIOR','interior.jpg','image/jpeg'],['LOGO','twin-stars-icon.png','image/png']])js=js.replace('__'+token+'__','data:'+mime+';base64,'+fs.readFileSync(path.join(root,'public/images',file)).toString('base64'));
+function lum(hex){const v=hex.match(/\w\w/g).map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);return .2126*v[0]+.7152*v[1]+.0722*v[2];}function ratio(a,b){const x=lum(a),y=lum(b);return ((Math.max(x,y)+.05)/(Math.min(x,y)+.05)).toFixed(2)}
+const tokens={light:{ground:'f2f2f7',surface:'ffffff',ink:'1c1c1e',muted:'6c6c73',accent:'006cde',signal:'287b44'},dark:{ground:'0d0d0f',surface:'1c1c1e',ink:'f5f5f7',muted:'a0a0a8',accent:'69aeff',signal:'6ed991'}};
+const contrasts=[];for(const [theme,values] of Object.entries(tokens))for(const name of ['ink','muted','accent','signal']){const r=ratio(values[name],values.surface);js=js.replace('__'+(theme==='dark'?'DARK_':'')+name.toUpperCase()+'_RATIO__',r+':1');contrasts.push({theme,role:name,foreground:'#'+values[name],background:'#'+values.surface,ratio:Number(r),passes:Number(r)>=4.5});if(name==='muted')contrasts.push({theme,role:'muted-on-ground',foreground:'#'+values[name],background:'#'+values.ground,ratio:Number(ratio(values[name],values.ground)),passes:Number(ratio(values[name],values.ground))>=4.5});}
+let html=fs.readFileSync(path.join(dir,'preview.template.html'),'utf8').replace('/*STYLE*/',css).replace('/*ICONS*/','const ICONS='+JSON.stringify(icons)+';').replace('/*SCRIPT*/',()=>js);
+fs.writeFileSync(path.join(dir,'preview.html'),html);fs.writeFileSync(path.join(dir,'contrast-checks.json'),JSON.stringify(contrasts,null,2));
+console.log(JSON.stringify({output:'preview.html',bytes:Buffer.byteLength(html),icons:Object.keys(icons).length,contrasts},null,2));

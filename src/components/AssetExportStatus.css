@@ -1,4 +1,0 @@
-.asset-export-status{margin:12px 0;padding:12px 14px;border:1px solid #dbe3ec;background:#f7f9fc;border-radius:9px;font-size:12px;color:#3c4d60;flex-shrink:0}
-.asset-export-summary{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.asset-export-summary>div{display:flex;gap:8px;flex-wrap:wrap}
-.asset-export-status button{border:1px solid #ccd7e3;background:#fff;border-radius:6px;padding:6px 9px;color:inherit;cursor:pointer;font:inherit}
-.asset-export-status details{margin-top:8px}.asset-export-status summary{cursor:pointer}.asset-export-status ul{list-style:none;padding:0;margin:8px 0 0;max-height:180px;overflow:auto}.asset-export-status li{display:grid;grid-template-columns:minmax(90px,1fr) 2fr;gap:16px;padding:7px 0;border-top:1px solid #e1e7ef;overflow-wrap:anywhere}.asset-export-status li[data-status=failed]{color:#a53f31}

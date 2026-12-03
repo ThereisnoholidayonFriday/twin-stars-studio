@@ -12,21 +12,13 @@ directories:
 extraResources:
   - from: docs/third-party
     to: third-party-licenses
-  - from: docs/semantic-model-license.txt
-    to: semantic-model/LICENSE.txt
-  - from: resources/semantic-model
-    to: semantic-model
   - from: resources
     to: studio-resources
     filter:
-      - '**/*'
+      - 'runtime/libreoffice/**/*'
       - '!**/__pycache__/**'
       - '!**/*.pyc'
-      - '!semantic-model/**'
 asarUnpack:
-  - '**/onnxruntime-node/**'
-  - '**/tesseract.js*/**'
-  - '**/tesseract.js-core*/**'
   - '**/@napi-rs/**'
   - '**/pdfjs-dist/**'
   - '**/regenerator-runtime/**'
@@ -34,13 +26,8 @@ asarUnpack:
   - '**/bmp-js/**'
   - '**/wasm-feature-detect/**'
 files:
-  # Windows x64 does not execute Linux, macOS or Windows ARM64 ONNX binaries.
-  - '!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**'
-  - '!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**'
-  - '!**/node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**'
   - dist/**/*
   - desktop/**/*
-  - server/hermesBridge.mjs
   - server/modelBridge.mjs
   - server/modelProgress.mjs
   - server/modelFetch.mjs
@@ -52,8 +39,6 @@ files:
   - server/modelDiagnostics.mjs
   - server/modelImageResult.mjs
   - server/modelProfile.mjs
-  - server/modelCapabilities.mjs
-  - server/materialRole.mjs
   - server/limitedBody.cjs
   - package.json
 extraMetadata:

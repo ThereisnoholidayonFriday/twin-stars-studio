@@ -1,0 +1,92 @@
+import { afterEach, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { chatImageOptions } from '../server/chatImageOptions.mjs';
+const require = createRequire(import.meta.url);
+const { createWorkflowService } = require('../desktop/workflow-service.cjs');
+const { fixture, settings } = require('../desktop/workflow-fixture.cjs');
+const opened = [];
+afterEach(async () => { for (const { root, service } of opened.splice(0)) { await service.close(); if (!path.resolve(root).startsWith(path.join(os.tmpdir(), 'twin-chat-'))) throw Error('unsafe cleanup'); await fs.rm(root, { recursive: true, force: true }); } });
+async function setup() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'twin-chat-')), f = await fixture();
+  const service = createWorkflowService({ profile: root, ...f }); opened.push({ root, service });
+  await service.call('settings.save', settings);
+  const p = await service.call('project.create', { name: '自由创作', projectMode: 'chat' });
+  const call = (action, input = {}) => service.call(action, { projectId: p.id, ...input });
+  const wait = async () => { await service.runner.idle(p.id); return call('project.get'); };
+  return { root, service, f, p, call, wait };
+}
+it('creates a file-free chat project and routes ordinary words directly, preserving session context', async () => {
+  const t = await setup();
+  expect(t.p.projectMode).toBe('chat'); expect(t.p.files).toEqual([]); expect(t.p.sessions[0].name).toBe('普通对话');
+  await t.call('task.message', { text: '开始制作方案，但这里只讨论', chatMode: 'text' });
+  let p = await t.wait();
+  expect(p.files).toEqual([]); expect(p.plan).toBeNull(); expect(p.run.jobs).toEqual([]); expect(p.run.approvals).toEqual([]);
+  await t.call('task.message', { text: '继续刚才的话题', chatMode: 'text' });
+  p = await t.wait();
+  expect(t.f.calls.at(-1).payload.messages.map(m => m.role)).toEqual(['user', 'assistant', 'user']);
+  expect(t.f.calls.at(-1).payload.messages[0].content).toContain('开始制作方案');
+  await t.call('session.create', { name: '另一段对话' });
+  await t.call('task.message', { text: '新的话题', chatMode: 'text' }); await t.wait();
+  expect(t.f.calls.at(-1).payload.messages).toEqual([{ role: 'user', content: '新的话题' }]);
+  expect((await t.service.store.get(p.id)).projectMode).toBe('chat');
+});
+it('generates from the exact prompt and fixed dimensions without planning, retains native pixels and prevents completed replay', async () => {
+  const t = await setup();
+  await t.call('task.message', { text: '一只橙色猫在海边', chatMode: 'image', imageOptions: { ratio: '16:9', resolution: '2K' } });
+  const p = await t.wait(), request = t.f.calls[0];
+  expect(t.f.calls).toHaveLength(1);
+  expect(request.action).toBe('image');
+  expect(request.payload).toMatchObject({ prompt: '一只橙色猫在海边', size: '2048x1152', aspectRatio: '16:9', imageResolution: '2K', count: 1 });
+  const reply = p.sessions[0].messages.at(-1);
+  expect(reply.imageIds).toHaveLength(1); expect(reply.originalImageId).toBeTruthy();
+  const output = p.files.find(f => f.id === reply.imageIds[0]);
+  const metadata = await sharp(await t.service.store.bytes(output)).metadata();
+  expect([metadata.width, metadata.height]).toEqual([2048, 1152]);
+  expect(await t.service.store.bytes(p.files.find(f => f.id === reply.originalImageId))).toEqual(t.f.bytes);
+  expect(p.files.every(f => f.kind === 'output')).toBe(true); expect(p.plan).toBeNull();
+  await t.call('task.resume'); const resumed = await t.wait();
+  expect(t.f.calls).toHaveLength(1); expect(resumed.sessions[0].messages).toHaveLength(2);
+});
+it('accepts optional image references without document parsing and supports reuse from the conversation', async () => {
+  const t = await setup(); let parsed = 0;
+  const original = t.f.models.invoke;
+  t.f.models.invoke = async r => { if (r.payload.prompt?.startsWith('按原文')) parsed++; return original(r); };
+  await t.call('task.message', { text: '按参考生成', chatMode: 'image', imageOptions: { ratio: '1:1', resolution: '1K' }, attachments: [{ name: 'ref.png', data: t.f.bytes.toString('base64') }] });
+  let p = await t.wait();
+  expect(p.sources).toEqual([]); expect(parsed).toBe(0); expect(t.f.calls[0].payload.images).toHaveLength(1);
+  const imageId = p.sessions[0].messages.at(-1).imageIds[0];
+  await t.call('task.message', { text: '背景换成海边', chatMode: 'image', referenceIds: [imageId] }); p = await t.wait();
+  expect(t.f.calls.at(-1).payload.images).toHaveLength(1); expect(p.sessions[0].messages).toHaveLength(4);
+});
+it('validates selectors and attachments before accepting a message or making a paid call', async () => {
+  const t = await setup();
+  await expect(t.call('task.message', { text: 'test', chatMode: 'image', imageOptions: { ratio: 'invalid' } })).rejects.toThrow('比例');
+  await expect(t.call('task.message', { text: 'test', referenceIds: ['missing'] })).rejects.toThrow('参考图不存在');
+  await expect(t.call('task.message', { text: 'test', attachments: [{ data: Buffer.from('not image').toString('base64') }] })).rejects.toThrow();
+  expect((await t.call('project.get')).sessions[0].messages).toEqual([]); expect(t.f.calls).toHaveLength(0);
+  expect(chatImageOptions({ ratio: '9:16', resolution: '4K' }).size).toBe('2304x4096');
+});
+it('queries an uncertain image submission on resume instead of creating another generation', async () => {
+  const t = await setup(); let submits = 0, queries = 0;
+  t.f.models.invoke = async () => { submits++; throw Object.assign(new Error('connection lost'), { outcome: 'unknown' }); };
+  t.f.models.reconcile = async () => { queries++; return { ok: true, images: [t.f.source], taskId: 'old-job' }; };
+  await t.call('task.message', { text: '画一张猫', chatMode: 'image', imageOptions: { ratio: '1:1', resolution: '1K' } });
+  let p = await t.wait(); expect(p.run.state).toBe('failed');
+  await t.call('task.resume'); p = await t.wait();
+  expect(submits).toBe(1); expect(queries).toBe(1); expect(p.sessions[0].messages.at(-1).imageIds).toHaveLength(1);
+});
+it('continues a running chat across project navigation and persists the answer to the original session', async () => {
+  const t = await setup(); let release, started;
+  const gate = new Promise(r => release = r), ready = new Promise(r => started = r);
+  t.f.models.invoke = async () => { started(); await gate; return { text: '原对话的答案' }; };
+  await t.call('task.message', { text: 'hello' }); await ready;
+  const other = await t.service.call('project.create', { name: '另一个', projectMode: 'chat' });
+  await t.service.call('project.get', { projectId: other.id });
+  expect((await t.call('project.get')).busy).toBe(true); release();
+  const p = await t.wait(); expect(p.sessions[0].messages.at(-1).text).toBe('原对话的答案');
+  expect((await t.service.call('project.get', { projectId: other.id })).sessions[0].messages).toEqual([]);
+});

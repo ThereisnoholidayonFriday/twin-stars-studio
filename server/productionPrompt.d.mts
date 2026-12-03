@@ -1,0 +1,1 @@
+export function productionPrompt(slot: {prompt:string;purpose:string;sellingPoint:string;scene:string;subject:string;camera:string;composition:string;lighting:string;style:string;protection:string;color:string;width:number;height:number;language:string;copy:string}, style?:string):string;

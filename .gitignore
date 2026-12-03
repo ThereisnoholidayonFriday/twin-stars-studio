@@ -20,3 +20,10 @@ resources/**/__pycache__/
 resources/**/*.pyc
 
 resources/semantic-model/
+
+# Local browser profiles, review screenshots and session data are not source.
+design/**/.*profile*/
+design/**/*.png
+design/**/*.jpg
+design/**/*.jpeg
+output/

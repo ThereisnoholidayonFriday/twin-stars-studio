@@ -35,18 +35,12 @@ jobs:
           version: 11.25.0
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
-      - name: Restore pinned Python, Office and OCR runtime
+      - name: Restore pinned Office reader runtime
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/prepare-release-runtime.mjs
-      - name: Prepare verified offline semantic model
-        run: node scripts/prepare-semantic-model.mjs
       - name: Test
         run: pnpm test
-      - name: Evaluate local learning rules without paid models
-        run: pnpm agent:learning:eval
-      - name: Verify Skill and background material integration
-        run: node scripts/material-worker-smoke.cjs
       - name: Validate explicit release version and notes
         run: node scripts/release-policy.mjs
       - name: Build Windows installer
@@ -64,18 +58,6 @@ jobs:
           if ($process.ExitCode -ne 0) { throw 'Packaged application smoke test failed' }
           $report = Get-Content (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
           if (-not $report.ok) { throw 'Packaged application readiness failed' }
-      - name: Verify packaged Skill, Office and OCR runtime
-        shell: pwsh
-        run: |
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          node scripts/verify-skill-package.mjs release/win-unpacked $version
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged files differ from source' }
-          $out = Join-Path $PWD 'release/runtime-ci'
-          $exe = Join-Path $PWD 'release/win-unpacked/Twin Stars Studio.exe'
-          $process = Start-Process -FilePath $exe -ArgumentList @('--verify-skill-runtime', ('"--smoke-output=' + $out + '"')) -WindowStyle Hidden -PassThru -Wait
-          if ($process.ExitCode -ne 0) { throw 'Packaged runtime verification failed' }
-          $report = Get-Content (Join-Path $out 'runtime-report.json') -Raw | ConvertFrom-Json
-          if (-not $report.ok) { throw 'Packaged runtime verification failed' }
       - name: Preserve verified installer and update files
         # Releases are the distribution channel; Actions storage is a secondary backup.
         continue-on-error: true

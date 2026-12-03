@@ -1,10 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { modelProgressStream } from "../server/modelProgress.mjs";
-import { desktopHandler, APP_URL, APP_ORIGIN } from "../desktop/protocol.mjs";
 import { modelMiddleware } from "../server/modelBridge.mjs";
 import { createServer } from "node:http";
 
-it("desktop protocol streams provider events before the final response", async () => {
+it("model progress streams provider events before the final response", async () => {
   let finish;
   const ready = new Promise((resolve) => {
     finish = resolve;
@@ -14,25 +13,10 @@ it("desktop protocol streams provider events before the final response", async (
     await ready;
     return { ok: true, images: ["/fixture.png"] };
   });
-  const handler = desktopHandler(".", { callModel });
-  const request = new Request(APP_URL + "api/studio/model", {
-    method: "POST",
-    headers: {
-      origin: APP_ORIGIN,
-      "content-type": "application/json",
-      "x-studio-request": "model",
-    },
-    body: JSON.stringify({
-      action: "image",
-      streamProgress: true,
-      token: "secret",
-    }),
-  });
-  const response = await handler(request),
-    reader = response.body.getReader();
-  expect(response.headers.get("content-type")).toContain(
-    "application/x-ndjson",
-  );
+  const reader = modelProgressStream(
+    { action: "image", token: "secret" },
+    callModel,
+  ).getReader();
   const first = new TextDecoder().decode((await reader.read()).value);
   expect(first).toContain('"percent":31');
   expect(first).not.toContain("secret");

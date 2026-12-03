@@ -1,5 +1,7 @@
+import { isKrea } from "./kreaCatalog.mjs";
 /** Resolve known API contracts locally. Never probe by sending paid generation requests. */
 export function resolveModelProfile(config) {
+  if (isKrea(config)) return { ...config, provider: "Krea", concurrency: 1 };
   if (config.connectionMode !== "auto") return config;
   let url;
   try {

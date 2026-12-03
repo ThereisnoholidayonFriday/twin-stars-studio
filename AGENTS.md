@@ -1,7 +1,7 @@
 # 版本发布约定
 
 - 只有用户明确要求“推送版本更新”“发布这个版本”等发布指令时，才向用户分发新版本。修改功能、提交代码、设置更新机制和本机测试不等于发布授权。
-- 明确发布后，完成本次改动，详细改动与验收证据保留在私有内部记录；公开 `docs/release-notes.md`、GitHub Release 和客户端更新说明统一使用“本次更新：\n- 解决了一些已知问题。”。提升 `package.json` 正式版本号（高于公开最新版及已分发本机版本），运行测试、审核并提交待发布内容。
+- 明确发布后，完成本次改动，详细改动与验收证据保留在仓库之外的私有内部记录；公开 `docs/release-notes.md`、GitHub Release 和客户端更新说明统一使用“本次更新：\n- 解决了一些已知问题。”。提升 `package.json` 正式版本号（高于公开最新版及已分发本机版本），运行测试、审核并提交待发布内容。
 - 在干净的 `main` 执行 `pnpm release:push --confirm`，跟进 GitHub Actions 到发布成功或明确失败。不要覆盖已发布版本，不要强推发布标签，不要把凭据放入代码或更新说明。
-- 日常推送 main 不发布。公开发布使用 `twin-stars-studio-releases` 仓库，源码留在私有 `twin-stars-studio`。详见 `docs/github-releases.md`。
+- 日常推送 main 不发布。公开发布使用 `twin-stars-studio-releases` 仓库，源码公开在 `twin-stars-studio`。发布流程见主分支 `docs/github-releases.md`；此开发归档分支不发布客户端。
 - 已安装客户端的更新必须由用户选择；保持“暂不更新 / 立即更新”和可读的更新说明。安装前保存并备份项目，失败时不继续重启。

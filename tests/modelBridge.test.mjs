@@ -287,7 +287,7 @@ describe("model transport contracts", () => {
   });
 });
 describe("app model endpoints", () => {
-  it("works through the desktop protocol and rejects foreign origins", async () => {
+  it("does not expose raw model calls through the static desktop protocol", async () => {
     const callModel = vi.fn(async () => ({ ok: true, text: "OK" })),
       handler = desktopHandler("dist", { callModel });
     const request = (origin) =>
@@ -300,9 +300,9 @@ describe("app model endpoints", () => {
         },
         body: JSON.stringify(input()),
       });
-    expect((await handler(request(APP_ORIGIN))).status).toBe(200);
-    expect((await handler(request("https://evil.example"))).status).toBe(403);
-    expect(callModel).toHaveBeenCalledOnce();
+    expect((await handler(request(APP_ORIGIN))).status).toBe(404);
+    expect((await handler(request("https://evil.example"))).status).toBe(404);
+    expect(callModel).not.toHaveBeenCalled();
   });
   it("serves the same contract through the local HTTP bridge", async () => {
     const middleware = modelMiddleware(async () =>

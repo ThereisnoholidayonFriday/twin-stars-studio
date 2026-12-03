@@ -7,32 +7,24 @@ const {
   protocol,
   session,
   safeStorage,
-  Tray,
-  autoUpdater: nativeUpdater,
   shell,
+  Tray,
   clipboard,
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
-const { pathToFileURL } = require("node:url");
-
-const traySmoke = process.argv.includes("--tray-smoke");
-const verifySkillRuntime = process.argv.includes('--verify-skill-runtime');
-const smoke = process.argv.includes("--smoke-test") || traySmoke || verifySkillRuntime;
+const { atomic, read } = require("./service-storage.cjs");
+const smoke = process.argv.includes("--smoke-test");
+const outputArg = process.argv.find((v) => v.startsWith("--smoke-output="));
+const output = outputArg
+  ? path.resolve(outputArg.slice(15))
+  : path.join(app.getPath("temp"), "twin-stars-workflow-smoke");
+const profile = smoke
+  ? path.join(output, "profile")
+  : path.join(app.getPath("appData"), "Twin Stars Studio");
+app.setName("Twin Stars Studio");
+app.setPath("userData", profile);
 if (smoke) app.disableHardwareAcceleration();
-const smokeArg = process.argv.find((value) =>
-  value.startsWith("--smoke-output="),
-);
-const smokeRoot = smokeArg
-  ? path.resolve(smokeArg.slice("--smoke-output=".length))
-  : path.join(app.getPath("temp"), "twin-stars-smoke");
-const skillBeta = app.getVersion().includes('-beta');
-app.setName(skillBeta ? 'Twin Stars Studio Beta' : 'Twin Stars Studio');
-const profilePath = smoke
-  ? path.join(smokeRoot, "profile")
-  : path.join(app.getPath('appData'), skillBeta ? 'Twin Stars Studio Beta' : 'Twin Stars Studio');
-require("node:fs").mkdirSync(profilePath, { recursive: true });
-app.setPath("userData", profilePath);
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "twin-stars",
@@ -41,667 +33,236 @@ protocol.registerSchemesAsPrivileged([
       secure: true,
       supportFetchAPI: true,
       stream: true,
-      corsEnabled: true,
     },
   },
 ]);
-
-let mainWindow;
-let background;
+let window,
+  service,
+  closing = false,
+  updates,
+  trayLifecycle;
 const errors = [];
-let smokeTimer;
-let smokeImage;
-let smokeFinishing = false;
-async function finishSmoke(report, code) {
-  if (smokeFinishing) return;
-  smokeFinishing = true;
-  clearTimeout(smokeTimer);
-  await fs.mkdir(smokeRoot, { recursive: true });
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    try {
-      const screenshot =
-        smokeImage ||
-        (await Promise.race([
-          mainWindow.webContents.capturePage(),
-          new Promise((_resolve, reject) =>
-            setTimeout(() => reject(new Error("screenshot timeout")), 3000),
-          ),
-        ]));
-      await fs.writeFile(
-        path.join(smokeRoot, "desktop-smoke.png"),
-        screenshot.toPNG(),
-      );
-    } catch {
-      errors.push("screenshot unavailable");
-    }
-  }
-  await fs.writeFile(
-    path.join(smokeRoot, "report.json"),
-    JSON.stringify(
-      {
-        ...report,
-        appVersion: app.getVersion(),
-        electron: process.versions.electron,
-        chromium: process.versions.chrome,
-        packaged: app.isPackaged,
-        ocrVerification: 'GLM API mocked for offline UI smoke; live OCR requires separate verification',
-        errors,
-      },
-      null,
-      2,
-    ),
-  );
-  app.exit(code);
+async function closeAfterRenderer() {
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
+    await window.webContents.executeJavaScript("window.__twinPrepareClose?.()", true);
+  await service.close();
 }
-
-const hasInstanceLock = smoke || app.requestSingleInstanceLock();
-if (!hasInstanceLock || (!smoke && process.argv.includes("--quit"))) app.quit();
+if (!smoke && !app.requestSingleInstanceLock()) app.quit();
 else {
-  const diagnostics = require('./crash-diagnostics.cjs').createCrashDiagnostics({ profile: profilePath, version: app.getVersion(), app });
-  try {
-    const crashPath = path.join(profilePath, 'diagnostics', 'crash-dumps');
-    require('node:fs').mkdirSync(crashPath, { recursive: true });
-    app.setPath('crashDumps', crashPath);
-    require('electron').crashReporter.start({ uploadToServer: false, compress: true });
-  } catch (error) { diagnostics.record('crash-reporter-unavailable', error); }
-  app.on("second-instance", (_event, argv) => {
-    if (argv.includes("--quit")) {
-      diagnostics.record('quit-command');
-      app.quit();
-      return;
-    }
-    if (background) {
-      background.show();
-      return;
-    }
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
+  app.on("second-instance", () => {
+    window?.show();
+    window?.focus();
   });
   app
     .whenReady()
     .then(async () => {
-      const { createCredentialStore } = require('./model-credentials.cjs');
-      const credentials = createCredentialStore(profilePath, safeStorage);
-      const glmOcr = require('./glm-ocr.cjs');
-      glmOcr.configureOcr(glmOcr.createGlmOcr({ getKey: () => glmOcr.credentialKey(credentials) }));
-      if (smoke) glmOcr.configureOcr(glmOcr.createGlmOcr({ getKey: () => 'offline-smoke-fixture', fetch: async () => new Response(JSON.stringify({ md_results: '产品规格：包装尺寸 42 cm\nProduct width 42 cm' })) }));
-      if (verifySkillRuntime) {
-        const timeout = setTimeout(async () => {
-          await fs.mkdir(smokeRoot, { recursive: true });
-          const stage = await fs.readFile(path.join(smokeRoot, 'runtime-progress.txt'), 'utf8').catch(() => 'starting');
-          await fs.writeFile(path.join(smokeRoot, 'runtime-report.json'), JSON.stringify({ ok: false, error: `Runtime verification timed out: ${stage}` }, null, 2));
-          app.exit(1);
-        }, 180000);
-        try { console.log(JSON.stringify(await require('./runtime-verification.cjs').verifyRuntime(smokeRoot, profilePath))); app.exit(0); }
-        catch (error) { await fs.mkdir(smokeRoot, { recursive: true }); await fs.writeFile(path.join(smokeRoot, 'runtime-report.json'), JSON.stringify({ ok: false, error: error.stack }, null, 2)); app.exit(1); }
-        finally { clearTimeout(timeout); }
-        return;
-      }
-      const { APP_URL, desktopHandler, isAppUrl, canOpenExternal } =
-        await import(pathToFileURL(path.join(__dirname, "protocol.mjs")).href);
-      const { forwardModel } = await import(
-        pathToFileURL(path.join(__dirname, "../server/modelBridge.mjs")).href
-      );
-      const recordCall = require("./model-call-log.cjs").createModelCallLog(
-        profilePath,
-      );
+      await fs.mkdir(profile, { recursive: true });
+      const { desktopHandler, isAppUrl, canOpenExternal } =
+        await import("./protocol.mjs");
+      const credentials =
+        require("./model-credentials.cjs").createCredentialStore(
+          profile,
+          safeStorage,
+        );
       protocol.handle(
         "twin-stars",
-        desktopHandler(path.join(app.getAppPath(), "dist"), {
-          materialImage: require('./material-images.cjs').createMaterialImages(profilePath).response,
-          callModel: async (...args) => {
-            const result = await forwardModel(...args);
-            await recordCall(result);
-            return result;
-          },
-        }),
+        desktopHandler(path.join(__dirname, "../dist")),
       );
-      session.defaultSession.setPermissionRequestHandler(
-        (_webContents, _permission, callback) => callback(false),
-      );
-      session.defaultSession.setPermissionCheckHandler(() => false);
-      const openExternal = (url) => {
-        if (canOpenExternal(url)) void shell.openExternal(url);
-      };
-      const menu = Menu.buildFromTemplate([
-        {
-          label: "文件",
-          submenu: [
-            { label: "隐藏到系统托盘", click: () => mainWindow?.close() },
-            { role: "quit", label: "退出" },
-          ],
-        },
-        {
-          label: "视图",
-          submenu: [
-            { role: "reload", label: "重新载入" },
-            { role: "resetZoom", label: "实际大小" },
-            { role: "zoomIn", label: "放大界面" },
-            { role: "zoomOut", label: "缩小界面" },
-            { role: "togglefullscreen", label: "全屏" },
-          ],
-        },
-        {
-          label: "帮助",
-          submenu: [
-            {
-              label: "关于 Twin Stars Studio",
-              click: () =>
-                dialog.showMessageBox(mainWindow, {
-                  type: "info",
-                  title: "Twin Stars Studio",
-                  message: `Twin Stars Studio ${app.getVersion()} · 安装测试版`,
-                  detail:
-                    "项目和素材保存在本机。已接入的 AI 功能使用你配置的模型服务；未接入项在界面中注明。\n迁移网页项目：先在网页导出备份，再在桌面版工作空间导入。",
-                }),
-            },
-          ],
-        },
-      ]);
-      Menu.setApplicationMenu(menu);
-      mainWindow = new BrowserWindow({
-        width: 1440,
-        height: 960,
-        minWidth: 1024,
-        minHeight: 700,
-        show: false,
-        backgroundColor: "#f9f9f9",
+      Menu.setApplicationMenu(null);
+      window = new BrowserWindow({
+        width: 1480,
+        height: 980,
+        minWidth: 1050,
+        minHeight: 720,
+        show: !smoke || process.argv.includes("--smoke-tray"),
+        backgroundColor: "#f6f5f2",
         title: "Twin Stars Studio",
-        icon: path.join(app.getAppPath(), "dist", "twin-stars.ico"),
-        autoHideMenuBar: true,
+        icon: path.join(__dirname, "../public/twin-stars.ico"),
         webPreferences: {
           preload: path.join(__dirname, "preload.cjs"),
-          nodeIntegration: false,
           contextIsolation: true,
+          nodeIntegration: false,
           sandbox: true,
-          webSecurity: true,
           spellcheck: false,
-          backgroundThrottling: false,
-          offscreen: smoke && !traySmoke,
-          additionalArguments: smoke ? ["--studio-smoke"] : [],
+          backgroundThrottling: !smoke,
+          offscreen: smoke && !process.argv.includes("--smoke-tray"),
         },
       });
-      mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-        openExternal(url);
+      window.webContents.setWindowOpenHandler(({ url }) => {
+        if (canOpenExternal(url)) void shell.openExternal(url);
         return { action: "deny" };
       });
-      if (!smoke || traySmoke) {
-        try {
-          background = require("./background.cjs").createBackgroundController({
-            app,
-            window: mainWindow,
-            Tray,
-            Menu,
-            nativeUpdater,
-            icon: path.join(app.getAppPath(), "dist", "twin-stars.ico"),
-          });
-        } catch {
-          errors.push("tray unavailable");
-          if (!smoke)
-            void dialog.showMessageBox(mainWindow, {
-              type: "info",
-              message: "系统托盘暂时不可用，关闭窗口将退出软件。",
-            });
-        }
-      }
-      const { autoUpdater } = require("electron-updater");
-      ipcMain.handle("studio:clipboard:write-text", (event, value) => {
-        if (
-          event.sender !== mainWindow.webContents ||
-          event.senderFrame !== mainWindow.webContents.mainFrame ||
-          !isAppUrl(event.senderFrame.url) ||
-          typeof value !== "string" ||
-          value.length > 2000000
-        )
-          throw new Error("不允许的复制请求");
-        clipboard.writeText(value);
-        return { ok: true };
+      window.webContents.on("will-navigate", (event, url) => {
+        if (!isAppUrl(url)) event.preventDefault();
       });
-      const webReader = require("./web-reader.cjs").createWebReader({
-        BrowserWindow,
-        session,
-      });
-      for (const action of ["tool", "cancel"])
-        ipcMain.handle(`studio:web:${action}`, async (event, value) => {
-          if (
-            event.sender !== mainWindow.webContents ||
-            event.senderFrame !== mainWindow.webContents.mainFrame ||
-            !isAppUrl(event.senderFrame.url)
-          )
-            throw new Error("不允许的网页请求");
-          try {
-            if (action === "cancel") {
-              webReader.cancel(value);
-              return { ok: true };
-            }
-            return await webReader.tool(value?.id, value?.input);
-          } catch (error) {
-            return { ok: false, error: error.message || "网页读取失败" };
-          }
-        });
-      const folderReader = require("./folder-service.cjs").createFolderService(
-        profilePath,
+      session.defaultSession.setPermissionRequestHandler((_w, _p, callback) =>
+        callback(false),
       );
-      app.on("before-quit", () => {
-        void folderReader.close();
-      });
-      for (const action of ["choose", "tool", "manage"])
-        ipcMain.handle(`studio:folder:${action}`, async (event, value) => {
-          if (
-            event.sender !== mainWindow.webContents ||
-            event.senderFrame !== mainWindow.webContents.mainFrame ||
-            !isAppUrl(event.senderFrame.url)
-          )
-            throw new Error("不允许的文件夹请求");
-          try {
-            if (action === "tool")
-              return {
-                ok: true,
-                ...(await folderReader.tool(
-                  value?.folderId,
-                  value?.input,
-                  value?.scope,
-                )),
-              };
-            if (action === "manage")
-              return {
-                ok: true,
-                ...(await folderReader.manage(value?.folderId, value?.input)),
-              };
-            let selected =
-              typeof (value?.initialPath ?? value) === "string" &&
-              path.isAbsolute(value?.initialPath ?? value)
-                ? (value?.initialPath ?? value)
-                : undefined;
-            if (smoke) selected = path.join(smokeRoot, "material-fixture");
-            if (!selected) {
-              const choice = await dialog.showOpenDialog(mainWindow, {
-                title: "关联对话要读取的文件夹",
-                properties: ["openDirectory"],
-              });
-              if (choice.canceled || !choice.filePaths[0])
-                return { ok: false, cancelled: true };
-              selected = choice.filePaths[0];
-            }
-            return {
-              ok: true,
-              folder: await folderReader.grant(selected, value?.scope),
-            };
-          } catch (error) {
-            return { ok: false, error: error.message || "文件夹读取失败" };
-          }
-        });
-      const materials =
-        require("./local-materials.cjs").createMaterialLibrary();
-      let choosingMaterials = false;
-      for (const action of ["choose", "read"]) {
-        ipcMain.handle(`studio:materials:${action}`, async (event, value) => {
-          if (
-            event.sender !== mainWindow.webContents ||
-            event.senderFrame !== mainWindow.webContents.mainFrame ||
-            !isAppUrl(event.senderFrame.url)
-          )
-            throw new Error("不允许的资料读取请求");
-          try {
-            if (action === "read")
-              return {
-                ok: true,
-                ...(await materials.read(value?.session, value?.id)),
-              };
-            if (smoke) {
-              const fixtureRoot = path.join(smokeRoot, "material-fixture");
-              await fs.mkdir(fixtureRoot, { recursive: true });
-              await fs.writeFile(
-                path.join(fixtureRoot, "reading.txt"),
-                "fixture material text",
-              );
-              const sharp = require("sharp");
-              await sharp({
-                create: {
-                  width: 30,
-                  height: 20,
-                  channels: 3,
-                  background: "#abc",
-                },
-              })
-                .png()
-                .toFile(path.join(fixtureRoot, "reading.png"));
-              await fs.writeFile(
-                path.join(fixtureRoot, "document.pdf"),
-                require("./document-fixture.cjs").pdfFixture({ scan: true }),
-              );
-              return { ok: true, ...(await materials.scan(fixtureRoot)) };
-            }
-            if (choosingMaterials)
-              return { ok: false, error: "请先完成当前文件夹选择。" };
-            choosingMaterials = true;
-            try {
-              const selected = await dialog.showOpenDialog(mainWindow, {
-                title: "选择要读取的资料文件夹",
-                properties: ["openDirectory"],
-                ...(typeof value === "string" &&
-                value.length < 4096 &&
-                path.isAbsolute(value)
-                  ? { defaultPath: value }
-                  : {}),
-              });
-              if (selected.canceled || !selected.filePaths[0])
-                return { ok: false, cancelled: true };
-              return {
-                ok: true,
-                ...(await materials.scan(selected.filePaths[0])),
-              };
-            } finally {
-              choosingMaterials = false;
-            }
-          } catch (error) {
-            return { ok: false, error: error.message || "本地资料读取失败。" };
-          }
-        });
-      }
-      const studioServices = require('./studio-services.cjs').createStudioServices({
-        profile: profilePath, folders: folderReader, web: webReader, credentials,
-        runnerFactory: require('./agent-process.cjs').createAgentProcess,
-        dialog, window: mainWindow, shell,
-        notify: (value) => { if (!mainWindow.isDestroyed()) mainWindow.webContents.send('studio:services:event', value); },
-      });
-      let agentClosed = false, agentClosing = false;
-      app.on('before-quit', event => {
-        if (agentClosed) return;
-        event.preventDefault();
-        if (agentClosing) return;
-        agentClosing = true;
-        void studioServices.close().catch(error => errors.push('agent shutdown: ' + error.message)).finally(() => { agentClosed = true; app.quit(); });
-      });
-      ipcMain.handle('studio:services:call', async (event, request) => {
-        if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || !isAppUrl(event.senderFrame.url)) throw new Error('不允许的软件工具请求');
-        try { return { ok: true, data: await studioServices.call(request?.action, request?.input) }; }
-        catch (error) { return { ok: false, error: error.message || '软件工具执行失败', ...(error.code === 'MATERIAL_MEMORY_PRESSURE' ? { code: error.code } : {}) }; }
-      });
-      if (!smoke) void studioServices.recover().catch(error => errors.push('skill recovery: ' + error.message));
-      for (const action of ["list", "save", "remove"]) {
-        ipcMain.handle(`studio:credentials:${action}`, async (event, value) => {
-          if (
-            event.sender !== mainWindow.webContents ||
-            event.senderFrame !== mainWindow.webContents.mainFrame ||
-            !isAppUrl(event.senderFrame.url)
-          )
-            throw new Error("不允许的密钥请求");
-          try {
-            const entries = await credentials[action](value);
-            return { ok: true, ...(action === "list" ? { entries: entries.filter(entry => entry.id !== glmOcr.CREDENTIAL_ID) } : {}) };
-          } catch (error) {
-            return {
-              ok: false,
-              error:
-                error.message?.startsWith("本机") ||
-                error.message?.startsWith("密钥") ||
-                error.message?.startsWith("系统")
-                  ? error.message
-                  : "密钥操作失败，请检查配置或稍后重试。",
-            };
-          }
-        });
-      }
-      const { saveImageFile, readImageSource, validateImageDimensions } = require("./image-files.cjs");
-      let imageCacheTail = Promise.resolve(), imageCachePending = 0;
-      const persistedImages = require('./material-images.cjs').createMaterialImages(profilePath);
-      let persistingImage = false;
-      ipcMain.handle("studio:images:persist", async (event, source) => {
-        if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || !isAppUrl(event.senderFrame.url)) throw new Error('不允许的图片存储请求');
-        if (persistingImage) return { error: '正在保存一张原图，请稍后重试。' };
-        persistingImage = true;
-        try { return { source: await persistedImages.persist(source) }; }
-        catch (error) { return { error: `原图恢复未完成：${error.message || '本地保存失败'}。原资料仍然保留。` }; }
-        finally { persistingImage = false; }
-      });
-      ipcMain.handle("studio:images:cache", async (event, source) => {
-        if (
-          event.sender !== mainWindow.webContents ||
-          event.senderFrame !== mainWindow.webContents.mainFrame ||
-          !isAppUrl(event.senderFrame.url)
-        )
-          throw new Error("不允许的图片读取请求");
-        if (imageCachePending >= 4) return { error: '图片缓存任务较多，请等待当前图片保存后重试。' };
-        imageCachePending++;
-        const previousCache = imageCacheTail;
-        let releaseCache;
-        imageCacheTail = new Promise(resolve => { releaseCache = resolve; });
-        await previousCache;
-        try {
-          const { bytes, extension } = await readImageSource(source);
-          await validateImageDimensions(bytes);
-          return {
-            source: `data:image/${extension === "jpg" ? "jpeg" : extension};base64,${bytes.toString("base64")}`,
-          };
-        } catch (error) {
-          return {
-            error: `无法保存原图到项目：${String(error.message || '图片无效或链接已过期')}`,
-          };
-        } finally { imageCachePending--; releaseCache(); }
-      });
-      let savingImage = false;
-      ipcMain.handle("studio:images:save", async (event, value) => {
-        if (
-          event.sender !== mainWindow.webContents ||
-          event.senderFrame !== mainWindow.webContents.mainFrame ||
-          !isAppUrl(event.senderFrame.url)
-        )
-          throw new Error("不允许的图片保存请求");
-        if (savingImage)
-          return { status: "error", error: "请先完成当前图片的保存。" };
-        savingImage = true;
-        try {
-          return await saveImageFile(value, {
-            downloadsPath: app.getPath("downloads"),
-            choosePath: (options) => dialog.showSaveDialog(mainWindow, options),
-          });
-        } catch (error) {
-          return {
-            status: "error",
-            error: error instanceof Error ? error.message : "图片保存失败。",
-          };
-        } finally {
-          savingImage = false;
-        }
-      });
-      const { UpdateService } = require("./update-service.cjs");
-      const preferencesPath = path.join(profilePath, "update-preferences.json");
-      let updatePreferences = { autoCheck: true };
-      try {
-        const value = JSON.parse(await fs.readFile(preferencesPath, "utf8"));
-        if (typeof value.autoCheck === "boolean")
-          updatePreferences = { autoCheck: value.autoCheck };
-      } catch {}
-      const updates = new UpdateService(autoUpdater, {
-        version: app.getVersion(),
-        enabled: app.isPackaged && !smoke && !skillBeta,
-        autoCheck: updatePreferences.autoCheck,
-        savePreferences: (value) =>
-          fs.writeFile(preferencesPath, JSON.stringify(value)),
-      });
-      updates.on("state", (value) => {
-        if (!mainWindow.isDestroyed())
-          mainWindow.webContents.send("studio:updates:changed", value);
-      });
-      const updateIpc = (name, callback) =>
-        ipcMain.handle(`studio:updates:${name}`, (event, value) => {
-          if (
-            event.sender !== mainWindow.webContents ||
-            event.senderFrame !== mainWindow.webContents.mainFrame ||
-            !isAppUrl(event.senderFrame.url)
-          )
-            throw new Error("不允许的更新请求");
-          return callback(value);
-        });
-      updateIpc("state", () => updates.snapshot());
-      updateIpc("check", () => updates.check());
-      updateIpc("download", () => updates.download());
-      updateIpc("preferences", (value) => updates.preferences(value));
-      updateIpc("install", () => updates.install());
-      if (!smoke && app.isPackaged && !skillBeta) {
-        const firstCheck = setTimeout(() => {
-          if (updates.state.autoCheck) void updates.check();
-        }, 6000);
-        const checks = setInterval(
-          () => {
-            if (updates.state.autoCheck) void updates.check();
+      const notify = (value) => {
+        if (!window.isDestroyed())
+          window.webContents.send("workflow:changed", value);
+      };
+      const options = { profile, credentials, notify, dialog, window, shell, downloadsPath: app.getPath('downloads') };
+      if (smoke)
+        Object.assign(
+          options,
+          await require("./workflow-fixture.cjs").fixture(),
+          {
+            dialog: {
+              async showSaveDialog() {
+                return {
+                  canceled: false,
+                  filePath: path.join(output, "交付验收.zip"),
+                };
+              },
+            },
           },
-          15 * 60 * 1000,
         );
-        app.on("before-quit", () => {
-          clearTimeout(firstCheck);
-          clearInterval(checks);
-        });
-      }
-      mainWindow.webContents.on("will-navigate", (event, url) => {
-        if (!isAppUrl(url)) {
-          event.preventDefault();
-          openExternal(url);
-        }
-      });
-      mainWindow.webContents.on("will-attach-webview", (event) =>
-        event.preventDefault(),
+      // Exercise the packaged parsing worker; only paid model calls are fixtures.
+      if (smoke) delete options.parse;
+      service = require("./workflow-service.cjs").createWorkflowService(
+        options,
       );
-      const recoverRenderer = require('./renderer-recovery.cjs').createRendererRecovery({
-        ask: options => dialog.showMessageBox(mainWindow, options),
-        alive: () => !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed(),
-        reload: () => mainWindow.webContents.reload(), report: error => errors.push('recovery:' + error.message),
+      await service.recover();
+      const handle = (name, fn) =>
+        ipcMain.handle(name, async (event, ...args) => {
+          if (
+            event.sender !== window.webContents ||
+            event.senderFrame !== window.webContents.mainFrame ||
+            !isAppUrl(event.senderFrame.url)
+          )
+            throw new Error("请求来源无效");
+          return fn(...args);
+        });
+      handle("workflow:call", (action, input) => service.call(action, input));
+      handle("workflow:copy", async (text) => {
+        if (typeof text !== "string" || text.length > 2000000)
+          throw new Error("复制内容无效");
+        await clipboard.writeText(text);
+        return true;
       });
-      mainWindow.webContents.on("render-process-gone", (_event, details) => {
-        diagnostics.record('renderer-process-gone', details);
-        errors.push(`renderer:${details.reason}`);
-        if (smoke) void finishSmoke({ ok: false }, 1);
-        else if (!['clean-exit', 'killed'].includes(details.reason)) void recoverRenderer(details);
+      handle("workflow:credentials", async (action, value) => {
+        if (action === "list")
+          return (await credentials.list()).map(({ id, baseUrl }) => ({
+            id,
+            baseUrl,
+          }));
+        if (action === "save") return credentials.save(value);
+        if (action === "remove") return credentials.remove(value);
+        throw new Error("凭据操作无效");
       });
-      mainWindow.on('unresponsive', () => diagnostics.record('window-unresponsive'));
-      mainWindow.on('responsive', () => diagnostics.record('window-responsive'));
-      mainWindow.webContents.on(
-        "did-fail-load",
-        (_event, code, description, _url, isMainFrame) => {
-          if (isMainFrame && code !== -3)
-            errors.push(`load:${code}:${description}`);
+      const prefPath = path.join(profile, "update-preferences.json");
+      updates = new (require("./update-service.cjs").UpdateService)(
+        require("electron-updater").autoUpdater,
+        {
+          version: app.getVersion(),
+          enabled: app.isPackaged && !smoke,
+          autoCheck: (await read(prefPath, { autoCheck: true })).autoCheck,
+          savePreferences: (value) => atomic(prefPath, value),
         },
       );
-      mainWindow.webContents.on("console-message", (details) => {
-        if (details.level === "error")
-          errors.push(String(details.message).slice(0, 300));
+      updates.on("state", (value) => {
+        if (!window.isDestroyed())
+          window.webContents.send("workflow:updates", value);
       });
-      if (smoke) {
-        mainWindow.webContents.on("paint", (_event, _dirty, image) => {
-          smokeImage = image;
-        });
-        smokeTimer = setTimeout(
-          () =>
-            void finishSmoke(
-              { ok: false, error: "renderer readiness timeout" },
-              1,
-            ),
-          30000,
-        );
-        ipcMain.once("studio:smoke-ready", async (event, report) => {
-          if (
-            event.sender !== mainWindow.webContents ||
-            event.senderFrame !== mainWindow.webContents.mainFrame ||
-            !isAppUrl(event.senderFrame.url)
-          )
-            return;
-          let backgroundClosePassed = !traySmoke;
-          let backgroundTimerPassed = !traySmoke;
-          let backgroundRestorePassed = !traySmoke;
-          if (traySmoke && background?.isAvailable()) {
-            // Exercise the normal visible -> close -> hidden -> restored lifecycle.
-            // Windows applies the test process's SW_HIDE to its first show call.
-            mainWindow.show();
-            await new Promise((resolve) => setTimeout(resolve, 100));
-            mainWindow.close();
-            backgroundClosePassed =
-              !mainWindow.isDestroyed() && !mainWindow.isVisible();
-            if (backgroundClosePassed) {
-              backgroundTimerPassed =
-                await mainWindow.webContents.executeJavaScript(
-                  "new Promise(resolve => setTimeout(() => resolve(true), 150))",
-                );
-              background.show();
-              await new Promise((resolve) => setTimeout(resolve, 250));
-              backgroundRestorePassed =
-                mainWindow.isVisible() && !mainWindow.isDestroyed();
-            }
+      handle("workflow:updates", async (action, input) => {
+        if (action === "state") return updates.snapshot();
+        if (action === "check") return updates.check();
+        if (action === "download") return updates.download();
+        if (action === "preferences") return updates.preferences(input);
+        if (action === "install") {
+          if (!updates.enabled || updates.state.status !== "downloaded")
+            throw new Error("更新尚未下载完成");
+          await closeAfterRenderer();
+          await service.backup();
+          for (const directory of ["IndexedDB", "Local Storage"]) {
+            const source = path.join(profile, directory);
+            if (await fs.stat(source).catch(() => null))
+              await fs.cp(
+                source,
+                path.join(
+                  profile,
+                  "legacy-backups",
+                  Date.now().toString(),
+                  directory,
+                ),
+                { recursive: true, errorOnExist: true, force: false },
+              );
           }
-          const ok =
-            backgroundClosePassed &&
-            backgroundTimerPassed &&
-            backgroundRestorePassed &&
-            !!report.hasWorkspace &&
-            !!report.hasCanvas &&
-            !!report.indexedDBAvailable &&
-            !!report.hermesBridgeAvailable &&
-            !!report.modelBridgeAvailable &&
-            !!report.imageSaveBridgeAvailable &&
-            !!report.imageCacheBridgeAvailable &&
-            !!report.credentialBridgeAvailable &&
-            !!report.materialBridgeAvailable &&
-            !!report.materialUiPassed &&
-            !!report.folderReadBridgeAvailable &&
-            !!report.documentReadBridgeAvailable &&
-            !!report.semanticReadBridgeAvailable &&
-            !!report.folderLinkUiPassed &&
-            report.buttons > 10;
-          await finishSmoke(
-            {
-              ok,
-              title: String(report.title),
-              buttons: Number(report.buttons),
-              hasWorkspace: !!report.hasWorkspace,
-              hasCanvas: !!report.hasCanvas,
-              indexedDBAvailable: !!report.indexedDBAvailable,
-              hermesBridgeAvailable: !!report.hermesBridgeAvailable,
-              modelBridgeAvailable: !!report.modelBridgeAvailable,
-              imageSaveBridgeAvailable: !!report.imageSaveBridgeAvailable,
-              imageCacheBridgeAvailable: !!report.imageCacheBridgeAvailable,
-              credentialBridgeAvailable: !!report.credentialBridgeAvailable,
-              materialBridgeAvailable: !!report.materialBridgeAvailable,
-              materialUiPassed: !!report.materialUiPassed,
-              folderReadBridgeAvailable: !!report.folderReadBridgeAvailable,
-              documentReadBridgeAvailable: !!report.documentReadBridgeAvailable,
-              semanticReadBridgeAvailable: !!report.semanticReadBridgeAvailable,
-              folderLinkUiPassed: !!report.folderLinkUiPassed,
-              materialUiError: report.materialUiError || "",
-              credentialsRecoveredAfterRestart:
-                !!report.credentialsRecoveredAfterRestart,
-              ...(traySmoke
-                ? {
-                    backgroundClosePassed,
-                    backgroundTimerPassed,
-                    backgroundRestorePassed,
-                  }
-                : {}),
-              url: mainWindow.webContents.getURL(),
-            },
-            ok ? 0 : 1,
-          );
-        });
-      }
-      mainWindow.once("ready-to-show", () => {
-        if (!smoke) mainWindow.show();
+          closing = true;
+          const installed = updates.install();
+          if (!installed) closing = false;
+          return updates.snapshot();
+        }
+        throw new Error("更新操作无效");
       });
-      await mainWindow.loadURL(smoke ? `${APP_URL}?qa=desktop-smoke` : APP_URL);
+      window.webContents.on("render-process-gone", (_event, details) => {
+        errors.push(details.reason);
+      });
+      if (!smoke || process.argv.includes("--smoke-tray"))
+        trayLifecycle = require("./tray-lifecycle.cjs").installTrayLifecycle({
+          app,
+          window,
+          Tray,
+          Menu,
+          service: { runner: service.runner, close: closeAfterRenderer },
+          dialog,
+          icon: path.join(__dirname, "../dist/twin-stars.ico"),
+          isClosing: () => closing,
+          setClosing: (value) => {
+            closing = value;
+          },
+        });
+      else
+        window.on("close", (event) => {
+          if (!closing) {
+            event.preventDefault();
+            closing = true;
+            void service
+              .close()
+              .then(() => app.quit())
+              .catch((error) => {
+                closing = false;
+                dialog.showErrorBox("保存未完成", error.message);
+              });
+          }
+        });
+      await window.loadURL("twin-stars://studio/");
+      if (smoke)
+        await require("./workflow-smoke.cjs").run({
+          window,
+          service,
+          output,
+          app,
+          errors,
+          trayLifecycle,
+        });
+      else if (updates.state.autoCheck && app.isPackaged)
+        setTimeout(() => void updates.check(), 6000).unref();
     })
     .catch(async (error) => {
-      diagnostics.record('startup-failed', error);
-      if (smoke)
-        await finishSmoke({ ok: false, error: "desktop startup failed" }, 1);
-      else {
-        dialog.showErrorBox(
-          "Twin Stars Studio 启动失败",
-          "请重新安装测试版。如果问题仍然存在，请保留本地项目数据并联系开发者。",
-        );
-        app.quit();
-      }
+      await fs.mkdir(output, { recursive: true });
+      await fs.writeFile(
+        path.join(output, "startup-error.txt"),
+        error.stack || error.message,
+      );
+      if (!smoke) dialog.showErrorBox("启动失败", error.message);
+      app.exit(1);
     });
-  app.on("window-all-closed", () => app.quit());
+  app.on("window-all-closed", () => {
+    if (smoke || closing) app.quit();
+  });
+  app.on("before-quit", (event) => {
+    if (service && !closing) {
+      event.preventDefault();
+      closing = true;
+      void closeAfterRenderer()
+        .then(() => app.quit())
+        .catch((error) => {
+          closing = false;
+          trayLifecycle?.show();
+          dialog.showErrorBox("保存未完成", error.message);
+        });
+    }
+  });
 }

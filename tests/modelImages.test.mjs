@@ -1,6 +1,5 @@
 import { expect, it, vi } from "vitest";
 import { createServer } from "node:http";
-import { desktopHandler, APP_URL, APP_ORIGIN } from "../desktop/protocol.mjs";
 import {
   buildModelRequest,
   forwardModel,
@@ -77,14 +76,30 @@ const request = (protocol, extra = {}) => ({
   ],
   ...extra,
 });
-it.each(['openai', 'gemini'])("preserves long image prompts in %s generation and editing", (protocol) => {
-  const prompt = '完整产品描述与图内文案。'.repeat(20000) + '末尾要求必须保留';
-  for (const images of [[], [image]]) {
-    const { options } = buildModelRequest(request(protocol, { action: 'image', messages: undefined, prompt, images }));
-    const sent = options.body instanceof FormData ? options.body.get('prompt') : protocol === 'gemini' ? JSON.parse(options.body).contents[0].parts[0].text : JSON.parse(options.body).prompt;
-    expect(sent).toBe(prompt);
-  }
-});
+it.each(["openai", "gemini"])(
+  "preserves long image prompts in %s generation and editing",
+  (protocol) => {
+    const prompt =
+      "完整产品描述与图内文案。".repeat(20000) + "末尾要求必须保留";
+    for (const images of [[], [image]]) {
+      const { options } = buildModelRequest(
+        request(protocol, {
+          action: "image",
+          messages: undefined,
+          prompt,
+          images,
+        }),
+      );
+      const sent =
+        options.body instanceof FormData
+          ? options.body.get("prompt")
+          : protocol === "gemini"
+            ? JSON.parse(options.body).contents[0].parts[0].text
+            : JSON.parse(options.body).prompt;
+      expect(sent).toBe(prompt);
+    }
+  },
+);
 it.each(["openai", "responses", "anthropic", "gemini"])(
   "carries actual image bytes in %s vision requests",
   (protocol) => {
@@ -221,7 +236,7 @@ it("fails an edit without silently generating a replacement or retrying", async 
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(fetcher.mock.calls[0][0]).toContain("/images/edits");
 });
-it("carries a >1 MB reference through the desktop bridge into a real multipart HTTP request", async () => {
+it("carries a >1 MB reference through the model service into a real multipart HTTP request", async () => {
   const bytes = Buffer.concat([
     Buffer.from(b64, "base64"),
     Buffer.alloc(1100 * 1024),
@@ -245,28 +260,16 @@ it("carries a >1 MB reference through the desktop bridge into a real multipart H
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
-    const handler = desktopHandler("dist");
-    const response = await handler(
-      new Request(new URL("/api/studio/model", APP_URL), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Studio-Request": "model",
-          Origin: APP_ORIGIN,
-        },
-        body: JSON.stringify({
-          config: {
-            ...config,
-            baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
-          },
-          action: "image",
-          prompt: "desktop edit",
-          images: [`data:image/png;base64,${bytes.toString("base64")}`],
-        }),
-      }),
-    );
-    expect(response.status).toBe(200);
-    expect((await response.json()).data.ok).toBe(true);
+    const response = await forwardModel({
+      config: {
+        ...config,
+        baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+      },
+      action: "image",
+      prompt: "desktop edit",
+      images: [`data:image/png;base64,${bytes.toString("base64")}`],
+    });
+    expect(response.ok).toBe(true);
     expect(received.url).toBe("/v1/images/edits");
     expect(received.prompt).toBe("desktop edit");
     expect(received.bytes.equals(bytes)).toBe(true);
@@ -287,7 +290,7 @@ it("does not drop images when a protocol cannot generate edited output", () => {
   ).toThrow("此协议未接入图片生成");
 });
 
-it("sends all sixteen references through the desktop bridge as original multipart images", async () => {
+it("sends all sixteen references through the model service as original multipart images", async () => {
   const refs = Array(16).fill(image);
   const fetcher = vi.fn(async (_url, options) => {
     const files = options.body.getAll("image[]");
@@ -298,28 +301,16 @@ it("sends all sixteen references through the desktop bridge as original multipar
       );
     return new Response(JSON.stringify({ data: [{ b64_json: b64 }] }));
   });
-  const handler = desktopHandler("dist", {
-    callModel: (input) => forwardModel(input, fetcher),
-  });
-  const response = await handler(
-    new Request(APP_URL + "api/studio/model", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Studio-Request": "model",
-        Origin: APP_ORIGIN,
-      },
-      body: JSON.stringify(
-        request("openai", {
-          action: "image",
-          messages: undefined,
-          prompt: "16 reference images",
-          images: refs,
-        }),
-      ),
+  const response = await forwardModel(
+    request("openai", {
+      action: "image",
+      messages: undefined,
+      prompt: "16 reference images",
+      images: refs,
     }),
+    fetcher,
   );
-  expect((await response.json()).data.ok).toBe(true);
+  expect(response.ok).toBe(true);
   expect(fetcher).toHaveBeenCalledOnce();
 });
 it("accepts sixteen references across messages and rejects seventeen before any download", async () => {

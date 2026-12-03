@@ -1,5 +1,12 @@
+import { readChatStream, transportFailure } from "./modelStream.mjs";
 import { modelServiceError } from "./modelServiceError.mjs";
 import { resolveModelProfile } from "./modelProfile.mjs";
+import { isKrea } from "./kreaCatalog.mjs";
+import { kreaRequest, runKrea } from "./kreaImages.mjs";
+import {
+  readModelModalities,
+  detectModelCapabilities,
+} from "./modelCapabilities.mjs";
 import {
   isYishangImage,
   yishangImageRequest,
@@ -29,7 +36,11 @@ import {
 } from "./evolinkImages.mjs";
 // Limits apply to decoded bytes, including transparently decompressed responses.
 // 80 MiB permits one 50 MiB image encoded as base64 without nearing Node's string limit.
-export const MODEL_RESPONSE_LIMITS = Object.freeze({ models: 4 * 1024 * 1024, text: 16 * 1024 * 1024, image: 80 * 1024 * 1024 });
+export const MODEL_RESPONSE_LIMITS = Object.freeze({
+  models: 4 * 1024 * 1024,
+  text: 16 * 1024 * 1024,
+  image: 80 * 1024 * 1024,
+});
 export const MODEL_RESPONSE_LIMIT = MODEL_RESPONSE_LIMITS.image;
 const protocols = new Set(["openai", "responses", "anthropic", "gemini"]);
 const fail = (message, status = 400) => {
@@ -55,11 +66,14 @@ export function modelBaseUrl(value, protocol = "openai") {
     !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
   )
     fail("远程接口请使用 HTTPS；本机服务可使用 HTTP");
+  if (url.hostname === "api.krea.ai") return url.origin;
+  if (["krea.ai", "www.krea.ai"].includes(url.hostname))
+    fail("这里填写的是 Krea 网页地址，请使用 API 地址 https://api.krea.ai");
   let base = url.href
     .replace(/\/+$/, "")
     .replace(/\/models\/[^/]+:generateContent$/, "")
     .replace(
-      /\/(chat\/completions|responses|messages|images\/(?:generations|edits|task)|models)$/,
+      /\/(chat\/completions|responses|messages|images\/(?:generations|edits|task)|models|layout_parsing)$/,
       "",
     );
   if (new URL(base).pathname === "/")
@@ -122,12 +136,13 @@ export function geminiImageConfig(input) {
   return { aspectRatio, imageSize };
 }
 export function buildModelRequest(input) {
+  if (isKrea(input?.config)) return kreaRequest(input);
   if (input?.config)
     input = { ...input, config: resolveModelProfile(input.config) };
   if (
     !input ||
     typeof input !== "object" ||
-    !["models", "test", "chat", "image"].includes(input.action)
+    !["models", "test", "chat", "image", "ocr"].includes(input.action)
   )
     fail("不支持的模型操作");
   if (input.mask !== undefined && input.action !== "image")
@@ -154,9 +169,10 @@ export function buildModelRequest(input) {
     fail("请先填写 API Key");
   // Optional output limits belong to the provider unless the user sets one.
   // Zero/null also represent "no application limit" in imported settings.
-  const maxTokens = config.maxOutputTokens == null || config.maxOutputTokens === 0
-    ? undefined
-    : integer(config.maxOutputTokens, undefined, 1, Number.MAX_SAFE_INTEGER);
+  const maxTokens =
+    config.maxOutputTokens == null || config.maxOutputTokens === 0
+      ? undefined
+      : integer(config.maxOutputTokens, undefined, 1, Number.MAX_SAFE_INTEGER);
   const headers = {
     Accept: "application/json",
     "Content-Type": "application/json",
@@ -169,11 +185,42 @@ export function buildModelRequest(input) {
   let url, body;
   if (input.action === "models") {
     url = route(base, config.modelsPath, "/models");
+  } else if (input.action === "ocr") {
+    if (
+      config.modelId?.trim().toLowerCase() !== "glm-ocr" ||
+      base !== "https://open.bigmodel.cn/api/paas/v4"
+    )
+      fail(
+        "GLM-OCR 文字识别请使用模型 ID glm-ocr 和智谱官方地址 https://open.bigmodel.cn/api/paas/v4",
+      );
+    const file = input.file;
+    if (typeof file !== "string" || file.length > 70 * 1024 * 1024)
+      fail("OCR 文件为空或超过大小限制");
+    if (
+      !/^data:(?:image\/(?:png|jpeg)|application\/pdf);base64,[A-Za-z0-9+/]+={0,2}$/.test(
+        file,
+      )
+    )
+      fail("OCR 需要 PNG、JPEG 或 PDF 文件内容");
+    headers.Authorization = token.trim();
+    url = base + "/layout_parsing";
+    body = { model: "glm-ocr", file };
   } else {
     const model = config.modelId?.trim();
     if (!model || model.length > 250 || /[\r\n\0]/.test(model))
       fail("请填写有效的模型 ID");
+    if (model.toLowerCase() === "glm-ocr")
+      fail(
+        "GLM-OCR 是文字识别模型，请使用文字识别功能，不能发送普通对话或生图请求",
+      );
     const image = input.action === "image";
+    const detected = detectModelCapabilities(config);
+    if (
+      image &&
+      ["catalog", "provider"].includes(detected.source) &&
+      !detected.capabilities.includes("image")
+    )
+      fail("当前模型不能直接用于图片生成，请选择生图模型；未发送请求");
     if (
       image &&
       config.imageAdapter &&
@@ -204,10 +251,7 @@ export function buildModelRequest(input) {
         ))
     )
       fail("消息格式不正确");
-    if (
-      image &&
-      (typeof input.prompt !== "string" || !input.prompt.trim())
-    )
+    if (image && (typeof input.prompt !== "string" || !input.prompt.trim()))
       fail("请填写图片提示词");
     if (
       image &&
@@ -229,12 +273,21 @@ export function buildModelRequest(input) {
     const references = parseImages(input.images);
     let mask;
     if (input.mask !== undefined) {
-      if (!image || !references.length) fail("蒙版编辑需要原始图片和图片编辑任务。");
-      if (protocol !== "openai" || isEvolinkImage(input) || isApilioBanana(input) || isYishangImage(input))
-        fail("当前接口尚未接入原生蒙版编辑，不能验证 mask 能力。请选择支持该接口的 OpenAI 兼容图片编辑服务。");
+      if (!image || !references.length)
+        fail("蒙版编辑需要原始图片和图片编辑任务。");
+      if (
+        protocol !== "openai" ||
+        isEvolinkImage(input) ||
+        isApilioBanana(input) ||
+        isYishangImage(input)
+      )
+        fail(
+          "当前接口尚未接入原生蒙版编辑，不能验证 mask 能力。请选择支持该接口的 OpenAI 兼容图片编辑服务。",
+        );
       const parsed = parseImages([...(input.images || []), input.mask]);
       mask = parsed[parsed.length - 1];
-      if (mask.mime !== "image/png") fail("原生蒙版必须是 PNG 图片，透明区域为编辑区域。");
+      if (mask.mime !== "image/png")
+        fail("原生蒙版必须是 PNG 图片，透明区域为编辑区域。");
     }
     if (!image && references.length) fail("对话图片应附在用户消息中");
     const messageImages = new Map(
@@ -334,7 +387,9 @@ export function buildModelRequest(input) {
               responseModalities: ["TEXT", "IMAGE"],
               imageConfig: geminiImageConfig(input),
             }
-          : (limit === undefined ? {} : { maxOutputTokens: limit }),
+          : limit === undefined
+            ? {}
+            : { maxOutputTokens: limit },
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
       };
     } else if (isEvolinkImage(input)) {
@@ -374,7 +429,12 @@ export function buildModelRequest(input) {
             new Blob([image.bytes], { type: image.mime }),
             `reference-${index + 1}.${image.mime.split("/")[1]}`,
           );
-        if (mask) body.set("mask", new Blob([mask.bytes], { type: mask.mime }), "mask.png");
+        if (mask)
+          body.set(
+            "mask",
+            new Blob([mask.bytes], { type: mask.mime }),
+            "mask.png",
+          );
         delete headers["Content-Type"];
       } else {
         url = route(base, config.imagePath, "/images/generations");
@@ -410,12 +470,17 @@ export function buildModelRequest(input) {
       };
     } else {
       url = route(base, config.chatPath, "/chat/completions");
-      body = { model, messages: textMessages("openai"), stream: false };
-      if (limit !== undefined) body[
-        /^(gpt-[5-9]|o[1-9]|mimo-)/i.test(model)
-          ? "max_completion_tokens"
-          : "max_tokens"
-      ] = limit;
+      body = {
+        model,
+        messages: textMessages("openai"),
+        stream: input.stream === true,
+      };
+      if (limit !== undefined)
+        body[
+          /^(gpt-[5-9]|o[1-9]|mimo-)/i.test(model)
+            ? "max_completion_tokens"
+            : "max_tokens"
+        ] = limit;
     }
   }
   return {
@@ -430,9 +495,22 @@ export function buildModelRequest(input) {
     },
   };
 }
-export async function readModelJson(response, { action = 'chat', signal } = {}) {
-  const maxBytes = action === 'image' ? MODEL_RESPONSE_LIMITS.image : action === 'models' ? MODEL_RESPONSE_LIMITS.models : MODEL_RESPONSE_LIMITS.text;
-  const bytes = await readLimitedBody(response, { maxBytes, signal, label: '模型响应', code: 'MODEL_RESPONSE_TOO_LARGE' });
+export async function readModelJson(
+  response,
+  { action = "chat", signal } = {},
+) {
+  const maxBytes =
+    action === "image"
+      ? MODEL_RESPONSE_LIMITS.image
+      : action === "models"
+        ? MODEL_RESPONSE_LIMITS.models
+        : MODEL_RESPONSE_LIMITS.text;
+  const bytes = await readLimitedBody(response, {
+    maxBytes,
+    signal,
+    label: "模型响应",
+    code: "MODEL_RESPONSE_TOO_LARGE",
+  });
   try {
     return JSON.parse(bytes.toString("utf8"));
   } catch (error) {
@@ -453,6 +531,22 @@ const textParts = (value) =>
 export function normalizeModelResult(data, action, protocol) {
   if (!data || typeof data !== "object" || data.error)
     fail("服务返回错误或无效响应，请检查模型权限、参数与额度", 502);
+  if (action === "ocr") {
+    const text =
+      typeof data.md_results === "string"
+        ? data.md_results
+        : typeof data.text === "string"
+          ? data.text
+          : Array.isArray(data.layout_details)
+            ? data.layout_details
+                .flat()
+                .filter((item) => typeof item?.content === "string")
+                .map((item) => item.content)
+                .join("\n")
+            : null;
+    if (text === null) fail("OCR 返回结果缺少文字和版面信息", 502);
+    return { text: text.trim() };
+  }
   if (action === "models") {
     const items = Array.isArray(data) ? data : (data.data ?? data.models);
     if (!Array.isArray(items))
@@ -469,6 +563,9 @@ export function normalizeModelResult(data, action, protocol) {
                   {
                     id: id.replace(/^models\//, ""),
                     name: item.displayName || item.display_name || id,
+                    ...(readModelModalities(item)
+                      ? { modalities: readModelModalities(item) }
+                      : {}),
                   },
                 ]
               : null;
@@ -534,13 +631,14 @@ export async function forwardModel(
   try {
     if (input?.config)
       input = { ...input, config: resolveModelProfile(input.config) };
-    if (connectionOnly) {
+    if (connectionOnly && !isKrea(input.config)) {
       if (!input.config?.modelId?.trim()) fail("请填写服务商提供的准确模型 ID");
       input = { ...input, action: "models" };
     }
     // Old timeoutSeconds settings deliberately do not impose a model deadline.
     const signal = externalSignal || new AbortController().signal;
-    const readJson = response => readModelJson(response, { action: input.action, signal });
+    const readJson = (response) =>
+      readModelJson(response, { action: input.action, signal });
     if (input?.action === "image") onProgress?.({ stage: "preparing" });
     input = await resolveReferenceImages(
       input,
@@ -550,6 +648,24 @@ export async function forwardModel(
     );
     const { url, options } = buildModelRequest(input);
     diagnostics = describeModelRequest(input, { url, options });
+    if (isKrea(input.config)) {
+      const result = await runKrea(
+        input,
+        { url, options },
+        fetcher,
+        signal,
+        readJson,
+        onProgress,
+      );
+      return {
+        ...result,
+        ...diagnostics,
+        ok: true,
+        httpStatus: 200,
+        elapsedMs: Math.round(performance.now() - start),
+        checkedAt: new Date().toISOString(),
+      };
+    }
     if (isYishangImage(input) && input.imageResolution)
       diagnostics.requestDetails += `\n清晰度选择：${input.imageResolution}；此接口文档未定义独立清晰度参数，实际规格由完整模型 ID 决定，软件未改写模型名。`;
     if (isApilioBanana(input) || isYishangImage(input)) {
@@ -598,7 +714,11 @@ export async function forwardModel(
       if (!upstream.ok) {
         throw await modelServiceError(upstream, input);
       }
-      const data = await readJson(upstream);
+      const data = /text\/event-stream/i.test(
+        upstream.headers.get("content-type") || "",
+      )
+        ? await readChatStream(upstream, { signal, onProgress })
+        : await readJson(upstream);
       providerDetail = describeModelResponse(data, upstream, input);
       return { data, status: upstream.status };
     };
@@ -665,6 +785,7 @@ export async function forwardModel(
       checkedAt: new Date().toISOString(),
     };
   } catch (error) {
+    const transport = transportFailure(error);
     const aborted =
       error.name === "AbortError" || error.name === "TimeoutError";
     return {
@@ -676,7 +797,11 @@ export async function forwardModel(
         ? { providerDetail: error.providerDetail || providerDetail }
         : {}),
       httpStatus: error.status,
-      errorCategory: error.category,
+      errorCategory:
+        error.category || (aborted ? "aborted" : transport.category),
+      transportCode: transport.transportCode,
+      retryAfterMs: error.retryAfterMs,
+      rateLimits: error.rateLimits,
       elapsedMs: Math.round(performance.now() - start),
       checkedAt: new Date().toISOString(),
       ...(error.taskId ? { taskId: error.taskId } : {}),
@@ -693,7 +818,7 @@ export async function forwardModel(
               ? externalSignal?.aborted
                 ? "请求已停止；服务端可能仍在处理，请核对后再重试"
                 : "连接已中断或服务商超时；请核对服务商记录后再重试"
-              : "无法连接模型服务，请检查地址、网络与证书",
+              : transport.message,
     };
   }
 }

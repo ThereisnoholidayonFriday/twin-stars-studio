@@ -29,6 +29,20 @@ if (!await stat(archive).catch(() => null) || await hashFile(archive) !== manife
 if ((await stat(archive)).size !== manifest.size || await hashFile(archive) !== manifest.sha256)
   throw new Error('Runtime checksum mismatch; packaging stopped.');
 execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-  "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath 'build-cache/studio-runtime-v1.zip' -DestinationPath 'resources' -Force"], { stdio: 'inherit', windowsHide: true });
-execFileSync(process.execPath, ['scripts/verify-skill-runtime.mjs'], { stdio: 'inherit' });
-console.log('Pinned desktop runtime restored and verified.');
+  `$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$runtimeRoot = [System.IO.Path]::GetFullPath('resources/runtime/libreoffice')
+$runtimeArchive = [System.IO.Compression.ZipFile]::OpenRead([System.IO.Path]::GetFullPath('build-cache/studio-runtime-v1.zip'))
+try {
+  foreach ($entry in $runtimeArchive.Entries) {
+    $relative = $entry.FullName.Replace('\\', '/')
+    if (-not $relative.StartsWith('runtime/libreoffice/')) { continue }
+    $destination = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($runtimeRoot, $relative.Substring('runtime/libreoffice/'.Length)))
+    if ($destination -ne $runtimeRoot -and -not $destination.StartsWith($runtimeRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Runtime entry escaped its directory' }
+    if ($entry.Name -eq '') { [System.IO.Directory]::CreateDirectory($destination) | Out-Null; continue }
+    [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($destination)) | Out-Null
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destination, $true)
+  }
+} finally { $runtimeArchive.Dispose() }`], { stdio: 'inherit', windowsHide: true });
+if (!await stat('resources/runtime/libreoffice/program/soffice.exe').catch(()=>null)) throw new Error('Pinned Office reader missing');
+console.log('Pinned Office reader restored and verified; only the Office reader is packaged.');

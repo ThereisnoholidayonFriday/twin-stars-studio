@@ -1,0 +1,527 @@
+.settings-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 24px 0 14px;
+}
+.settings-list-heading h2 {
+  font-size: 19px;
+  margin: 0;
+}
+.settings-list-heading h2 small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 8px;
+}
+.model-search,
+.model-settings > label.model-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: white;
+  border-radius: 12px;
+  padding: 0 12px;
+  flex-direction: row;
+}
+.model-search input {
+  border: 0;
+  background: transparent;
+  margin: 0;
+  min-width: 0;
+  box-shadow: none;
+  padding: 12px 0;
+}
+.model-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.model-filters button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 20px;
+  font-size: 12px;
+  padding: 7px 12px;
+}
+.model-filters button[aria-pressed="true"] {
+  background: white;
+  color: var(--accent);
+}
+.model-filters .manage-model-groups {
+  color: var(--accent);
+  margin-left: auto;
+}
+.model-group-editor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.model-group-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.model-group-editor-row input {
+  flex: 1;
+}
+.model-group-editor-row small {
+  white-space: nowrap;
+  color: var(--muted);
+}
+.model-group-editor-row button,
+.model-group-add {
+  border: 0;
+  background: white;
+  border-radius: 12px;
+}
+.model-group-add {
+  align-self: flex-start;
+  color: var(--accent);
+}
+.ios-studio .model-list {
+  padding: 0 22px;
+}
+.configured-model {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 24px 0;
+}
+.configured-model + .configured-model {
+  border-top: 1px solid var(--line);
+}
+.configured-model > div {
+  flex: 1;
+  min-width: 0;
+}
+.configured-model strong {
+  font-size: 15px;
+}
+.configured-model small {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.model-url {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+}
+.model-edit-button {
+  border: 0;
+  background: #f2f2f7;
+  color: var(--accent);
+  padding: 7px;
+  border-radius: 50%;
+}
+.model-defaults summary {
+  cursor: pointer;
+  font-size: 14px;
+}
+.model-defaults .three-fields {
+  margin-top: 18px;
+  align-items: end;
+}
+.settings-dialog {
+  width: min(620px, calc(100vw - 40px));
+  max-height: calc(100dvh - 40px);
+  padding: 0;
+  border: 1px solid #e4e4eb;
+  border-radius: 28px;
+  background: #f2f2f7;
+  color: #1c1c1e;
+  box-shadow: 0 24px 90px #20233238;
+  overflow: auto;
+}
+.settings-dialog::backdrop {
+  background: #25263050;
+  backdrop-filter: blur(6px);
+}
+.settings-dialog > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 28px 28px 20px;
+  border-bottom: 1px solid #dcdce3;
+}
+.settings-dialog h2 {
+  margin: 0;
+  font-size: 25px;
+  line-height: 1.3;
+}
+.settings-dialog header p {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #686872;
+}
+.settings-dialog header button {
+  border: 0;
+  background: transparent;
+  padding: 3px;
+  color: #74747e;
+}
+.settings-dialog form {
+  margin: 0;
+}
+.settings-dialog-body {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.settings-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+  margin: 0;
+}
+.settings-dialog label small {
+  display: inline;
+  color: #71717a;
+  font-size: 11px;
+}
+.settings-dialog input,
+.settings-dialog select,
+.settings-dialog textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid transparent;
+  background: white;
+  border-radius: 14px;
+  padding: 12px;
+  margin: 0;
+  font: inherit;
+  line-height: 1.5;
+  color: inherit;
+}
+.settings-dialog input:focus-visible,
+.settings-dialog textarea:focus-visible,
+.settings-dialog select:focus-visible {
+  outline: 2px solid #007aff;
+  outline-offset: 2px;
+}
+.settings-dialog .two-fields {
+  gap: 14px;
+  margin: 0;
+}
+.settings-dialog .two-fields > label {
+  min-width: 0;
+}
+.settings-dialog .model-capability-tags {
+  margin: 8px 0;
+}
+.settings-dialog .model-capability-tags i {
+  font-style: normal;
+  background: #e7eefb;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: #2366bb;
+}
+.model-detected > span {
+  font-size: 13px;
+  font-weight: 600;
+}
+.model-detected > small {
+  display: block;
+  font-size: 11px;
+  color: #73737d;
+  line-height: 1.6;
+}
+.model-key-field {
+  position: relative;
+}
+.model-key-field input {
+  padding-right: 44px;
+}
+.model-key-field button {
+  position: absolute;
+  right: 9px;
+  top: 10px;
+  border: 0;
+  padding: 3px;
+  background: transparent;
+  color: #75757f;
+}
+.model-security {
+  font-size: 11px;
+  color: #75757f;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.model-options,
+.model-connection {
+  background: white;
+  border-radius: 16px;
+  padding: 16px;
+}
+.model-options summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+}
+.model-options summary::before {
+  content: "›";
+  color: #80808b;
+}
+.model-options[open] summary::before {
+  transform: rotate(90deg);
+}
+.model-options summary small {
+  margin-left: auto;
+  font-size: 11px;
+  color: #73737c;
+}
+.model-options[open] > label,
+.model-options[open] > .two-fields {
+  margin-top: 18px;
+}
+.model-options input,
+.model-options select {
+  background: #f2f2f7;
+}
+.model-connection > small {
+  display: block;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #71717b;
+  margin-top: 12px;
+}
+.model-connection label {
+  margin-top: 14px;
+}
+.model-connection .actions button {
+  border: 0;
+  background: #f7f7fa;
+}
+.settings-dialog .note {
+  margin: 0;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.settings-dialog-footer {
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+  padding: 18px 28px;
+  border-top: 1px solid #dddde5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings-dialog-footer > span {
+  flex: 1;
+}
+.settings-dialog-footer button {
+  min-height: 38px;
+  border-radius: 12px;
+  white-space: nowrap;
+}
+.settings-dialog-footer .primary {
+  border-radius: 22px;
+  padding: 10px 18px;
+}
+.settings-dialog-footer .clear-key {
+  border: 0;
+  background: transparent;
+  color: #007aff;
+  padding-left: 0;
+}
+.settings-dialog fieldset:disabled {
+  opacity: 0.7;
+}
+.skill-install h2,
+.skill-installed h2 {
+  font-size: 17px;
+}
+.skill-install p {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+.skill-install small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--muted);
+  margin-top: 16px;
+}
+.skill-install .actions {
+  gap: 10px;
+  margin-top: 20px;
+}
+.skill-install button,
+.skill-installed > .settings-list-heading button {
+  border: 0;
+  border-radius: 24px;
+  padding: 11px 17px;
+  background: #f5f5f9;
+}
+.skill-install button.primary {
+  background: var(--accent);
+  color: white;
+}
+.skill-installed > .settings-list-heading {
+  margin-top: 0;
+  margin-bottom: 22px;
+}
+.skill-installed > .settings-list-heading h2 {
+  font-size: 17px;
+}
+.skill-installed > label {
+  font-size: 13px;
+  display: block;
+}
+.skill-installed .model-search {
+  background: #f2f2f7;
+  margin-top: 8px;
+}
+.skill-installed .model-search input {
+  background: transparent;
+}
+.skill-project-context {
+  display: flex;
+  align-items: end;
+  gap: 14px;
+  margin-top: 20px;
+}
+.skill-project-context label {
+  flex: 1;
+}
+.skill-project-context button {
+  border: 0;
+  color: var(--accent);
+  background: transparent;
+}
+.skill-installed .muted {
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 12px 0;
+}
+.skill-categories {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.skill-categories select {
+  width: 130px;
+}
+.skill-categories input {
+  max-width: 190px;
+}
+.skill-categories input,
+.skill-categories select {
+  background: #f2f2f7;
+  border: 0;
+  border-radius: 13px;
+}
+.skill-categories button {
+  border: 0;
+  background: transparent;
+  white-space: nowrap;
+}
+.skill-notice {
+  background: #e4efff;
+  border-radius: 12px;
+  color: #0068da;
+  font-size: 13px;
+  line-height: 1.7;
+  padding: 16px 20px;
+}
+.installed-skill {
+  display: flex;
+  gap: 14px;
+  padding: 22px 0;
+  border-top: 1px solid var(--line);
+  align-items: start;
+}
+.installed-skill:first-child {
+  margin-top: 20px;
+}
+.installed-skill > div {
+  min-width: 0;
+  flex: 1;
+}
+.skill-name {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+}
+.installed-skill p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.7;
+  margin: 7px 0;
+}
+.installed-skill small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.skill-item-icon {
+  display: inline-flex;
+  background: #f2e9fa;
+  color: #af52de;
+  padding: 10px;
+  border-radius: 12px;
+}
+.installed-skill > button {
+  font-size: 12px;
+  color: var(--accent);
+  border: 0;
+  background: #edf4ff;
+  white-space: nowrap;
+}
+.skill-empty {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 25px 0 10px;
+}
+.settings-dialog ul {
+  padding-left: 22px;
+  font-size: 12px;
+  line-height: 1.9;
+}
+@media (max-width: 700px) {
+  .settings-dialog {
+    width: calc(100vw - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+  .settings-dialog > header,
+  .settings-dialog-body,
+  .settings-dialog-footer {
+    padding: 20px;
+  }
+  .settings-dialog .two-fields {
+    grid-template-columns: 1fr;
+  }
+  .skill-categories {
+    flex-wrap: wrap;
+  }
+  .installed-skill {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .settings-dialog::backdrop {
+    backdrop-filter: none;
+    background: #777;
+  }
+}
