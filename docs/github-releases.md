@@ -1,6 +1,6 @@
 # GitHub 上传与版本分发
 
-- 私有源码：`ThereisnoholidayonFriday/twin-stars-studio`
+- 公开源码：`ThereisnoholidayonFriday/twin-stars-studio`
 - 公开安装包：`ThereisnoholidayonFriday/twin-stars-studio-releases`
 - 用户下载：[最新版本](https://github.com/ThereisnoholidayonFriday/twin-stars-studio-releases/releases/latest)
 
@@ -9,10 +9,10 @@
 日常提交、推送 `main`、本机打包均不发布。只有用户明确说“推送版本更新”后，维护者才执行下面的发布步骤；“修改功能”“设置更新机制”不代表立即发布。
 
 1. 将 `package.json` 的版本号提升到高于公开最新版本以及已分发本机版本的正式版本号（例如 `0.1.45`，以实际最新版本为准）。不再用工作流运行序号计算版本。
-2. 详细新增、改进、修复和验收证据写入私有内部记录。公开 `docs/release-notes.md` 固定为“本次更新：”及下一行“- 解决了一些已知问题。”；GitHub Release 与客户端弹窗使用同一文案，不列具体改动。
+2. 详细新增、改进、修复和验收证据写入仓库外的私有内部记录。公开 `docs/release-notes.md` 固定为“本次更新：”及下一行“- 解决了一些已知问题。”；GitHub Release 与客户端弹窗使用同一文案，不列具体改动。
 3. 审核并提交待发布代码、版本号和说明到 `main`，运行测试。确保工作区干净。
 4. 用户明确要求推送后，执行 `pnpm release:push --confirm`。脚本检查仓库、版本及说明，创建对应 `v版本号` 标签，并原子推送源码与标签到 GitHub。
-5. Windows Actions 自动测试、打包、自检，再发布联网/离线安装程序、联网下载清单、blockmap、latest.yml 和 SHA-256。查看 Actions 确认成功；源码不会复制到公开仓库。
+5. Windows Actions 自动测试、打包、自检，再发布联网/离线安装程序、联网下载清单、blockmap、latest.yml 和 SHA-256。查看 Actions 确认成功；源码保留在源码仓库，不复制到安装包分发仓库。
 
 也可在 GitHub Actions 的 **Windows release → Run workflow** 选择已审核的分支/标签并勾选明确发布确认。标签版本必须等于 `package.json`；已有正式 Release 不覆盖；旧版本不能取代最新版本。失败时先核对 Actions 和标签，可重跑失败工作流，不要强推或重复创建标签。
 
@@ -27,7 +27,7 @@
 GitHub 的默认 `GITHUB_TOKEN` 只属于源码仓库，不能写入另一个公开仓库。需要配置一次：
 
 1. 在 GitHub 创建 fine-grained personal access token，Repository access 仅选择 `twin-stars-studio-releases`，Repository permissions 中 `Contents` 设置为 Read and write，设定适合自己的有效期。
-2. 打开私有源码仓库 → Settings → Secrets and variables → Actions → New repository secret。
+2. 打开源码仓库 → Settings → Secrets and variables → Actions → New repository secret。
 3. 名称填写 `RELEASE_TOKEN`，值填写上面的令牌。不要把令牌放进代码、聊天、安装包或公开仓库。
 4. 令牌到期后替换同名 secret；无需给已安装用户分发新凭据。
 
@@ -35,7 +35,7 @@ GitHub 的默认 `GITHUB_TOKEN` 只属于源码仓库，不能写入另一个公
 
 ## 完整构建资源
 
-LibreOffice 文档读取器取自私有源码仓库的 `studio-runtime-v1` Release，原始许可证随资源保留。`scripts/runtime-bundle.json` 固定附件大小和 SHA-256；CI 使用源码仓库的只读 token 下载，验证后仅提取 Office 读取器。旧 Skill 脚本、语义模型和独立 Python 图像运行时不进入新软件。
+LibreOffice 文档读取器取自源码仓库的 `studio-runtime-v1` Release，原始许可证随资源保留。`scripts/runtime-bundle.json` 固定附件大小和 SHA-256；CI 使用源码仓库的只读 token 下载，验证后仅提取 Office 读取器。旧 Skill 脚本、语义模型和独立 Python 图像运行时不进入新软件。
 
 发布前验证模型协议、Office/PDF 解析、文件版本与任务状态，以及打包后的上传、确认、样图、批量、返修、交付与复用操作。文档型 Skill 只读取资料，不运行脚本；视觉读取与复核使用选定 API。缺失资源或验证失败不会公开版本。
 
